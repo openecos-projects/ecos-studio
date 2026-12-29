@@ -168,27 +168,43 @@ impl LoadedViewer {
 }
 
 impl Job {
+    fn cell(&self, idx: usize) -> Option<(OwnerRef, Rect32)> {
+        let snapshot = self.db.snapshot();
+        if snapshot.is_instanced() {
+            let cell = self
+                .db
+                .resolve_primitive(PrimitiveRef::InstanceBBox(idx.try_into().ok()?))?;
+            return (!self.special.suppressed_primitive(&cell))
+                .then_some((cell.owner_ref, cell.bbox));
+        }
+        let shape = snapshot.shapes().get(idx)?;
+        if shape.state != ShapeState::Alive as u8 || self.special.suppressed(&self.db, shape) {
+            return None;
+        }
+        let owner = self.db.owner_for_shape(shape)?;
+        (owner.owner_type == OwnerType::InstanceBBox as u8).then_some((*owner, shape.bbox))
+    }
+
     fn draw(&self, stale: impl Fn() -> bool) -> Option<egui::ColorImage> {
         let mut raster = Raster::new(self.key.world, self.key.size, self.background);
-        let shapes = self.db.snapshot().shapes();
+        let snapshot = self.db.snapshot();
+        let count = if snapshot.is_instanced() {
+            snapshot.instances().len()
+        } else {
+            snapshot.shapes().len()
+        };
         let mut std_cells = Vec::new();
         let mut io_cells = Vec::new();
-        for (idx, shape) in shapes.iter().enumerate() {
+        for idx in 0..count {
             if idx & 4095 == 0 && stale() {
                 return None;
             }
-            if shape.state != ShapeState::Alive as u8 || self.special.suppressed(&self.db, shape) {
-                continue;
-            }
-            let Some(owner) = self.db.owner_for_shape(shape) else {
+            let Some((owner, bbox)) = self.cell(idx) else {
                 continue;
             };
-            if owner.owner_type != OwnerType::InstanceBBox as u8 {
-                continue;
-            }
             match self.special.get(owner.path0) {
                 Some((CellKind::Macro, _)) => {}
-                Some((CellKind::IoCell, _)) => io_cells.push(shape.bbox),
+                Some((CellKind::IoCell, _)) => io_cells.push(bbox),
                 _ => std_cells.push(idx),
             }
         }
@@ -196,15 +212,14 @@ impl Job {
             if step & 1023 == 0 && stale() {
                 return None;
             }
-            let shape = &shapes[idx];
-            let Some(owner) = self.db.owner_for_shape(shape) else {
+            let Some((owner, bbox)) = self.cell(idx) else {
                 continue;
             };
-            let kind = crate::cell_style::classify_db_instance(&self.db, owner, None);
+            let kind = crate::cell_style::classify_db_instance(&self.db, &owner, None);
             if kind == CellKind::Filler {
                 continue;
             }
-            raster.fill(shape.bbox, minimap_cell_color(kind, self.key.dark_mode));
+            raster.fill(bbox, minimap_cell_color(kind, self.key.dark_mode));
         }
         let io_color = if self.key.dark_mode {
             egui::Color32::from_rgb(132, 166, 206)

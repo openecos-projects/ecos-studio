@@ -591,7 +591,7 @@ impl LoadedViewer {
             Some(Action::Focus { id, bbox }) => {
                 self.selected_drc = (tab == AnalysisTab::Drc).then_some(id);
                 self.selected_antenna = (tab == AnalysisTab::Antenna).then_some(id);
-                self.selected = None;
+                self.select_shape(None);
                 self.focus_selected_violation(bbox);
             }
             Some(Action::Solo(layer)) => self.toggle_layer_solo(layer),

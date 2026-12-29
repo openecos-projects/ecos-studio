@@ -11,3 +11,6 @@ chip-view-db = { path = "../../crates/chip-view-db" }
 chipgeom-format = { path = "../../crates/chipgeom-format" }
 clap.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true

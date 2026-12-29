@@ -1,5 +1,27 @@
 //! Compact sorted shape lists for owner and name queries.
 use super::*;
+use chipgeom_format::InstanceRecord;
+
+pub(super) fn instance_shapes(inst: &InstanceRecord) -> impl Iterator<Item = (OwnerType, ShapeId)> {
+    let halo = inst
+        .shape_id
+        .checked_add(inst.halo_shape_id_off.into())
+        .filter(|_| inst.has_halo != 0)
+        .map(|id| (OwnerType::InstanceHalo, id));
+    std::iter::once((OwnerType::InstanceBBox, inst.shape_id)).chain(halo)
+}
+
+impl ChipViewDb {
+    // Preserve lazy name-only lookups. Before calling the slice-based query API,
+    // populate the same OnceLock used by the parallel timing prewarm.
+    pub(super) fn indexed_names(&self) -> &OwnerNameIndex {
+        let names = self.name_index();
+        names
+            .owner_shapes
+            .get_or_init(|| names.index_owner_rows(OwnerRows::from_snapshot(&self.snapshot)));
+        names
+    }
+}
 
 // Keep offsets compact on ordinary snapshots without narrowing large tables or
 // alias-expanded name lists that exceed u32::MAX entries.
@@ -135,8 +157,23 @@ impl OwnerShapeLookup {
 }
 
 impl OwnerRows {
-    pub(super) fn build(shapes: &[ShapeRecord], owners: &[OwnerRef]) -> Vec<Self> {
+    pub(super) fn from_snapshot(snapshot: &GeometrySnapshot) -> Vec<Self> {
+        Self::build(snapshot.shapes(), snapshot.owners(), Some(snapshot))
+    }
+
+    fn build(
+        shapes: &[ShapeRecord],
+        owners: &[OwnerRef],
+        placements: Option<&GeometrySnapshot>,
+    ) -> Vec<Self> {
         let mut runs = Vec::new();
+        let mut push = |kind: u8, owner_id, shape_id| {
+            let kind = kind as usize;
+            if kind >= runs.len() {
+                runs.resize_with(kind + 1, OwnerRuns::default);
+            }
+            runs[kind].push(owner_id, shape_id);
+        };
         for shape in shapes {
             if shape.state != ShapeState::Alive as u8 {
                 continue;
@@ -144,11 +181,28 @@ impl OwnerRows {
             let Some(owner) = owners.get(shape.owner_index as usize) else {
                 continue;
             };
-            let kind = owner.owner_type as usize;
-            if kind >= runs.len() {
-                runs.resize_with(kind + 1, OwnerRuns::default);
+            push(owner.owner_type, owner.owner_id, shape.id);
+        }
+        if let Some(snapshot) = placements {
+            for (i, w) in snapshot.wires().iter().enumerate() {
+                push(
+                    w.owner_type() as u8,
+                    w.owner_id,
+                    snapshot.wire_base_shape_id() + i as u64,
+                );
             }
-            runs[kind].push(owner.owner_id, shape.id);
+            for inst in snapshot.instances() {
+                for (kind, id) in instance_shapes(inst) {
+                    push(kind as u8, inst.owner_id, id);
+                }
+            }
+            for (index, via) in snapshot.via_instances().iter().enumerate() {
+                push(
+                    OwnerType::Via as u8,
+                    via.owner_id,
+                    snapshot.via_base_shape_id() + index as u64,
+                );
+            }
         }
         runs.into_iter().map(OwnerRuns::finish).collect()
     }
@@ -160,7 +214,7 @@ impl OwnerNameIndex {
         shapes: &[ShapeRecord],
         owners: &[OwnerRef],
     ) -> OwnerShapeLookup {
-        self.index_owner_rows(OwnerRows::build(shapes, owners))
+        self.index_owner_rows(OwnerRows::build(shapes, owners, None))
     }
 
     pub(super) fn index_owner_rows(&self, by_type: Vec<OwnerRows>) -> OwnerShapeLookup {

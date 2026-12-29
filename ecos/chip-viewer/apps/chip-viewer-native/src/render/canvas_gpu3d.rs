@@ -2263,3 +2263,138 @@ mod tests {
 pub fn release_replay_resources(resources: &mut egui_wgpu::CallbackResources) {
     resources.remove::<CanvasGpu3dResources<true>>();
 }
+
+#[cfg(test)]
+pub(crate) fn render_offscreen_3d_rgba(
+    instances: &[GpuShapeInstance3d],
+    uniform: CanvasUniform3d,
+    width: u32,
+    height: u32,
+) -> Option<(String, Vec<u8>)> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))?;
+    let info = adapter.get_info();
+    let adapter_desc = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+            .ok()?;
+    let mut resources =
+        CanvasGpu3dResources::<false>::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb)?;
+    resources.ensure_offscreen(&device, width, height);
+    resources.ensure_scene(&device, &queue, instances, 1);
+    queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+    let offscreen = resources.offscreen.as_ref()?;
+
+    let blit_target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen 3d blit target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let blit_view = blit_target.create_view(&Default::default());
+    let unpadded_bpr = width * 4;
+    let padded_bpr = unpadded_bpr.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("offscreen 3d readback"),
+        size: u64::from(padded_bpr) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("offscreen 3d scene pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &offscreen.msaa_color_view,
+                resolve_target: Some(&offscreen.color_view),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: uniform.bg_color[0] as f64,
+                        g: uniform.bg_color[1] as f64,
+                        b: uniform.bg_color[2] as f64,
+                        a: uniform.bg_color[3] as f64,
+                    }),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &offscreen.msaa_depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        if (uniform.render_flags & 1) != 0 {
+            pass.set_pipeline(&resources.grid_pipeline);
+            pass.set_bind_group(0, &resources.grid_bind_group, &[]);
+            pass.set_vertex_buffer(0, resources.grid_vertex_buffer.slice(..));
+            pass.draw(0..resources.grid_vertex_count, 0..1);
+        }
+        if resources.instance_count > 0 {
+            pass.set_pipeline(&resources.scene_pipeline);
+            pass.set_bind_group(0, &resources.scene_bind_group, &[]);
+            pass.draw(6..36, 0..resources.instance_count);
+        }
+    }
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("offscreen 3d blit pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &blit_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&resources.blit_pipeline);
+        pass.set_bind_group(0, &offscreen.blit_bind_group, &[]);
+        pass.draw(0..6, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        blit_target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bpr),
+                rows_per_image: Some(height),
+            },
+        },
+        blit_target.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::Maintain::Wait);
+    rx.recv().ok()?.ok()?;
+    let mapped = readback.slice(..).get_mapped_range();
+    let mut out = Vec::with_capacity((unpadded_bpr * height) as usize);
+    for row in 0..height as usize {
+        let start = row * padded_bpr as usize;
+        out.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+    }
+    Some((adapter_desc, out))
+}

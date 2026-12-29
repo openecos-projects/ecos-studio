@@ -20,7 +20,7 @@ impl LoadedViewer {
                     .placed_edits
                     .get(name)
                     .map(|e| e.rect)
-                    .or_else(|| self.db.find_shape(*id).map(|s| s.bbox))
+                    .or_else(|| self.db.resolve_shape_id(*id).map(|s| s.bbox))
             });
         let staged = staging
             .staged

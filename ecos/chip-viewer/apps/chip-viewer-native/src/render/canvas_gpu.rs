@@ -1309,3 +1309,130 @@ fn large_highlight_pass_chunks_and_reuses_device_buffers() {
     callback.buffer_key.geometry_epoch += 1;
     assert_ne!(first, prepare(&callback, &mut resources));
 }
+
+#[cfg(test)]
+pub(crate) fn render_offscreen_2d_rgba(
+    instances: &[GpuShapeInstance],
+    uniform: CanvasUniform,
+    width: u32,
+    height: u32,
+) -> Option<(String, Vec<u8>)> {
+    use wgpu::util::DeviceExt;
+
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))?;
+    let info = adapter.get_info();
+    let adapter_desc = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+            .ok()?;
+    let resources = CanvasGpuResources::new(&device, wgpu::TextureFormat::Rgba8Unorm)?;
+    queue.write_buffer(&resources.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
+
+    let max_per_chunk = instances_per_binding(
+        device.limits().max_storage_buffer_binding_size,
+        device.limits().max_buffer_size,
+    );
+    let mut chunks = Vec::new();
+    for slice in instances.chunks(max_per_chunk.max(1)) {
+        if slice.is_empty() {
+            continue;
+        }
+        let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("offscreen 2d test chunk"),
+            contents: bytemuck::cast_slice(slice),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &resources.bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: resources.uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: buf.as_entire_binding(),
+                },
+            ],
+        });
+        chunks.push((bg, slice.len() as u32));
+    }
+
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("offscreen 2d test target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let unpadded_bpr = width * 4;
+    let padded_bpr = unpadded_bpr.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("offscreen 2d readback"),
+        size: u64::from(padded_bpr) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("offscreen 2d pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&resources.pipeline);
+        for (bg, count) in &chunks {
+            pass.set_bind_group(0, bg, &[]);
+            pass.draw(0..6, 0..*count);
+        }
+    }
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bpr),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::Maintain::Wait);
+    rx.recv().ok()?.ok()?;
+    let mapped = readback.slice(..).get_mapped_range();
+    let mut out = Vec::with_capacity((unpadded_bpr * height) as usize);
+    for row in 0..height as usize {
+        let start = row * padded_bpr as usize;
+        out.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+    }
+    Some((adapter_desc, out))
+}

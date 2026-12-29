@@ -35,6 +35,8 @@ impl CpuSceneHistory {
                 completed_labels: Arc::clone(&scene.completed_labels),
                 overlay_drawn: scene.overlay_drawn,
                 initial_records: None,
+                #[cfg(target_os = "linux")]
+                initial_primitives: None,
                 priority: scene.priority.as_ref().map(Arc::clone),
                 priority_collector: None,
                 world_source: None,

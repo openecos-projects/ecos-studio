@@ -111,6 +111,10 @@ fn pick_shape_at_3d_uses_the_clipped_box_on_all_axes() {
     use crate::camera3d::Vec3;
     let (dir, mut viewer) = stacked_rect_viewer();
     let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+    assert_eq!(
+        viewer.db.shape_parts(1).next().unwrap().owner_type,
+        OwnerType::None
+    );
     viewer.camera_ctrl_3d.target.target = Vec3::new(50.0, 50.0, 30.0);
     viewer.camera_ctrl_3d.target.distance = 250.0;
     viewer.camera_ctrl_3d.target.z_scale = 2.0;

@@ -205,6 +205,11 @@ pub(in crate::app) struct StepCatalog {
     error: Option<String>,
 }
 impl StepCatalog {
+    #[cfg(test)]
+    pub(in crate::app) fn step_names_for_test(&self) -> Vec<String> {
+        self.steps.iter().map(|s| s.step.clone()).collect()
+    }
+
     pub(in crate::app) fn discover(path: &Path) -> Self {
         let mut catalog = Self::default();
         let Ok(active) = path.canonicalize() else {
@@ -314,7 +319,7 @@ impl LoadedViewer {
         self.analysis_tab_user_selected = false;
         self.analysis_tab = AnalysisTab::Map;
         self.switching_analysis = true;
-        self.selected = None;
+        self.select_shape(None);
         self.highlighted.clear();
         self.replace_db(prepared);
         if preserve {
@@ -336,6 +341,18 @@ impl LoadedViewer {
         edit_domain: Option<crate::EditDomain>,
     ) -> Result<(), String> {
         self.navigation_guard()?;
+        // Studio can materialize a step after this viewer opened. Rediscover
+        // from the active workspace, never from the incoming IPC path.
+        if !self
+            .step_catalog
+            .steps
+            .iter()
+            .any(|e| e.manifest_path == manifest)
+        {
+            if let Some(active) = self.step_catalog.current() {
+                self.step_catalog = StepCatalog::discover(&active.manifest_path);
+            }
+        }
         let entry = self
             .step_catalog
             .steps
