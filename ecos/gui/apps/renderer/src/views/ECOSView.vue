@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { getActivePinia } from 'pinia'
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useRunnerWorkspace } from '@/modules/ai/runnerWorkspace'
+import type { RunnerActiveOperationSummary } from '@ecos-studio/shared'
+import DesktopStartHub from '@/modules/ai/entry/DesktopStartHub.vue'
 import CliInstallerCard from '@/components/CliInstallerCard.vue'
+import PdkTierPanel from '@/components/PdkTierPanel.vue'
 import DashboardActivityPanel from '@/components/dashboard/DashboardActivityPanel.vue'
 import DashboardProjectGrid from '@/components/dashboard/DashboardProjectGrid.vue'
 import DashboardQuickStartGrid from '@/components/dashboard/DashboardQuickStartGrid.vue'
@@ -39,6 +45,21 @@ const background = useBackgroundOperationStore()
 const session = getActivePinia() ? useBackendWorkspaceSession() : null
 const { currentProject, recentProjects } = useWorkspace()
 const { openWorkspace, openingWorkspace } = useShellWorkspaceNavigation()
+const openRunnerWorkspace = useRunnerWorkspace()
+const resumeError = ref('')
+async function resumeRunner(s: RunnerActiveOperationSummary) {
+  resumeError.value = ''
+  try {
+    await openRunnerWorkspace(
+      s.projectRoot,
+      s.workspaceId,
+      s.kind === 'tuning' ? { tuning: s.sessionId } : { session: s.sessionId },
+      s.kind === 'tuning' ? 'tuning' : true,
+    )
+  } catch (e) {
+    resumeError.value = String(e)
+  }
+}
 const resourcesReady = ref(false)
 
 function enrichProject(project: Project): Project {
@@ -202,6 +223,26 @@ function navigate(path: string): void {
           </button>
         </div>
       </header>
+      <section v-if="background.runnerSessions?.length" class="dashboard-actions">
+        <strong>{{
+          background.runnerSessions.every((s) => s.persistenceMode !== 'window_bound')
+            ? ui('后台 AI 托管任务（关窗不中断）')
+            : ui('AI 托管任务')
+        }}</strong>
+        <button
+          v-for="s in background.runnerSessions"
+          :key="s.sessionId"
+          class="dashboard-button"
+          :title="s.projectRoot"
+          @click="resumeRunner(s)"
+        >
+          {{ s.kind === 'autopilot' ? ui('Autopilot') : ui('自动调参') }} ·
+          {{ s.projectRoot.split('/').pop() }} / {{ s.workspaceId }}
+          {{ ui('· 继续查看') }}
+        </button>
+        <span v-if="resumeError" role="alert">{{ resumeError }}</span>
+      </section>
+      <DesktopStartHub v-if="resume?.kind !== 'running'" />
       <template v-if="resume || projectGroups.groups.length">
         <div class="dashboard-bento" :class="{ 'dashboard-bento--single': !resume }">
           <DashboardResumeHero
@@ -224,6 +265,7 @@ function navigate(path: string): void {
             @open-templates="navigate('/mpc')"
           />
         </div>
+        <DesktopStartHub v-if="resume?.kind === 'running'" />
         <DashboardProjectGrid
           :groups="projectGroups.groups"
           :total-projects="projectGroups.totalProjects"
@@ -244,7 +286,9 @@ function navigate(path: string): void {
           @open-resources="navigate('/tools')"
           @open-doctor="shell?.openDoctor()"
         />
-        <CliInstallerCard compact />
+        <PdkTierPanel compact @open="navigate('/tools')"
+          ><CliInstallerCard compact
+        /></PdkTierPanel>
       </footer>
     </div>
   </main>

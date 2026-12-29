@@ -7,6 +7,7 @@ import {
   type ChecklistFinding,
   type FlowStepSummary,
 } from '@ecos-studio/shared'
+import { stepTitleFor } from '@/i18n/steps'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import type { HomeLayoutThumbnail } from '@/composables/useHomeSnapshots'
 import { macroPlacementSourceThumbnail } from './layoutThumbnail'
@@ -61,7 +62,7 @@ export function dashboardFlowSteps(
         failure: step.failure,
         id: step.stepId,
         path: metadata?.path ?? step.stepId,
-        label: metadata?.label ?? step.name,
+        label: stepTitleFor(metadata?.label ?? step.name),
         status: flowNodeStatus(step.state),
         runtime: formatRuntime(step.runtimeSeconds),
         peakMemoryMb: step.peakMemoryMb ?? null,
@@ -79,6 +80,7 @@ function dashboardStepCheckState(
   step: FlowStepSummary,
   checklist: ChecklistFinding[],
 ): StepCheckState {
+  if (step.state === 'cancelled') return 'unavailable'
   const status = reconcileAdvisoryStepChecklistStatus(
     step.stepId,
     step.state,
@@ -92,7 +94,7 @@ function dashboardStepCheckState(
       return 'blocked'
     }
     if (
-      ['failed', 'cancelled', 'warning'].includes(step.state) ||
+      ['failed', 'warning'].includes(step.state) ||
       advisoryStepHasAnomaly(step.stepId, true, checklist)
     ) {
       return 'warning'

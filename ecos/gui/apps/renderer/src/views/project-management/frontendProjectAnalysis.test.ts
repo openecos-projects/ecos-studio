@@ -534,6 +534,14 @@ describe('buildFrontendProjectAnalysis', () => {
         metrics: [],
         gates: [],
         hotspots: [],
+        coverageScore: null,
+        lineCoveragePct: null,
+        branchCoveragePct: null,
+        simCases: [],
+        findings: [],
+        clockPort: null,
+        clockPortSource: null,
+        noClock: false,
       })
     },
   )

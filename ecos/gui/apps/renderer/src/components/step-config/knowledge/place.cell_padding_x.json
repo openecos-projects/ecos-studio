@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.cell_padding_x",
   "tool": {
-    "name": "DREAMPlace"
+    "name": "DREAMPlace",
+    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
+    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
   },
   "stage": "place",
   "surface": {
@@ -19,10 +21,7 @@
     "exclusive_maximum": false,
     "reference_values": [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16]
   },
-  "write_mapping": {
-    "kind": "site_to_dbu",
-    "site_width_required": true
-  },
+  "write_mapping": { "kind": "site_to_dbu", "site_width_required": true },
   "consumers": [
     {
       "consumer_id": "dreamplace.cell_size_expansion",
@@ -33,6 +32,14 @@
   ],
   "runtime_probe_ids": ["dreamplace.cell_size_expansion"],
   "source_spans": [
+    {
+      "span_id": "dreamplace.cell_padding.report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/parameter_runtime_observer.py",
+      "start": 1,
+      "end": 349,
+      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    },
     {
       "span_id": "dreamplace.cell_padding.capacity_limit",
       "role": "native_normalization",
@@ -74,9 +81,7 @@
       "sha256": "sha256:5d6d80504647b989262a11ff002faade678e8975305b8562d90bbbea3e38dcf4"
     }
   ],
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "runtime_semantics": {
     "mechanism": "Actual horizontal padding is reported in sites after quantization and capacity limiting. Requested zero is effective when padding is disabled; a positive request reduced to zero is inactive. Post-legalization restoration is not a parameter-state change. Padding inflates movable node area, so it raises the utilization floor that rewrites place.target_density requests below it.",
     "source_span_ids": [

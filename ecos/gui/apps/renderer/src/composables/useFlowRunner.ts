@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from './useWorkspace'
@@ -254,8 +255,8 @@ export function useFlowRunner() {
     if (!directory || !requestScope) {
       showToast({
         severity: 'error',
-        summary: 'No Workspace Open',
-        detail: 'Open a workspace before running a flow step.',
+        summary: ui('No Workspace Open'),
+        detail: ui('Open a workspace before running a flow step.'),
         life: 5000,
       })
       return { step: step as StepEnum, state: StateEnum.Invalid }
@@ -300,15 +301,15 @@ export function useFlowRunner() {
         if (result.data?.state === StateEnum.Success) {
           showToast({
             severity: 'success',
-            summary: 'Step Completed',
-            detail: `${step} finished successfully`,
+            summary: ui('Step Completed'),
+            detail: ui('{0} finished successfully', step),
             life: 4000,
           })
         } else {
           showToast({
             severity: 'error',
-            summary: 'Step Failed',
-            detail: `${step} did not complete successfully`,
+            summary: ui('Step Failed'),
+            detail: ui('{0} did not complete successfully', step),
             life: 6000,
           })
         }
@@ -332,8 +333,8 @@ export function useFlowRunner() {
       lastRunResult.value = { step: step as StepEnum, state: StateEnum.Ongoing }
       showToast({
         severity: 'info',
-        summary: 'Step Started',
-        detail: `${step} is running`,
+        summary: ui('Step Started'),
+        detail: ui('{0} is running', step),
         life: 3000,
       })
       return lastRunResult.value
@@ -353,7 +354,7 @@ export function useFlowRunner() {
       console.error('Single-step run failed:', err)
       showToast({
         severity: 'error',
-        summary: 'Step Error',
+        summary: ui('Step Error'),
         detail: err instanceof Error ? err.message : String(err),
         life: 6000,
       })
@@ -388,8 +389,8 @@ export function useFlowRunner() {
     if (!directory || !requestScope) {
       showToast({
         severity: 'error',
-        summary: 'No Workspace Open',
-        detail: 'Open a workspace before running the flow.',
+        summary: ui('No Workspace Open'),
+        detail: ui('Open a workspace before running the flow.'),
         life: 5000,
       })
       return null
@@ -423,7 +424,7 @@ export function useFlowRunner() {
         clearHomeRunArtifactResetAwaitingBackendStart(directory)
         return null
       }
-      const flowLabel = designTool === 'frontend' ? 'Frontend Flow' : 'RTL2GDS'
+      const flowLabel = designTool === 'frontend' ? ui('Frontend Flow') : 'RTL2GDS'
       console.log(`Starting ${flowLabel}...`)
       const runSessionId = workspaceSession.value.sessionId
 
@@ -445,7 +446,7 @@ export function useFlowRunner() {
           showToast({
             severity: 'success',
             summary: `${flowLabel} Completed`,
-            detail: 'All flow steps finished successfully',
+            detail: ui('All flow steps finished successfully'),
             life: 5000,
           })
         } else {
@@ -453,7 +454,7 @@ export function useFlowRunner() {
           error.value = result.message?.[0] || `${flowLabel} failed`
           showToast({
             severity: 'error',
-            summary: `${flowLabel} Failed`,
+            summary: ui('{0} Failed', flowLabel),
             detail: error.value ?? 'Unknown error',
             life: 8000,
           })
@@ -485,7 +486,7 @@ export function useFlowRunner() {
           : options.fromStep || options.toStep
             ? 'Flow Range Started'
             : 'RTL2GDS Started',
-        detail: 'Flow is running in ECC.',
+        detail: ui('Flow is running in ECC.'),
         life: 3000,
       })
       return operation
@@ -509,7 +510,7 @@ export function useFlowRunner() {
       state.value = StateEnum.Imcomplete
       showToast({
         severity: 'error',
-        summary: `${designTool === 'frontend' ? 'Frontend Flow' : 'RTL2GDS'} Error`,
+        summary: `${designTool === 'frontend' ? ui('Frontend Flow') : 'RTL2GDS'} Error`,
         detail: error.value ?? 'Unknown error',
         life: 8000,
       })

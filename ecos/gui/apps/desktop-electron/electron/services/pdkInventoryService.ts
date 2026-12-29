@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { compareReleaseVersions } from './ecosup/ecosupUpdates'
 import { isDeepStrictEqual } from 'node:util'
 import { homedir } from 'node:os'
 import { mkdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { DEFAULT_ICS55_DATA_VERSION, DEFAULT_ICS55_FAMILY_ID } from '@ecos-studio/shared'
 import type {
   ManualPdkConfiguration,
   PdkBindRequest,
@@ -22,6 +24,12 @@ import {
   type PdkInventoryFile,
   type PdkInventoryBinding,
 } from './pdkInventoryMigration'
+import {
+  canonicalPdkFamilyId,
+  ics55DataVersion,
+  isIcs55Family,
+  isIcs55ReleaseCandidate,
+} from './ics55Pdk'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
@@ -48,7 +56,38 @@ export interface ManagedPdkInstallationRequest extends PdkImportRequest {
   version: string
 }
 
+export function selectDefaultIcs55Pdk(installations: PdkInstallationSnapshot[]) {
+  return installations
+    .filter(
+      (pdk) =>
+        isIcs55Family(pdk.familyId) &&
+        pdk.readiness === 'ready' &&
+        pdk.supportsEccDefaults &&
+        (!pdk.version || isIcs55ReleaseCandidate(pdk.version)),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.ownership === 'managed') - Number(a.ownership === 'managed') ||
+        comparePdkVersions(b.version, a.version),
+    )[0]
+}
+
+function comparePdkVersions(a: string | null, b: string | null) {
+  if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b))
+  try {
+    return compareReleaseVersions(a, b)
+  } catch {
+    return a.localeCompare(b, 'en', { numeric: true })
+  }
+}
+
 export class PdkInventoryService {
+  private activeEcosupRoot?: string
+
+  setActiveEcosupRoot(root?: string) {
+    this.activeEcosupRoot = root
+  }
+
   private operation: Promise<void> = Promise.resolve()
   private legacyCleanupComplete = false
   private readonly options: Required<
@@ -73,18 +112,30 @@ export class PdkInventoryService {
     }
   }
 
-  async importInstallation(request: PdkImportRequest): Promise<PdkInstallationSnapshot> {
+  async importInstallation(
+    request: PdkImportRequest & Pick<PdkInstallationRecord, 'origin'>,
+  ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const root = await canonicalDirectory(request.root)
       const inventory = await this.readInventory()
       const existing = inventory.installations.find(
         (installation) => installation.root === root,
       )
-      if (existing) return await this.snapshot(existing)
+      if (existing) {
+        if (request.origin && !isDeepStrictEqual(existing.origin, request.origin)) {
+          existing.origin = request.origin
+          await this.writeInventory(inventory)
+        }
+        return await this.snapshot(existing)
+      }
 
+      const familyId = canonicalPdkFamilyId(
+        requiredText(request.familyId, 'PDK Family ID'),
+      )
       const installation: PdkInstallationRecord = {
-        id: localInstallationId(request.familyId, root),
-        familyId: requiredText(request.familyId, 'PDK Family ID'),
+        ...(request.origin && { origin: request.origin }),
+        id: localInstallationId(familyId, root),
+        familyId,
         displayName: requiredText(request.displayName, 'PDK display name'),
         version: request.version?.trim() || null,
         root,
@@ -115,11 +166,14 @@ export class PdkInventoryService {
       const inventory = await this.readInventory()
       throwIfAborted(signal)
       const originalInventory = structuredClone(inventory)
+      const familyId = canonicalPdkFamilyId(
+        requiredText(request.familyId, 'PDK Family ID'),
+      )
       let installation = inventory.installations.find(
         (candidate) => candidate.id === request.id || candidate.root === root,
       )
       if (installation) {
-        installation.familyId = requiredText(request.familyId, 'PDK Family ID')
+        installation.familyId = familyId
         installation.displayName = requiredText(request.displayName, 'PDK display name')
         installation.version = request.version.trim() || null
         installation.root = root
@@ -131,7 +185,7 @@ export class PdkInventoryService {
       } else {
         installation = {
           id: requiredText(request.id, 'PDK Installation ID'),
-          familyId: requiredText(request.familyId, 'PDK Family ID'),
+          familyId,
           displayName: requiredText(request.displayName, 'PDK display name'),
           version: request.version.trim() || null,
           root,
@@ -185,6 +239,7 @@ export class PdkInventoryService {
 
   async resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
@@ -192,14 +247,14 @@ export class PdkInventoryService {
         inventory,
         projectId,
         projectRoot,
-        request.requirement,
+        requirement,
       )
       if (!resolution) return null
       if (resolution.action === 'keep') return publicBinding(resolution.binding)
       if (resolution.action === 'sync') {
         // The Requirement drifted but the bound Installation still satisfies
         // it; sync the stored Requirement instead of failing validation later.
-        resolution.binding.requirement = request.requirement
+        resolution.binding.requirement = requirement
         await this.writeInventory(inventory)
         return publicBinding(resolution.binding)
       }
@@ -210,7 +265,7 @@ export class PdkInventoryService {
         projectId,
         projectRoot,
         installationId: resolution.installation.id,
-        requirement: request.requirement,
+        requirement,
       }
       inventory.bindings.push(binding)
       await this.writeInventory(inventory)
@@ -223,13 +278,14 @@ export class PdkInventoryService {
     options?: { preserveDifferentBinding?: boolean },
   ): Promise<PdkBinding> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
       const installation = await this.bindableInstallation(
         inventory,
         request.installationId,
-        request.requirement,
+        requirement,
       )
       const matchesProject = (candidate: PdkInventoryBinding) =>
         candidate.projectId === projectId && candidate.projectRoot === projectRoot
@@ -238,7 +294,7 @@ export class PdkInventoryService {
         if (existing?.installationId) {
           if (
             existing.installationId === installation.id &&
-            isDeepStrictEqual(existing.requirement, request.requirement)
+            isDeepStrictEqual(existing.requirement, requirement)
           ) {
             return publicBinding(existing)
           }
@@ -251,7 +307,7 @@ export class PdkInventoryService {
         projectId,
         projectRoot,
         installationId: installation.id,
-        requirement: request.requirement,
+        requirement,
       }
       inventory.bindings = inventory.bindings.filter(
         (candidate) => !matchesProject(candidate),
@@ -266,6 +322,7 @@ export class PdkInventoryService {
     request: PdkWorkspaceValidationRequest,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId = requiredText(request.projectId, 'Project ID')
       const inventory = await this.readInventory()
@@ -277,7 +334,7 @@ export class PdkInventoryService {
       return await this.workspaceInstallation(
         inventory,
         binding.installationId,
-        request.requirement,
+        requirement,
       )
     })
   }
@@ -292,6 +349,7 @@ export class PdkInventoryService {
     request: PdkWorkspacePreviewRequest,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
+      const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
       const projectId =
         request.projectMode === 'create' && !request.projectId?.trim()
@@ -300,30 +358,19 @@ export class PdkInventoryService {
       const inventory = await this.readInventory()
       const installationId = request.installationId?.trim()
       if (installationId) {
-        await this.bindableInstallation(inventory, installationId, request.requirement)
-        return await this.workspaceInstallation(
-          inventory,
-          installationId,
-          request.requirement,
-        )
+        await this.bindableInstallation(inventory, installationId, requirement)
+        return await this.workspaceInstallation(inventory, installationId, requirement)
       }
       if (!projectId) {
-        const installation = await this.uniqueEligibleInstallation(
-          inventory,
-          request.requirement,
-        )
+        const installation = await this.uniqueEligibleInstallation(inventory, requirement)
         if (!installation) throw new Error('Project PDK Requirement is unbound')
-        return await this.workspaceInstallation(
-          inventory,
-          installation.id,
-          request.requirement,
-        )
+        return await this.workspaceInstallation(inventory, installation.id, requirement)
       }
       const resolution = await this.bindingResolution(
         inventory,
         projectId,
         projectRoot,
-        request.requirement,
+        requirement,
       )
       if (!resolution) throw new Error('Project PDK Requirement is unbound')
       return await this.workspaceInstallation(
@@ -331,7 +378,7 @@ export class PdkInventoryService {
         resolution.action === 'bind'
           ? resolution.installation.id
           : requiredText(resolution.binding.installationId ?? '', 'PDK Installation ID'),
-        request.requirement,
+        requirement,
       )
     })
   }
@@ -390,6 +437,11 @@ export class PdkInventoryService {
     const matching: PdkInstallationRecord[] = []
     for (const installation of inventory.installations) {
       if (installation.familyId !== requirement.familyId) continue
+      if (
+        installation.origin?.provider === 'ecosup' &&
+        installation.root !== this.activeEcosupRoot
+      )
+        continue
       const snapshot = await this.snapshot(installation)
       if (!installationSatisfiesRequirement(snapshot, requirement)) {
         continue
@@ -399,7 +451,8 @@ export class PdkInventoryService {
         matching.push(installation)
       }
     }
-    return matching.length === 1 ? matching[0]! : null
+    const active = matching.find((item) => item.root === this.activeEcosupRoot)
+    return active ?? (matching.length === 1 ? matching[0]! : null)
   }
 
   /** The Installation `bindInstallation` binds, after its eligibility checks. */
@@ -460,6 +513,8 @@ export class PdkInventoryService {
         (candidate) => candidate.id === request.installationId,
       )
       if (!installation) throw new Error('PDK Installation was not found')
+      if (installation.origin?.provider === 'ecosup')
+        throw new Error('This PDK view is managed by ecosup')
       if ((await this.snapshot(installation)).readiness !== 'missing') {
         throw new Error('Only a Missing PDK Installation can be located')
       }
@@ -500,6 +555,8 @@ export class PdkInventoryService {
         (candidate) => candidate.id === installationId,
       )
       if (!installation) throw new Error('PDK Installation was not found')
+      if (installation.origin?.provider === 'ecosup')
+        throw new Error('This PDK view is managed by ecosup')
       const removedBindings = inventory.bindings.filter(
         (binding) => binding.installationId === installation.id,
       )
@@ -563,24 +620,22 @@ export class PdkInventoryService {
       'readiness' | 'reason' | 'supportsEccDefaults' | 'defaultResources'
     > & { dataVersion: string | null }
   > {
-    const marker = (
-      await readFile(join(root, 'VERSION'), 'utf8').catch((error) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
-        throw error
-      })
-    ).trim()
+    let dataVersion: string | null = null
     try {
-      const major = release?.match(/^([12])\./)?.[1]
-      if (major && (marker || 'ics55-v1') !== `ics55-v${major}`) {
+      dataVersion = await ics55DataVersion(root)
+      if (release && !isIcs55ReleaseCandidate(release)) {
+        throw new Error(`Unsupported ICS55 release ${release}`)
+      }
+      if (dataVersion !== DEFAULT_ICS55_DATA_VERSION) {
         throw new Error(
-          `PDK VERSION ${marker || '(missing)'} does not match registry version ${release}`,
+          `Expected ${DEFAULT_ICS55_DATA_VERSION}, found PDK VERSION ${dataVersion || '(missing)'}`,
         )
       }
       if (!this.options.verifyIcs55Root)
         throw new Error('ECC PDK verification is unavailable')
       const defaultResources = await this.options.verifyIcs55Root(root, refresh)
       return {
-        dataVersion: marker || null,
+        dataVersion,
         readiness: 'ready',
         reason: null,
         supportsEccDefaults: true,
@@ -588,7 +643,7 @@ export class PdkInventoryService {
       }
     } catch (error) {
       return {
-        dataVersion: marker || null,
+        dataVersion,
         readiness: 'invalid',
         reason: error instanceof Error ? error.message : String(error),
         supportsEccDefaults: false,
@@ -607,10 +662,10 @@ export class PdkInventoryService {
           ...installation,
           readiness: 'missing',
           reason: 'PDK root is unavailable',
-          supportsEccDefaults: installation.familyId === 'ics55',
+          supportsEccDefaults: installation.familyId === DEFAULT_ICS55_FAMILY_ID,
         }
       }
-      if (installation.familyId !== 'ics55') {
+      if (installation.familyId !== DEFAULT_ICS55_FAMILY_ID) {
         return {
           ...installation,
           readiness: 'unverified',
@@ -620,9 +675,7 @@ export class PdkInventoryService {
       }
       const { dataVersion, ...health } = await this.inspectIcs55Root(
         installation.root,
-        installation.ownership === 'managed'
-          ? (installation.version ?? undefined)
-          : undefined,
+        installation.version ?? undefined,
         refresh,
       )
       return {
@@ -635,7 +688,7 @@ export class PdkInventoryService {
         ...installation,
         readiness: 'missing',
         reason: 'PDK root is unavailable',
-        supportsEccDefaults: installation.familyId === 'ics55',
+        supportsEccDefaults: installation.familyId === DEFAULT_ICS55_FAMILY_ID,
       }
     }
   }
@@ -656,12 +709,12 @@ export class PdkInventoryService {
         await resumeLegacyPdkMigration(this.options)
         this.legacyCleanupComplete = true
       }
-      return value as PdkInventoryFile
+      return canonicalizeFamilies(value as PdkInventoryFile)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         const inventory = await migrateLegacyPdkInventory(this.options)
         this.legacyCleanupComplete = true
-        return inventory
+        return canonicalizeFamilies(inventory)
       }
       throw error
     }
@@ -684,6 +737,16 @@ export class PdkInventoryService {
       release()
     }
   }
+}
+
+// Keep existing IDs and paths stable, including the references in project bindings.
+function canonicalizeFamilies(inventory: PdkInventoryFile): PdkInventoryFile {
+  for (const item of inventory.installations)
+    item.familyId = canonicalPdkFamilyId(item.familyId)
+  for (const { requirement } of inventory.bindings) {
+    if (requirement) requirement.familyId = canonicalPdkFamilyId(requirement.familyId)
+  }
+  return inventory
 }
 
 async function canonicalDirectory(path: string): Promise<string> {
@@ -719,12 +782,19 @@ function publicBinding(binding: PdkInventoryBinding): PdkBinding {
   }
 }
 
+function canonicalRequirement(requirement: PdkRequirement): PdkRequirement {
+  return {
+    ...requirement,
+    familyId: canonicalPdkFamilyId(requiredText(requirement.familyId, 'PDK Family ID')),
+  }
+}
+
 function installationSatisfiesRequirement(
   installation: PdkInstallationRecord,
   requirement: PdkResolveBindingRequest['requirement'],
 ): boolean {
   return (
-    installation.familyId === requiredText(requirement.familyId, 'PDK Family ID') &&
+    installation.familyId === requirement.familyId &&
     (!requirement.version || installation.version === requirement.version)
   )
 }

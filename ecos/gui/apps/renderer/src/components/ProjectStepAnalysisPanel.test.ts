@@ -134,7 +134,7 @@ describe('ProjectStepAnalysisPanel', () => {
 
     const rail = wrapper.findAll('.step-rail-item')
     expect(rail).toHaveLength(2)
-    expect(rail[0].text()).toContain('Route')
+    expect(rail[0].text()).toContain('Routing')
     expect(rail[0].find('.step-rail-mark').classes()).toContain('bad')
     expect(rail[1].find('.step-rail-mark').classes()).toContain('none')
 

@@ -4,6 +4,7 @@ import type { PowerProps, AnalysisEvents, AnalysisKpi } from './analysisTypes'
 import { useAnalysisI18n } from './analysisI18n'
 import { buildPowerInsights } from './analysisBlockers'
 import {
+  current,
   num,
   mw,
   mv,
@@ -37,11 +38,24 @@ watch(
 const groups = computed(() =>
   [...(p.value?.groups ?? [])].sort((a, b) => b.percent - a.percent),
 )
+const unverifiedMacro = computed(() => {
+  const groupsForMacros = groups.value.filter((g) =>
+    /^(memory|macro|black[ _-]?box)$/i.test(g.group),
+  )
+  return (
+    (props.macroCount ?? groupsForMacros.length) > 0 &&
+    !groupsForMacros.some((g) => g.totalUw > 0)
+  )
+})
 const insights = computed(() => buildPowerInsights(props.power, locale.value))
 const clock = computed(() => insights.value.find((i) => i.id === 'clock'))
 const items = computed<AnalysisKpi[]>(() => {
   const m = e.value
   const ir = m?.topIrHotspots[0]
+  const rails = [
+    m?.vddWorstDropRatio != null && 'VDD ' + pct(m.vddWorstDropRatio * 100),
+    m?.vssWorstBounceRatio != null && 'VSS ' + pct(m.vssWorstBounceRatio * 100),
+  ].filter(Boolean)
   const em = m?.emViolationCount ?? m?.emSummary?.violations
   return [
     {
@@ -58,9 +72,12 @@ const items = computed<AnalysisKpi[]>(() => {
     },
     {
       label: t('ir'),
-      value: mv(ir?.dropMv),
+      value: rails.length
+        ? pct(m?.irDropRatio != null ? m.irDropRatio * 100 : null)
+        : mv(ir?.dropMv),
       detail:
-        pct(m?.irDropRatio != null ? m.irDropRatio * 100 : ir?.dropPercent) + ' VDD',
+        rails.join(' · ') ||
+        pct(m?.irDropRatio != null ? m.irDropRatio * 100 : ir?.dropPercent),
     },
     {
       label: t('em'),
@@ -83,6 +100,19 @@ const parts = computed(() => [
 </script>
 <template>
   <div class="ea-view">
+    <div
+      v-if="qor && (qor.power.normalizedUwPerMhzKgate != null || qor.priorsSource)"
+      class="ea-row"
+    >
+      <strong v-if="qor.power.normalizedUwPerMhzKgate != null">
+        {{ t('normalizedPower') }} · {{ num(qor.power.normalizedUwPerMhzKgate, 5) }} µW /
+        (MHz·kCell) {{ qor.power.advisoryBand }}
+      </strong>
+      <span v-if="qor.priorsSource" class="ea-pill"
+        >{{ t('priors') }} · {{ qor.priorsSource.releaseId ?? '—' }} ·
+        {{ qor.priorsSource.matchLevel }}</span
+      >
+    </div>
     <AnalysisEmptyState
       v-if="!p?.available && !e?.available && !rc?.available"
       :loading="loading"
@@ -151,6 +181,9 @@ const parts = computed(() => [
         </section>
         <section class="ea-card">
           <h3>{{ t('groups') }} · µW</h3>
+          <div v-if="unverifiedMacro" class="ea-note ea-value" data-tone="warn">
+            {{ t('macroModel') }}
+          </div>
           <div class="ea-scroll">
             <table>
               <thead>
@@ -215,6 +248,22 @@ const parts = computed(() => [
           :data-tone="row.severity === 'warn' ? 'warn' : 'bad'"
         >
           {{ row.title }} · {{ row.detail }}
+        </div>
+        <div
+          v-if="e.supplyCoverage && insights.some((row) => row.id === 'exploratory')"
+          class="ea-note ea-value"
+          data-tone="warn"
+        >
+          <strong v-if="e.supplyCoverage?.allowUnmappedPgPins">{{
+            t('emirRisk')
+          }}</strong>
+          <div v-if="e.supplyCoverage">
+            {{ t('missingContacts') }} ·
+            {{ num(e.supplyCoverage.suppliesWithoutBothContacts) }} ·
+            {{ t('unmappedCurrent') }} ·
+            {{ current(e.supplyCoverage.unmappedPowerCurrentA) }} /
+            {{ current(e.supplyCoverage.unmappedGroundCurrentA) }}
+          </div>
         </div>
         <EmirHotspots :emir="e" />
       </template>

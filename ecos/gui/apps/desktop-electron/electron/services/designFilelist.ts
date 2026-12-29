@@ -63,11 +63,17 @@ export function resolveFilelistPath(entryPath: string, filelistDir: string): str
   return joinLocalPath(filelistDir, trimmed)
 }
 
-export function formatFilelistEntry(relativePath: string): string {
+export function formatFilelistEntry(path: string): string {
+  // A leading directive character would hide this source from the reader.
+  const relativePath = /^[+`#-]/.test(path) ? './' + path : path
   // Matches ECC's format_filelist_path(): a path the grammar cannot encode
   // unambiguously is rejected rather than written back in a form that parses
   // as something else.
-  if (/[\r\n]/.test(relativePath)) {
+  if (
+    Array.from(relativePath).some((char) =>
+      '\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029'.includes(char),
+    )
+  ) {
     throw new Error(`Cannot add to filelist: path contains a line break: ${relativePath}`)
   }
   // Quoting keeps parseFilelistContent() from reading the entry as a comment

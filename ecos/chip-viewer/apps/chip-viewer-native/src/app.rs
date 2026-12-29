@@ -77,6 +77,8 @@ mod snapshot_reload;
 mod step_report;
 mod step_view;
 mod theme_fonts;
+#[path = "app/viewer/visual_bridge/mod.rs"]
+mod visual_bridge;
 pub(crate) use theme_fonts::{install_cjk_fonts, UiTheme};
 #[path = "app/analysis/timing.rs"]
 mod timing;
@@ -168,6 +170,7 @@ impl ChipViewerApp {
         sta_feature_dir: Option<PathBuf>,
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
+        visual_ipc: Option<crate::visual_ipc::VisualIpcPaths>,
     ) -> Self {
         let edit_enabled = edit_domain == crate::EditDomain::Macro;
         let (sender, receiver) = mpsc::channel();
@@ -213,6 +216,7 @@ impl ChipViewerApp {
                 sta_feature_dir,
                 target_format,
                 render_mode,
+                visual_ipc,
             }),
             ipc: None,
             theme_initialized: false,
@@ -313,6 +317,10 @@ impl ChipViewerApp {
                     loaded.configure_domain(loading.edit_domain);
                     loaded.readonly_while_running = loading.readonly_while_running;
                     loaded.configure_timing_feature_dir(loading.sta_feature_dir.take());
+                    loaded.visual_ipc = loading
+                        .visual_ipc
+                        .take()
+                        .map(visual_bridge::VisualIpcBridge::new);
                     Some(ViewerState::Loaded(loaded))
                 }
                 Ok(Err(err)) => Some(ViewerState::Error(err)),

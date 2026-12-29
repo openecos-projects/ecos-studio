@@ -4,6 +4,7 @@ import {
   type EccBackgroundOperationProjection,
   type EccBackgroundWorkspaceCreation,
 } from '@ecos-studio/shared'
+import { disconnectRunnerClients } from '../services/aiRunner/runnerClient'
 import { confirmWindowClose } from '../services/windowService'
 import { ShutdownCoordinator } from './shutdownCoordinator'
 import type { ShutdownScope } from './shutdownBlockers'
@@ -31,6 +32,7 @@ export function createShutdownCoordinator(
   runtime: RuntimeHost,
   journal: CreationJournal,
   disposeViewer?: () => Promise<void>,
+  disposeCopilot?: () => Promise<void>,
 ): ShutdownCoordinator {
   const withoutDetachedFlows = (
     projection: EccBackgroundOperationProjection,
@@ -49,8 +51,10 @@ export function createShutdownCoordinator(
 
   let coordinator!: ShutdownCoordinator
   coordinator = new ShutdownCoordinator({
+    disconnectRunnerClients,
     approve: async (scope) => {
       if (scope.kind === 'application') {
+        await disposeCopilot?.()
         await disposeViewer?.()
         for (const window of BrowserWindow.getAllWindows()) {
           confirmWindowClose(window)

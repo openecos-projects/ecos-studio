@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "floorplan.core_util",
   "tool": {
-    "name": "ECC-Floorplan"
+    "name": "ECC-Floorplan",
+    "revision": "ecc.agent.floorplan_parameter_observer.v2",
+    "source_sha256": "sha256:d00195368831c4fc319e44fa851006978cadb71515e4d9e4f90814141e9acd76"
   },
   "stage": "postFloorplan",
   "surface": {
@@ -22,9 +24,7 @@
       0.95
     ]
   },
-  "write_mapping": {
-    "kind": "identity"
-  },
+  "write_mapping": { "kind": "identity" },
   "consumers": [
     {
       "consumer_id": "ifp.die_builder.die_utilization",
@@ -35,6 +35,14 @@
   ],
   "runtime_probe_ids": ["ifp.die_builder.die_utilization"],
   "source_spans": [
+    {
+      "span_id": "ifp.floorplan.runtime_report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/floorplan_parameter_observer.py",
+      "start": 1,
+      "end": 113,
+      "sha256": "sha256:d00195368831c4fc319e44fa851006978cadb71515e4d9e4f90814141e9acd76"
+    },
     {
       "span_id": "ifp.die_builder.config",
       "role": "native_normalization",
@@ -70,9 +78,7 @@
       }
     ]
   },
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "effectiveness_conditions": [
     {
       "kind": "geometry_construction",

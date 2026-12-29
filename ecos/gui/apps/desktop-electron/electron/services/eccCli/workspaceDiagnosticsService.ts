@@ -1,4 +1,6 @@
-import { diagnosticInput, repairInput } from './workspaceRepairInput'
+import { diagnosticInput, repairInput, repairParameters } from './workspaceRepairInput'
+import { acceptsRepair, readTuningCatalog } from './tuningCatalog'
+import { readConfiguredFloorplan } from '../aiRunner/eccExecutionAdapter'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import {
@@ -58,9 +60,18 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
         resolve(project, ws.workspace_path) === path &&
         (input.workspaceId === undefined || input.workspaceId === ws.workspace_id),
     )
-    if (!entry || !/^[\w][\w.-]*$/.test(entry.workspace_id))
+    if (
+      !entry ||
+      !/^[\w][\w.-]*$/.test(entry.workspace_id) ||
+      manifest.workspaces.some(
+        (other) =>
+          other !== entry &&
+          (other.workspace_id === entry.workspace_id ||
+            resolve(project, other.workspace_path) === path),
+      )
+    )
       throw new Error('Workspace is not registered at this path.')
-    return { project, path, entry }
+    return { project, path, entry, fixedFrame: Boolean(manifest.mpc) }
   }
 
   previewWorkspaceRepair(input: Input<'previewWorkspaceRepair'>) {
@@ -74,9 +85,22 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
     mode: 'apply' | 'dry_run',
   ): Promise<WorkspaceRepairResult> {
     const input = repairInput(raw)
-    const { project, path, entry } = await this.workspace(input)
+    const { project, path, entry, fixedFrame } = await this.workspace(input)
+    const changes = repairParameters(input)
+    if (changes.some(([key]) => key.split(':').at(-1) === 'floorplan.core_util')) {
+      if (fixedFrame) throw Error('Fixed MPC frame cannot expand for utilization rescue.')
+      const settings = await readConfiguredFloorplan(project, entry.workspace_id)
+      if (settings.fixedOutline)
+        throw Error('Fixed die outline cannot expand for utilization rescue.')
+    }
     if (input.targetWorkspace === entry.workspace_id)
       throw new Error('Target matches source workspace.')
+    // Apply can follow preview after an ECC upgrade. Never trust stale action metadata.
+    if (
+      changes.length &&
+      !acceptsRepair(await readTuningCatalog(this.cli, project), changes)
+    )
+      throw Error('This repair parameter is not supported by the current tool.')
     const args = [
       'workspace',
       'repair',

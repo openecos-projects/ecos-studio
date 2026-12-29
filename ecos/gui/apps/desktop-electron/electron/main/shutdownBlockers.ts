@@ -10,6 +10,8 @@ export interface ShutdownScope {
 }
 
 export interface ShutdownBlockerSummary {
+  /** Informational only. Runner work has its own lifetime and cannot block Electron. */
+  detachedBackgroundSessions?: number
   activeFlows: number
   details: string[]
   finalizations: number
@@ -102,7 +104,7 @@ export function buildShutdownBlockers(options: {
 export function hasShutdownBlockers(blockers: ShutdownBlockerSummary): boolean {
   return (
     blockers.activeFlows +
-      blockers.finalizations +
+      +blockers.finalizations +
       blockers.pendingCommands +
       blockers.pendingCreations +
       blockers.snapshotFailures >

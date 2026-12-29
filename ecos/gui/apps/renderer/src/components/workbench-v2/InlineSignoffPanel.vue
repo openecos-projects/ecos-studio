@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { missingMacroGds } from './signoffChecks'
 import MarkdownIt from 'markdown-it'
 import type { ChecklistFinding } from '@ecos-studio/shared'
 import { localizedStatus } from '@/i18n/statusLabel'
@@ -9,6 +11,7 @@ import { useDesignReportExport } from '@/composables/useDesignReportExport'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import type { AnalysisTab } from './workbenchNavigation'
 import type { JourneyStep } from './workspaceJourney'
+import ReceiptActions from './ReceiptActions.vue'
 import SignoffChecklistTable from './SignoffChecklistTable.vue'
 
 const props = withDefaults(
@@ -94,6 +97,38 @@ function gateTone(state: string) {
   }
 }
 
+const macroWarnings = computed(() => missingMacroGds(props.findings))
+const requiredGroups = computed(
+  () => review.value.result?.groups.filter((group) => group.expected > 0) ?? [],
+)
+const hardenPending = computed(() =>
+  props.steps.some(
+    (step) =>
+      step.id.toLowerCase() === 'harden' &&
+      !['succeeded', 'success', 'warning'].includes(step.state.toLowerCase()),
+  ),
+)
+const unavailable = computed(() => !requiredGroups.value.length || hardenPending.value)
+const canExportPackage = computed(
+  () =>
+    !props.running &&
+    canConfirmSignoffPackageExport.value &&
+    !unavailable.value &&
+    macroWarnings.value.length === 0,
+)
+const blockers = computed(() => {
+  const upstream = props.findings.filter(
+    (f) => f.blocked && f.step.toLowerCase() !== 'harden',
+  )
+  if (upstream.length)
+    return [...new Set(upstream.map((f) => f.step.toUpperCase() + ' · ' + f.title))].join(
+      ' / ',
+    )
+  return props.gates
+    .filter((g) => /^(failed|blocked|fail)$/i.test(g.state))
+    .map((g) => g.caption ?? analysisTabLabel(g.tab))
+    .join(' / ')
+})
 const provenanceSummary = computed(() => {
   const prov = review.value.result?.provenance
   if (!prov) return null
@@ -149,6 +184,7 @@ const provenanceSummary = computed(() => {
       return { badge: prov.packageScope, detail: origin }
   }
 })
+defineExpose({ exportSignoffPackage })
 </script>
 <template>
   <section class="wb-stack">
@@ -173,6 +209,17 @@ const provenanceSummary = computed(() => {
       </button>
     </div>
 
+    <p
+      v-for="warning in macroWarnings"
+      :key="warning.step + warning.id"
+      class="wb-card wb-bad"
+      role="alert"
+    >
+      <strong>{{
+        label('Missing macro GDS · Not foundry tapeout GDS', '宏 GDS 缺失 · 非制造级 GDS')
+      }}</strong>
+      {{ stepTitleFor(warning.step) }} · {{ warning.summary }}
+    </p>
     <SignoffChecklistTable
       v-if="findings.length"
       :key="workspacePath"
@@ -194,7 +241,8 @@ const provenanceSummary = computed(() => {
         <div class="wb-row">
           <button
             type="button"
-            class="wb-button wb-primary"
+            class="wb-button"
+            :class="{ 'wb-primary': !canExportPackage }"
             :disabled="running || review.loading"
             @click="
               review.visible ? refreshSignoffPackageReview() : exportSignoffPackage()
@@ -205,7 +253,8 @@ const provenanceSummary = computed(() => {
           <button
             type="button"
             class="wb-button"
-            :disabled="running || !canConfirmSignoffPackageExport || !review.result"
+            :class="{ 'wb-primary': canExportPackage }"
+            :disabled="!canExportPackage"
             @click="confirmSignoffPackageExport()"
           >
             {{ w('exportPackage') }}
@@ -214,7 +263,47 @@ const provenanceSummary = computed(() => {
         <p v-if="review.loading" role="status">
           {{ label('Checking signoff artifacts…', '正在检查签核产物…') }}
         </p>
-        <p v-else-if="review.error" class="wb-bad" role="alert">{{ review.error }}</p>
+        <div
+          v-else-if="
+            review.error || (review.visible && (unavailable || macroWarnings.length))
+          "
+          class="wb-bad"
+          role="alert"
+        >
+          <strong>{{ label('Blocked / Unavailable', '阻塞 / 不可用') }}</strong>
+          <p v-if="macroWarnings.length">
+            {{ label('Not foundry tapeout GDS', '非制造级 GDS') }} ·
+            {{ macroWarnings.map((f) => f.summary).join(' · ') }}
+          </p>
+          <p v-if="unavailable && !review.error">
+            {{
+              label(
+                'Signoff manifest unavailable or Harden has not completed.',
+                '签核清单不可用或 Harden 尚未完成。',
+              )
+            }}
+          </p>
+          <p v-if="blockers">
+            {{ label('Upstream blockers', '上游阻塞项') }} · {{ blockers }}
+          </p>
+          <p v-if="review.error">{{ review.error }}</p>
+          <p v-for="risk in review.result?.risks" :key="risk.title">
+            {{ risk.title }} · {{ risk.summary }}
+          </p>
+        </div>
+        <p v-else-if="!review.visible" class="wb-muted">
+          {{
+            running
+              ? label(
+                  'Wait for the flow to finish before reviewing.',
+                  '流程结束后可检查签核包。',
+                )
+              : label(
+                  'Review the signoff package before exporting.',
+                  '请先检查签核包，再导出。',
+                )
+          }}
+        </p>
         <template v-else-if="review.result">
           <strong :class="gateTone(review.result.status)">{{
             localizedStatus(review.result.status)
@@ -226,7 +315,7 @@ const provenanceSummary = computed(() => {
             </small>
           </p>
           <ul class="wb-stack">
-            <li v-for="group in review.result.groups" :key="group.id" class="artifact">
+            <li v-for="group in requiredGroups" :key="group.id" class="artifact">
               <strong>{{ group.label }}</strong>
               <progress
                 :aria-label="group.label"
@@ -286,6 +375,7 @@ const provenanceSummary = computed(() => {
             {{ w('print') }}
           </button>
         </div>
+        <ReceiptActions :handle="workspaceSession?.workspaceId" :disabled="busy" />
         <p v-if="loading" role="status">
           {{ label('Generating design report…', '正在生成设计报告…') }}
         </p>

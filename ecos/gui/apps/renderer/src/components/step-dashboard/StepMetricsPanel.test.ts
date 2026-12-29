@@ -172,7 +172,7 @@ it('leads with step results, clusters utilization, and keeps runtime last', asyn
   expect(wrapper.findAll('.metric-row')).toHaveLength(13)
   const names = wrapper.findAll('.metric-name').map((el) => el.text())
   expect(names.slice(2, 7)).toEqual([
-    'Core utilization',
+    'Core Utilization',
     'Effective cell density',
     'Die utilization',
     'Core physical occupancy',

@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.routability_opt",
   "tool": {
-    "name": "DREAMPlace"
+    "name": "DREAMPlace",
+    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
+    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
   },
   "stage": "place",
   "surface": {
@@ -19,9 +21,7 @@
     "exclusive_maximum": false,
     "reference_values": [false, true]
   },
-  "write_mapping": {
-    "kind": "identity"
-  },
+  "write_mapping": { "kind": "identity" },
   "consumers": [
     {
       "consumer_id": "dreamplace.routability_branch",
@@ -35,6 +35,14 @@
   ],
   "runtime_probe_ids": ["dreamplace.routability_branch"],
   "source_spans": [
+    {
+      "span_id": "dreamplace.routability.report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/parameter_runtime_observer.py",
+      "start": 1,
+      "end": 349,
+      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    },
     {
       "span_id": "dreamplace.routability.operators",
       "role": "native_consumer",
@@ -60,9 +68,7 @@
       "sha256": "sha256:ebb0ec3e3eac515a5204bf1529da35d9872e26c7663d7c3cdb188425203fa181"
     }
   ],
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "runtime_semantics": {
     "mechanism": "A false flag is effective when placement confirms the optimization is disabled. A true flag is effective only when a routing-driven area-adjustment round executes.",
     "source_span_ids": [

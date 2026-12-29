@@ -6,8 +6,8 @@
       class="shutdown-status-trigger"
       :class="{ active: open }"
       :aria-expanded="open"
-      :aria-label="`Close status: ${triggerLabel}`"
-      title="View close status"
+      :aria-label="ui('Close status: {0}', triggerLabel)"
+      :title="ui('View close status')"
       @click.stop="toggle"
     >
       <i class="ri-shut-down-line" aria-hidden="true"></i>
@@ -19,10 +19,10 @@
         v-if="open"
         class="shutdown-status-popover"
         role="dialog"
-        aria-label="Close status"
+        :aria-label="ui('Close status')"
       >
         <header class="shutdown-status-header">
-          <strong>Closing ECOS Studio</strong>
+          <strong>{{ ui('Closing ECOS Studio') }}</strong>
           <span role="status" aria-live="polite">{{ blockerLabel }}</span>
         </header>
         <p v-if="shutdownStatus.issue" class="shutdown-status-issue">
@@ -30,14 +30,14 @@
         </p>
         <button type="button" class="shutdown-view-tasks" @click="openBackgroundTasks">
           <i class="ri-progress-3-line" aria-hidden="true"></i>
-          <span>View Background Tasks</span>
+          <span>{{ ui('View Background Tasks') }}</span>
         </button>
         <div v-if="shutdownStatus.state !== 'forcing'" class="shutdown-status-actions">
           <button type="button" class="shutdown-keep-open" @click="keepAppOpen">
-            Keep App Open
+            {{ ui('Keep App Open') }}
           </button>
           <button type="button" class="shutdown-force" @click="reviewShutdownOptions">
-            Force Quit...
+            {{ ui('Force Quit...') }}
           </button>
         </div>
       </section>
@@ -46,6 +46,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
@@ -72,7 +74,7 @@ const blockerCount = computed(
 const triggerLabel = computed(() => {
   if (shutdownStatus.value.state === 'forcing') return 'Force quitting'
   if (shutdownStatus.value.state === 'error') return 'Close needs attention'
-  if (!blockerCount.value) return 'Closing ECOS Studio'
+  if (!blockerCount.value) return ui('Closing ECOS Studio')
   return `Closing after ${blockerCount.value} ${blockerCount.value === 1 ? 'task' : 'tasks'}`
 })
 const blockerLabel = computed(() => {

@@ -147,6 +147,16 @@
                 >
                   <i class="ri-focus-3-line" aria-hidden="true" />
                 </button>
+                <button
+                  v-if="!inline && type.total > 0"
+                  type="button"
+                  class="drc-type-focus"
+                  :title="t('askCopilot')"
+                  :aria-label="t('askCopilot')"
+                  @click.stop="diagnoseRule(type)"
+                >
+                  <i class="ri-sparkling-2-line" aria-hidden="true" />
+                </button>
               </li>
             </ul>
             <p v-if="!pagedTypes.length" class="drc-clean-baseline">
@@ -172,7 +182,7 @@
                   void focusRule(inspectedType.name, inspectedType.maxLayer || undefined)
                 "
               >
-                {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+                {{ label('Locate in Chip Viewer', '在版图视图中定位') }}
               </button>
             </header>
             <ul class="drc-detail-layers">
@@ -265,6 +275,7 @@
 import { computed, ref, watch } from 'vue'
 import { StepEnum, getStepMetadata } from '@/api/type'
 import { chipViewerActions } from '@/composables/useChipViewerBridge'
+import { useAskCopilot } from '@/composables/useAskCopilot'
 import { useI18n } from '@/i18n'
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 import FlowTrendChart from './FlowTrendChart.vue'
@@ -283,6 +294,23 @@ const props = defineProps<{
 const { t } = useI18n()
 const { label } = useWorkbenchI18n()
 const emit = defineEmits<{ 'chip-viewer-error': [] }>()
+
+const { askCopilot } = useAskCopilot()
+
+function diagnoseRule(rule: DrcLayerTypeMatrix['types'][number]) {
+  askCopilot({
+    title: rule.name,
+    step: related.value.drcStepName ?? StepEnum.DRC,
+    workspacePath: props.workspacePath,
+    prompt: t('askCopilotDrcPrompt', {
+      rule: rule.name,
+      count: rule.total,
+      total: props.model?.totalCount ?? '—',
+      layer: rule.maxLayer ?? '—',
+      workspace: props.workspacePath ?? '—',
+    }),
+  })
+}
 
 async function focusRule(name: string, layer?: string): Promise<void> {
   const workspacePath = props.workspacePath
@@ -737,7 +765,7 @@ function humanize(value: string): string {
   gap: 8px;
   grid-template-columns:
     minmax(90px, 1.2fr) minmax(60px, 2fr) 40px 44px minmax(70px, 0.8fr)
-    auto;
+    auto auto;
   padding: 2px 4px;
 }
 

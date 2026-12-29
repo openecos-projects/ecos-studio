@@ -2,15 +2,21 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'electron-vite'
-import { createRendererViteConfig } from '../renderer/vite.shared'
+import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
+import { aiKitAliases } from '../aiKitAliases'
+import { errorKitAliases } from '../errorKitAliases'
+import { createRendererViteConfig, rendererVueOptions } from '../rendererViteConfig'
 
 const packageRoot = fileURLToPath(new URL('.', import.meta.url))
 const guiRoot = resolve(packageRoot, '../..')
 const rendererRoot = resolve(packageRoot, '../renderer')
 const workspaceRoot = resolve(guiRoot, '..')
-const bundledMainDeps = ['@ecos-studio/shared']
-const bundledPreloadDeps = ['@ecos-studio/shared']
+const bundledMainDeps = ['@ecos-studio/shared', '@ecos/ai-core', '@ecos/error-core']
+const bundledPreloadDeps = ['@ecos-studio/shared', '@ecos/ai-core', '@ecos/error-core']
 const workspacePackageAliases = {
+  ...aiKitAliases,
+  ...errorKitAliases,
   '@ecos-studio/shared': resolve(guiRoot, 'packages/shared/src/index.ts'),
 }
 
@@ -27,7 +33,13 @@ export default defineConfig(({ command, mode }) => {
         outDir: resolve(packageRoot, 'dist/main'),
         emptyOutDir: true,
         lib: {
-          entry: resolve(packageRoot, 'electron/main/index.ts'),
+          entry: {
+            index: resolve(packageRoot, 'electron/main/index.ts'),
+            runnerEntry: resolve(
+              packageRoot,
+              'electron/services/aiRunner/runnerEntry.ts',
+            ),
+          },
           formats: ['es'],
         },
         rollupOptions: {
@@ -58,6 +70,7 @@ export default defineConfig(({ command, mode }) => {
       ...createRendererViteConfig({
         command,
         mode,
+        plugins: [vue(rendererVueOptions), tailwindcss()],
         root: rendererRoot,
         aliasTarget: resolve(rendererRoot, 'src'),
         fsAllow: [workspaceRoot],

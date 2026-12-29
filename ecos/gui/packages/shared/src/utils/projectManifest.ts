@@ -9,6 +9,8 @@ import {
   normalizeProjectManifestFlowStep,
 } from './flowStepRegistry.ts'
 
+import type { MpcContractVersion } from './mpcSpec.ts'
+
 export const projectManifestFlowSteps = flowStepCanonicalIds
 
 export type ProjectManifestFlowStep = (typeof projectManifestFlowSteps)[number]
@@ -85,6 +87,7 @@ export interface ProjectManifestBaseDesign {
   sdc?: string
   top_module?: string
   clock?: string
+  frequency_mhz?: number
   rtl_list?: string[]
   origin_verilog?: string
   origin_def?: string
@@ -118,6 +121,7 @@ export interface ProjectManifestWorkspace {
   created_at: string
   updated_at: string
   parameter_patch: Record<string, unknown>
+  skip_steps?: string[]
   metrics_summary?: ProjectManifestMetricSummary
   step_metrics?: Record<string, Record<string, unknown>>
 }
@@ -128,6 +132,10 @@ export interface ProjectManifestMpc {
   installed_version: string
   path: string
   spec_path: string
+  contract_version?: MpcContractVersion
+  interface_name?: string
+  uid?: string
+  cell_name?: string
   design: ProjectManifestMpcDesign
   core_template: Record<string, unknown>
 }

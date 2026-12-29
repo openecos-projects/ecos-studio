@@ -8,7 +8,7 @@
       class="absolute top-6 left-6 z-20 flex cursor-pointer items-center gap-2 rounded-lg border border-(--border-color) bg-(--bg-elevated) px-3 py-2 text-sm text-(--text-secondary) transition-all duration-200 hover:border-(--accent-color) hover:text-(--accent-color)"
     >
       <i class="ri-arrow-left-line"></i>
-      <span>Back to ECOS</span>
+      <span>{{ ui('Back to ECOS') }}</span>
     </button>
 
     <div class="relative z-10 my-auto flex w-full flex-col items-center">
@@ -36,7 +36,9 @@
               class="ri-folder-open-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
             ></i>
           </div>
-          <span class="text-sm font-medium text-(--text-primary)">Open Workspace</span>
+          <span class="text-sm font-medium text-(--text-primary)">{{
+            ui('Open Workspace')
+          }}</span>
         </button>
 
         <button
@@ -50,7 +52,9 @@
               class="ri-folder-add-line text-2xl text-(--text-secondary) transition-colors group-hover:text-(--accent-color)"
             ></i>
           </div>
-          <span class="text-sm font-medium text-(--text-primary)">New Workspace</span>
+          <span class="text-sm font-medium text-(--text-primary)">{{
+            ui('New Workspace')
+          }}</span>
         </button>
       </div>
 
@@ -59,7 +63,7 @@
         <div class="mb-4 flex items-center justify-between">
           <h2 class="flex items-center gap-2 text-lg font-semibold text-(--text-primary)">
             <i class="ri-time-line text-(--text-secondary)"></i>
-            Recent Workspaces
+            {{ ui('Recent Workspaces') }}
           </h2>
           <button
             v-if="backendRecentProjects.length > 3"
@@ -67,11 +71,11 @@
             class="flex cursor-pointer items-center gap-1 text-sm text-(--accent-color) transition-opacity hover:opacity-80"
           >
             <template v-if="showAllProjects">
-              Collapse
+              {{ ui('Collapse') }}
               <i class="ri-arrow-up-s-line"></i>
             </template>
             <template v-else>
-              View All ({{ backendRecentProjects.length }})
+              {{ ui('View All (') }}{{ backendRecentProjects.length }})
               <i class="ri-arrow-right-s-line"></i>
             </template>
           </button>
@@ -82,9 +86,9 @@
           class="tech-card rounded-xl border border-(--border-subtle) py-12 text-center text-(--text-secondary)"
         >
           <i class="ri-folder-2-line mb-4 block text-4xl text-(--accent-color)"></i>
-          <p class="text-sm">No recent workspaces</p>
+          <p class="text-sm">{{ ui('No recent workspaces') }}</p>
           <p class="mt-2 text-xs">
-            Click "New Workspace" to start your chip design journey
+            {{ ui('Click "New Workspace" to start your chip design journey') }}
           </p>
         </div>
 
@@ -123,6 +127,7 @@
               <div class="min-w-0 flex-1">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
                   <p
+                    data-user-content
                     class="min-w-0 truncate font-medium"
                     :class="
                       project.workspaceRecognized === false
@@ -150,17 +155,20 @@
                   v-if="project.completedSteps != null && project.totalSteps"
                   class="font-mono-tech mt-0.5 text-[11px] text-(--text-secondary) tabular-nums"
                 >
-                  {{ project.completedSteps }}/{{ project.totalSteps }} steps
+                  {{ project.completedSteps }}/{{ project.totalSteps }} {{ ui('steps') }}
                 </p>
                 <div class="mt-0.5 flex items-center gap-2">
-                  <p class="font-mono-tech truncate text-xs text-(--text-secondary)">
+                  <p
+                    data-user-content
+                    class="font-mono-tech truncate text-xs text-(--text-secondary)"
+                  >
                     {{ project.path }}
                   </p>
                   <span
                     v-if="project.workspaceRecognized === false"
                     class="shrink-0 rounded bg-(--danger-bg) px-1.5 py-0.5 text-[10px] font-medium text-(--error-color)"
                   >
-                    Workspace not recognized
+                    {{ ui('Workspace not recognized') }}
                   </span>
                   <span
                     v-if="project.committedRevision !== undefined"
@@ -174,8 +182,8 @@
                   >
                     {{
                       project.committedFreshness === 'stale'
-                        ? 'Stale · last verified'
-                        : 'Last verified'
+                        ? ui('Stale · last verified')
+                        : ui('Last verified')
                     }}
                   </span>
                 </div>
@@ -190,7 +198,7 @@
               <button
                 @click.stop="handleRemoveRecent(project.id)"
                 class="cursor-pointer rounded-lg p-1.5 opacity-0 transition-all group-hover:opacity-100 hover:bg-(--danger-bg) focus-visible:opacity-100"
-                title="Remove from list"
+                :title="ui('Remove from list')"
               >
                 <i
                   class="ri-close-line text-sm text-(--text-secondary) hover:text-(--error-color)"
@@ -217,7 +225,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ui, formatLocale } from '@/i18n/messages'
+
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { Project, ProjectStatus, WorkspaceConfig } from '../types'
 import NewProjectWizard from '../components/NewProjectWizard.vue'
@@ -241,11 +251,15 @@ const {
   loadRecentProjects,
   removeRecentProject,
   snapshotCurrentProject,
+  restoreActiveWorkspaceFileScope,
   showToast,
 } = useWorkspace()
 
 const showWizard = ref(false)
 const showAllProjects = ref(false)
+let registeredProjectManagementRoot = false
+let openedOrCreatedWorkspace = false
+let unmounted = false
 type ProjectWorkspaceInitialConfig = Partial<WorkspaceConfig> & {
   managedWorkspaceRoot?: string
   deriveDirectoryFromDesign?: boolean
@@ -273,6 +287,18 @@ onMounted(async () => {
   await prefillWorkspaceDirectory()
 })
 
+onUnmounted(() => {
+  unmounted = true
+  if (
+    registeredProjectManagementRoot &&
+    !openedOrCreatedWorkspace &&
+    currentProject?.value?.path
+  ) {
+    registeredProjectManagementRoot = false
+    void restoreActiveWorkspaceFileScope?.()
+  }
+})
+
 const goBack = () => {
   router.push('/')
 }
@@ -280,6 +306,8 @@ const goBack = () => {
 const handleOpenProject = async () => {
   const success = await openProject()
   if (!success || !currentProject.value?.path) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const projectContext = await resolveOpenProjectContext(currentProject.value.path)
   await registerProjectManagedWorkspace({
@@ -296,6 +324,8 @@ const handleOpenProject = async () => {
 const handleOpenRecent = async (project: Project) => {
   const success = await openProject(project)
   if (!success) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const workspacePath = currentProject.value?.path ?? project.path
   const projectContext = await resolveOpenProjectContext(workspacePath)
@@ -326,6 +356,10 @@ const resetWizard = () => {
 
 const closeWizard = () => {
   resetWizard()
+  if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
+    registeredProjectManagementRoot = false
+    void restoreActiveWorkspaceFileScope?.()
+  }
   if (queryString(route.query.projectRoot)) {
     router.push('/projects')
   }
@@ -372,7 +406,7 @@ const prefillWorkspaceDirectory = async () => {
       description:
         sourceWorkspace && sourceStep
           ? `Created from ${sourceWorkspace} ${sourceStep} output`
-          : 'Created from Project Management',
+          : ui('Created from Project Management'),
       source_output_path: sourceOutputPath,
       source_output_type: sourceOutputType,
       start_step: startStep,
@@ -390,6 +424,13 @@ async function registerProjectRootForProjectManagement(
   try {
     const desktopApi = getDesktopApi()
     await desktopApi.workspace.registerProjectRoot(projectRoot)
+    if (unmounted) {
+      if (!openedOrCreatedWorkspace && currentProject?.value?.path) {
+        void restoreActiveWorkspaceFileScope?.()
+      }
+      return
+    }
+    registeredProjectManagementRoot = true
   } catch (error) {
     console.warn('Failed to register project root for workspace defaults.', error)
   }
@@ -404,7 +445,7 @@ function projectManagedWizardInitialConfig(): ProjectWorkspaceInitialConfig | un
     deriveDirectoryFromDesign: true,
     lockProjectContext: true,
     parameters: {
-      description: 'Created from Project Management',
+      description: ui('Created from Project Management'),
       design: queryString(route.query.designName),
     },
   }
@@ -419,6 +460,8 @@ const handleWizardCreate = async (config: WorkspaceConfig, openStepConfig = fals
   resetWizard()
   const success = await newProject(config)
   if (!success) return
+  openedOrCreatedWorkspace = true
+  registeredProjectManagementRoot = false
 
   const workspacePath = currentProject.value?.path ?? config.directory
   const projectContext = projectContextFromWorkspaceConfig(config)
@@ -489,7 +532,7 @@ const formatDate = (date: Date) => {
   if (days === 1) return 'Yesterday'
   if (days < 7) return `${days} days ago`
   if (days < 30) return `${Math.floor(days / 7)} weeks ago`
-  return new Date(date).toLocaleDateString('en-US')
+  return new Date(date).toLocaleDateString(formatLocale())
 }
 
 function statusBadgeClass(status: ProjectStatus): string {
@@ -500,6 +543,7 @@ function statusBadgeClass(status: ProjectStatus): string {
     failed: 'bg-(--danger-bg) text-(--error-color)',
     running: 'bg-(--accent-soft) text-(--text-primary)',
     in_progress: 'bg-(--warn-bg) text-(--warning-color)',
+    cancelled: 'bg-(--bg-tertiary) text-(--text-secondary)',
     not_started: 'bg-(--bg-tertiary) text-(--text-secondary)',
   }
   return map[status] || 'bg-(--bg-tertiary) text-(--text-secondary)'
@@ -510,6 +554,7 @@ function statusLabel(status: ProjectStatus): string {
     success: 'Success',
     warning: 'Completed with warnings',
     failed: 'Failed',
+    cancelled: 'Cancelled',
     running: 'Running',
     in_progress: 'In Progress',
     not_started: 'Not Started',

@@ -8,6 +8,7 @@ import {
 import { requireWindowScopeId } from './windowScopeContext'
 import { isPathWithinRoot } from './pathScope'
 import { normalizeFrontendFilelistToken } from './frontendFilelist'
+import { canonicalPdkFamilyId } from './ics55Pdk'
 
 const REQUIRED_PROJECT_FILES = ['flow.json']
 // A workspace persists its configuration as either home/params.toml (preferred)
@@ -24,6 +25,11 @@ const FRONTEND_FILELIST_FIELDS = ['cpu_filelist', 'soc_filelist', 'input_filelis
 interface ProjectReadScope {
   projectRoot: string
   workspaceRoots: string[]
+}
+
+interface RegisteredRoot {
+  path: string
+  owner?: { projectRoot: string; controller: AbortController }
 }
 
 function codedError(message: string, code: string): Error {
@@ -285,7 +291,7 @@ function getPathLeafName(path: string): string | null {
 }
 
 export class ProjectScopeService {
-  private readonly rootsByWindowId = new Map<number, string>()
+  private readonly rootsByWindowId = new Map<number, RegisteredRoot>()
   private readonly readScopesByWindowId = new Map<number, ProjectReadScope>()
   private readonly projectManagementReadScopesByWindowId = new Map<
     number,
@@ -367,7 +373,7 @@ export class ProjectScopeService {
   }
 
   getRegisteredProjectRoot(windowId: number): string | undefined {
-    return this.rootsByWindowId.get(windowId)
+    return this.rootsByWindowId.get(windowId)?.path
   }
 
   async getProjectRoot(): Promise<string> {
@@ -377,6 +383,25 @@ export class ProjectScopeService {
     }
 
     return root
+  }
+
+  /** Reopening the same workspace resets file grants while the renderer reloads
+   * them. Keep only its verified owner for reports that recheck the manifest. */
+  managedWorkspaceScope() {
+    const root = this.rootsByWindowId.get(requireWindowScopeId())
+    if (!root?.owner) return null
+    return {
+      projectRoot: root.owner.projectRoot,
+      workspacePath: root.path,
+      signal: root.owner.controller.signal,
+    }
+  }
+
+  private replaceRegisteredRoot(windowId: number, path?: string): void {
+    const previous = this.rootsByWindowId.get(windowId)
+    if (path) this.rootsByWindowId.set(windowId, { path })
+    else this.rootsByWindowId.delete(windowId)
+    previous?.owner?.controller.abort()
   }
 
   async registerProjectRoot(path: string): Promise<string> {
@@ -396,7 +421,8 @@ export class ProjectScopeService {
       (candidate) => !approvedRoots.some((root) => pathsEqual(candidate, root)),
     )
 
-    this.rootsByWindowId.set(windowId, canonicalPath)
+    if (this.getRegisteredProjectRoot(windowId) !== canonicalPath)
+      this.replaceRegisteredRoot(windowId, canonicalPath)
     this.extraRootsByWindowId.set(windowId, approvedRoots)
     this.pendingExtraRootsByWindowId.set(windowId, pendingRoots)
     this.approvedExtraRootsByProject.set(canonicalPath, approvedRoots)
@@ -413,7 +439,7 @@ export class ProjectScopeService {
     expectedRoots: string[],
   ): Promise<string[]> {
     const windowId = requireWindowScopeId()
-    const projectRoot = this.rootsByWindowId.get(windowId)
+    const projectRoot = this.getRegisteredProjectRoot(windowId)
     if (!projectRoot) {
       throw projectRootNotRegisteredError()
     }
@@ -449,13 +475,17 @@ export class ProjectScopeService {
    */
   async registerProjectReadRoot(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
-    const activeProjectRoot = this.rootsByWindowId.get(windowId)
-    if (!activeProjectRoot) {
+    const registration = this.rootsByWindowId.get(windowId)
+    if (!registration) {
       throw projectRootNotRegisteredError()
     }
 
+    const activeProjectRoot = registration.path
     const canonicalPath = await this.resolveProjectRoot(path)
+    if (this.rootsByWindowId.get(windowId) !== registration)
+      throw projectRootNotRegisteredError()
     if (pathsEqual(canonicalPath, activeProjectRoot)) {
+      this.replaceRegisteredRoot(windowId, activeProjectRoot)
       this.readScopesByWindowId.delete(windowId)
       return canonicalPath
     }
@@ -481,6 +511,15 @@ export class ProjectScopeService {
       throw new Error('Project read root manifest does not declare the active workspace')
     }
 
+    if (this.rootsByWindowId.get(windowId) !== registration)
+      throw projectRootNotRegisteredError()
+    if (registration.owner?.projectRoot !== canonicalPath) {
+      registration.owner?.controller.abort()
+      registration.owner = {
+        projectRoot: canonicalPath,
+        controller: new AbortController(),
+      }
+    }
     this.readScopesByWindowId.set(windowId, {
       projectRoot: canonicalPath,
       workspaceRoots,
@@ -525,7 +564,7 @@ export class ProjectScopeService {
     const windowId = requireWindowScopeId()
     const canonicalPath = await this.resolveProjectRoot(path)
     if (
-      this.rootsByWindowId.get(windowId) === canonicalPath ||
+      this.getRegisteredProjectRoot(windowId) === canonicalPath ||
       this.readScopesByWindowId.get(windowId)?.projectRoot === canonicalPath ||
       this.projectManagementReadScopesByWindowId.get(windowId)?.projectRoot ===
         canonicalPath
@@ -536,7 +575,7 @@ export class ProjectScopeService {
     // Project Management may inspect the project that owns the active workspace.
     // The active root is a workspace after opening one, so exact-root checks above
     // cannot authorize its containing project.
-    const activeRoot = this.rootsByWindowId.get(windowId)
+    const activeRoot = this.getRegisteredProjectRoot(windowId)
     if (activeRoot && this.loadProjectManifest) {
       try {
         const manifest = await this.loadProjectManifest(canonicalPath)
@@ -556,14 +595,14 @@ export class ProjectScopeService {
 
   async clearProjectRoot(): Promise<void> {
     const windowId = requireWindowScopeId()
-    this.rootsByWindowId.delete(windowId)
+    this.replaceRegisteredRoot(windowId)
     this.extraRootsByWindowId.delete(windowId)
     this.pendingExtraRootsByWindowId.delete(windowId)
     this.readScopesByWindowId.delete(windowId)
   }
 
   clearWindow(windowId: number): void {
-    this.rootsByWindowId.delete(windowId)
+    this.replaceRegisteredRoot(windowId)
     this.extraRootsByWindowId.delete(windowId)
     this.pendingExtraRootsByWindowId.delete(windowId)
     this.readScopesByWindowId.delete(windowId)
@@ -572,7 +611,7 @@ export class ProjectScopeService {
 
   async requestProjectPathAccess(path: string): Promise<string> {
     const windowId = requireWindowScopeId()
-    const activeProjectRoot = this.rootsByWindowId.get(windowId)
+    const activeProjectRoot = this.getRegisteredProjectRoot(windowId)
     if (!activeProjectRoot) {
       throw projectRootNotRegisteredError()
     }
@@ -643,7 +682,7 @@ export class ProjectScopeService {
     let name = getPathLeafName(canonicalPath) || 'Unknown PDK'
     let description = ''
     let techNode = ''
-    let pdkId = name.toLowerCase().replace(/[^a-z0-9]+/g, '_')
+    let pdkId = canonicalPdkFamilyId(name.toLowerCase().replace(/[^a-z0-9]+/g, '_'))
 
     if (
       detectedFiles.directories.includes('prtech') &&

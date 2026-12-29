@@ -2,6 +2,13 @@ export type PdkReadiness = 'ready' | 'missing' | 'invalid' | 'unverified'
 export type PdkOwnership = 'managed' | 'imported'
 
 export interface PdkInstallationRecord {
+  origin?: {
+    provider: 'ecosup'
+    viewDigest: string
+    snapshotDigest?: string
+    tier?: string
+    ccs?: string[]
+  }
   id: string
   familyId: string
   displayName: string

@@ -35,6 +35,7 @@ function createService(fail = false, options: Partial<ChipViewerServiceOptions> 
     env: { DISPLAY: ':99' },
     execFile,
     fileExists: () => true,
+    isExecutable: () => true,
     ensureDirectory: async () => undefined,
     openLogFile: () => 11,
     closeLogFile: () => undefined,
@@ -67,14 +68,14 @@ it('passes an isolated progress file to native and returns progress through isOp
   await expect(service.open(request)).rejects.toThrow('Replay is already opening or open')
   await opening
   expect(spawnProcess).toHaveBeenCalledTimes(1)
-  expect(execFile).toHaveBeenCalledWith(
-    expect.stringContaining('chip-viewer-native-wrapper.sh'),
-    ['--build-only'],
+  expect(spawnProcess).toHaveBeenCalledWith(
+    expect.stringContaining(
+      join('ecos/chip-viewer/target/release', 'chip-viewer-native'),
+    ),
+    expect.arrayContaining(['--mode', 'replay']),
     expect.any(Object),
   )
-  expect(execFile.mock.invocationCallOrder[0]).toBeLessThan(
-    spawnProcess.mock.invocationCallOrder[0]!,
-  )
+  expect(execFile).not.toHaveBeenCalled()
   expect((await service.isOpen({ ...request, step: 'custom' })).open).toBe(true)
   const args = spawnProcess.mock.calls[0][1]
   const path = args[args.indexOf('--replay-progress-file') + 1]
@@ -140,22 +141,45 @@ it('allows a new Replay after the previous viewer exits', async () => {
 })
 
 it.skipIf(process.platform === 'win32')(
-  'allows a development build to emit more than 1 MiB on stderr',
+  'launches an executable prebuilt Replay viewer in development without invoking a build wrapper',
   async () => {
-    const root = await mkdtemp(join(tmpdir(), 'ecos-replay-build-'))
+    const root = await mkdtemp(join(tmpdir(), 'ecos-replay-prebuilt-'))
     try {
-      const wrapper = join(root, 'ecos/scripts/chip-viewer-native-wrapper.sh')
-      await mkdir(dirname(wrapper), { recursive: true })
-      await writeFile(wrapper, '#!/bin/sh\nhead -c 2097152 /dev/zero >&2\n', {
-        mode: 0o700,
-      })
-      const { service, spawnProcess } = createService(false, {
+      const cargoManifest = join(root, 'ecos/chip-viewer/Cargo.toml')
+      const viewerBinary = join(
+        root,
+        'ecos/chip-viewer/target/release/chip-viewer-native',
+      )
+      await mkdir(dirname(cargoManifest), { recursive: true })
+      await writeFile(cargoManifest, '[workspace]\n')
+
+      const missing = createService(false, {
         appPath: root,
         cwd: root,
-        execFile: undefined,
+        isExecutable: undefined,
       })
-      await expect(service.open(request)).resolves.toMatchObject({ spawned: true })
-      expect(spawnProcess).toHaveBeenCalledOnce()
+      await expect(missing.service.open(request)).rejects.toThrow(
+        'cargo build --release -p chip-viewer-native',
+      )
+      expect(missing.execFile).not.toHaveBeenCalled()
+      expect(missing.spawnProcess).not.toHaveBeenCalled()
+
+      await mkdir(dirname(viewerBinary), { recursive: true })
+      await writeFile(viewerBinary, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+      const prebuilt = createService(false, {
+        appPath: root,
+        cwd: root,
+        isExecutable: undefined,
+      })
+      await expect(prebuilt.service.open(request)).resolves.toMatchObject({
+        spawned: true,
+      })
+      expect(prebuilt.execFile).not.toHaveBeenCalled()
+      expect(prebuilt.spawnProcess).toHaveBeenCalledWith(
+        viewerBinary,
+        expect.arrayContaining(['--mode', 'replay']),
+        expect.any(Object),
+      )
     } finally {
       await rm(root, { force: true, recursive: true })
     }

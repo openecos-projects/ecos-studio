@@ -2,7 +2,7 @@
   <div
     class="frontend-analysis-content"
     :class="{ 'is-generic-rtl': !hasSimulation }"
-    aria-label="Frontend project analysis"
+    :aria-label="ui('Frontend project analysis')"
   >
     <div
       v-show="selectedAnalysisTab === 'dashboard'"
@@ -11,13 +11,14 @@
       role="tabpanel"
       aria-labelledby="analysis-tab-dashboard"
     >
-      <section class="fe-health-band" aria-label="Verification health">
+      <section class="fe-health-band" :aria-label="ui('Verification health')">
         <div class="fe-flow-progress">
-          <span class="fe-eyebrow">Frontend flow</span>
+          <span class="fe-eyebrow">{{ ui('Frontend flow') }}</span>
           <div class="fe-progress-headline">
             <strong>{{ analysis.progressPercent }}%</strong>
             <span>
-              {{ analysis.completedSteps }}/{{ analysis.totalSteps }} steps complete
+              {{ analysis.completedSteps }}/{{ analysis.totalSteps }}
+              {{ ui('steps complete') }}
             </span>
           </div>
           <div class="fe-progress-track" aria-hidden="true">
@@ -28,10 +29,10 @@
           <div>
             <dt>Workspaces</dt>
             <dd>{{ analysis.completeWorkspaceCount }}/{{ analysis.workspaceCount }}</dd>
-            <small>flow complete</small>
+            <small>{{ ui('flow complete') }}</small>
           </div>
           <div v-if="hasSimulation">
-            <dt>Simulation</dt>
+            <dt>{{ ui('Simulation') }}</dt>
             <dd
               :class="
                 analysis.failedCases === null
@@ -46,13 +47,13 @@
             <small>{{ casesLabel(analysis.passedCases, analysis.totalCases) }}</small>
           </div>
           <div>
-            <dt>Quality of Results</dt>
+            <dt>{{ ui('Quality of Results') }}</dt>
             <dd :class="projectQorTone">
               {{ analysis.qorPassWorkspaceCount }}/{{ analysis.workspaceCount }}
             </dd>
             <small>
-              {{ analysis.qorBlockedWorkspaceCount }} blocked ·
-              {{ analysis.qorIncompleteWorkspaceCount }} incomplete
+              {{ analysis.qorBlockedWorkspaceCount }} {{ ui('blocked ·') }}
+              {{ analysis.qorIncompleteWorkspaceCount }} {{ ui('incomplete') }}
             </small>
           </div>
           <div>
@@ -60,31 +61,38 @@
             <dd :class="analysis.failedWorkspaceCount > 0 ? 'tone-bad' : ''">
               {{ analysis.failedWorkspaceCount }}
             </dd>
-            <small>workspaces failed</small>
+            <small>{{ ui('workspaces failed') }}</small>
           </div>
           <div>
-            <dt>Attention</dt>
+            <dt>{{ ui('Attention') }}</dt>
             <dd :class="analysis.findings.length > 0 ? 'tone-warn' : 'tone-good'">
               {{ analysis.findings.length }}
             </dd>
-            <small>actionable findings</small>
+            <small>{{ ui('actionable findings') }}</small>
           </div>
         </dl>
       </section>
 
-      <section class="fe-workspace-compare" aria-label="Frontend workspace comparison">
+      <section
+        class="fe-workspace-compare"
+        :aria-label="ui('Frontend workspace comparison')"
+      >
         <header class="fe-section-heading">
-          <span>Workspace comparison</span>
-          <small>{{ analysis.workspaces.length }} total</small>
+          <span>{{ ui('Workspace comparison') }}</span>
+          <small>{{ analysis.workspaces.length }} {{ ui('total') }}</small>
         </header>
-        <div class="fe-compare-table" role="table" aria-label="Workspace comparison">
+        <div
+          class="fe-compare-table"
+          role="table"
+          :aria-label="ui('Workspace comparison')"
+        >
           <div class="fe-compare-row is-head" role="row">
-            <span role="columnheader">Workspace</span>
-            <span role="columnheader">Progress</span>
+            <span role="columnheader">{{ ui('Workspace') }}</span>
+            <span role="columnheader">{{ ui('Progress') }}</span>
             <span role="columnheader">QoR</span>
             <span role="columnheader">Errors</span>
-            <span role="columnheader">Warnings</span>
-            <span v-if="hasSimulation" role="columnheader">Simulation</span>
+            <span role="columnheader">{{ ui('Warnings') }}</span>
+            <span v-if="hasSimulation" role="columnheader">{{ ui('Simulation') }}</span>
             <span v-if="hasSimulation" role="columnheader">Cycles</span>
             <span v-if="hasSimulation" role="columnheader">Difftest</span>
           </div>
@@ -99,8 +107,8 @@
           >
             <span role="cell" class="fe-workspace-cell">
               <i :class="statusIcon(workspace.status)" aria-hidden="true"></i>
-              <strong>{{ workspace.workspaceId }}</strong>
-              <small>{{ workspace.workspaceName }}</small>
+              <strong data-user-content>{{ workspace.workspaceId }}</strong>
+              <small data-user-content>{{ workspace.workspaceName }}</small>
             </span>
             <span role="cell" class="fe-progress-cell">
               <strong>{{ workspace.completedSteps }}/{{ workspace.totalSteps }}</strong>
@@ -133,9 +141,9 @@
                     ? 'tone-warn'
                     : 'tone-good'
               "
-              :title="`${numberLabel(workspace.warnings)} total warnings`"
+              :title="ui('{0} total warnings', numberLabel(workspace.warnings))"
             >
-              {{ numberLabel(workspace.actionableWarnings) }} actionable
+              {{ numberLabel(workspace.actionableWarnings) }} {{ ui('actionable') }}
             </span>
             <span
               v-if="hasSimulation"
@@ -160,10 +168,10 @@
         </div>
       </section>
 
-      <section class="fe-attention" aria-label="Needs attention">
+      <section class="fe-attention" :aria-label="ui('Needs attention')">
         <header class="fe-section-heading">
-          <span>Needs attention</span>
-          <small>{{ analysis.findings.length }} findings</small>
+          <span>{{ ui('Needs attention') }}</span>
+          <small>{{ analysis.findings.length }} {{ ui('findings') }}</small>
         </header>
         <ul v-if="analysis.findings.length > 0" class="fe-attention-list">
           <li v-for="finding in visibleFindings" :key="finding.id">
@@ -180,7 +188,7 @@
         </ul>
         <div v-else class="fe-attention-empty">
           <i class="ri-checkbox-circle-line" aria-hidden="true"></i>
-          <span>No actionable frontend findings</span>
+          <span>{{ ui('No actionable frontend findings') }}</span>
         </div>
         <button
           v-if="analysis.findings.length > FINDING_PREVIEW_LIMIT"
@@ -188,7 +196,11 @@
           class="fe-show-more"
           @click="findingsExpanded = !findingsExpanded"
         >
-          {{ findingsExpanded ? 'Show fewer' : `Show all ${analysis.findings.length}` }}
+          {{
+            findingsExpanded
+              ? ui('Show fewer')
+              : ui('Show all {0}', analysis.findings.length)
+          }}
         </button>
       </section>
     </div>
@@ -200,7 +212,7 @@
       role="tabpanel"
       aria-labelledby="analysis-tab-step"
     >
-      <nav class="fe-stage-tabs" aria-label="Frontend flow steps">
+      <nav class="fe-stage-tabs" :aria-label="ui('Frontend flow steps')">
         <button
           v-for="stage in frontendStages"
           :key="stage"
@@ -218,10 +230,10 @@
         <header class="fe-step-detail-heading">
           <div>
             <span class="fe-eyebrow">{{ stageLabel(activeStage) }}</span>
-            <h3>{{ activeWorkspace.workspaceId }}</h3>
+            <h3 data-user-content>{{ activeWorkspace.workspaceId }}</h3>
           </div>
           <label>
-            <span>Workspace</span>
+            <span>{{ ui('Workspace') }}</span>
             <select
               :value="activeWorkspace.workspaceId"
               @change="selectWorkspace(($event.target as HTMLSelectElement).value)"
@@ -244,22 +256,24 @@
               <dd :class="`tone-${metric.tone}`">{{ metric.display }}</dd>
             </div>
             <div>
-              <dt>Runtime</dt>
+              <dt>{{ ui('Runtime') }}</dt>
               <dd>{{ activeStep.runtime }}</dd>
             </div>
             <div>
-              <dt>Status</dt>
+              <dt>{{ ui('Status') }}</dt>
               <dd :class="stepStatusTextClass(activeStep.status)">
                 {{ stepStatusLabel(activeStep.status) }}
               </dd>
             </div>
           </dl>
 
-          <section class="fe-step-qor" aria-label="Quality of Results">
+          <section class="fe-step-qor" :aria-label="ui('Quality of Results')">
             <header class="fe-section-heading fe-qor-heading">
               <div>
-                <span>Quality of Results</span>
-                <small>Contract, structural, lint, and verification quality</small>
+                <span>{{ ui('Quality of Results') }}</span>
+                <small>{{
+                  ui('Contract, structural, lint, and verification quality')
+                }}</small>
               </div>
               <span class="fe-qor-status" :class="`is-${activeStep.qor.status}`">
                 <i :class="qorStatusIcon(activeStep.qor.status)" aria-hidden="true"></i>
@@ -283,7 +297,7 @@
               </div>
 
               <div class="fe-qor-gates">
-                <span class="fe-eyebrow">Quality gates</span>
+                <span class="fe-eyebrow">{{ ui('Quality gates') }}</span>
                 <div class="fe-qor-gate-list">
                   <div v-for="gate in activeStep.qor.gates" :key="gate.id">
                     <i :class="qorGateIcon(gate.state)" aria-hidden="true"></i>
@@ -294,7 +308,7 @@
               </div>
 
               <div class="fe-qor-metrics">
-                <span class="fe-eyebrow">Measured results</span>
+                <span class="fe-eyebrow">{{ ui('Measured results') }}</span>
                 <dl>
                   <div v-for="metric in activeStep.qor.metrics" :key="metric.id">
                     <dt>{{ metric.label }}</dt>
@@ -305,8 +319,8 @@
               </div>
 
               <div v-if="activeStep.qor.hotspots.length > 0" class="fe-qor-hotspots">
-                <span class="fe-eyebrow">QoR hotspots</span>
-                <ul tabindex="0" aria-label="QoR hotspots">
+                <span class="fe-eyebrow">{{ ui('QoR hotspots') }}</span>
+                <ul tabindex="0" :aria-label="ui('QoR hotspots')">
                   <li v-for="hotspot in activeStep.qor.hotspots" :key="hotspot.id">
                     <i :class="qorHotspotIcon(hotspot.severity)" aria-hidden="true"></i>
                     <div>
@@ -319,20 +333,23 @@
               </div>
             </div>
             <div v-else class="fe-qor-unavailable">
-              QoR artifacts are not available for this step. Run or rerun the step with a
-              current ECC-FE runtime.
+              {{
+                ui(
+                  'QoR artifacts are not available for this step. Run or rerun the step with a current ECC-FE runtime.',
+                )
+              }}
             </div>
           </section>
 
-          <section class="fe-step-findings" aria-label="Step findings">
+          <section class="fe-step-findings" :aria-label="ui('Step findings')">
             <header class="fe-section-heading">
               <span>Findings</span>
-              <small>{{ activeStep.findings.length }} actionable</small>
+              <small>{{ activeStep.findings.length }} {{ ui('actionable') }}</small>
             </header>
             <ul
               v-if="activeStep.findings.length > 0"
               tabindex="0"
-              aria-label="Step findings"
+              :aria-label="ui('Step findings')"
             >
               <li v-for="finding in activeStep.findings" :key="finding.id">
                 <i :class="findingIcon(finding.severity)" aria-hidden="true"></i>
@@ -348,13 +365,13 @@
             </ul>
             <div v-else class="fe-attention-empty compact">
               <i class="ri-checkbox-circle-line" aria-hidden="true"></i>
-              <span>No actionable findings in this step</span>
+              <span>{{ ui('No actionable findings in this step') }}</span>
             </div>
           </section>
         </template>
         <div v-else class="fe-step-unavailable">
           <i class="ri-file-search-line" aria-hidden="true"></i>
-          <strong>Analysis data unavailable</strong>
+          <strong>{{ ui('Analysis data unavailable') }}</strong>
           <span>{{ stepStatusLabel(activeStep?.status ?? 'unstart') }}</span>
         </div>
       </section>
@@ -363,6 +380,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, formatLocale } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import FrontendQorInputSnapshot from '@/components/frontend/FrontendQorInputSnapshot.vue'
 import FrontendQorScoreBreakdown from '@/components/frontend/FrontendQorScoreBreakdown.vue'
@@ -481,10 +500,10 @@ function statusIcon(status: string): string {
 }
 
 function qorStatusLabel(status: FrontendQorStatus): string {
-  if (status === 'pass') return 'Pass'
-  if (status === 'blocked') return 'Blocked'
-  if (status === 'incomplete') return 'Incomplete'
-  return 'Unavailable'
+  if (status === 'pass') return ui('Pass')
+  if (status === 'blocked') return ui('Blocked')
+  if (status === 'incomplete') return ui('Incomplete')
+  return ui('Unavailable')
 }
 
 function qorStatusIcon(status: FrontendQorStatus): string {
@@ -531,11 +550,13 @@ function stepStatusLabel(status: FrontendAnalysisStepStatus): string {
 
 function passRateLabel(value: number | null, totalCases: number | null): string {
   if (value !== null) return `${Math.round(value * 100)}%`
-  return totalCases === 0 ? 'N/A' : 'Unknown'
+  return totalCases === 0 ? 'N/A' : ui('Unknown')
 }
 
 function numberLabel(value: number | null): string {
-  return value === null ? 'Unknown' : new Intl.NumberFormat('en-US').format(value)
+  return value === null
+    ? ui('Unknown')
+    : new Intl.NumberFormat(formatLocale()).format(value)
 }
 
 function casesLabel(
@@ -544,7 +565,7 @@ function casesLabel(
   includeDescription = true,
 ): string {
   if (passed === null || total === null)
-    return includeDescription ? 'Unknown cases' : 'Unknown'
+    return includeDescription ? 'Unknown cases' : ui('Unknown')
   const value = `${passed}/${total}`
   return includeDescription ? `${value} cases passed` : value
 }

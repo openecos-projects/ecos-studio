@@ -44,6 +44,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { BUILTIN_DESIGN_TEMPLATES, type DesignTemplateId } from '@ecos-studio/shared'
 import { computed, ref } from 'vue'
 import { useI18n } from '@/i18n'
@@ -55,17 +57,17 @@ const selectedId = ref<DesignTemplateId>('gcd')
 const labels = computed(() =>
   locale.value === 'zh-CN'
     ? {
-        title: '本地设计模板',
-        apply: '使用模板',
-        applying: '正在写入模板…',
+        title: ui('本地设计模板'),
+        apply: ui('使用模板'),
+        applying: ui('正在写入模板…'),
         templates: {
-          gcd: '最大公约数',
-          uart_tx: 'UART 发送器',
-          alu_regfile: 'ALU 与寄存器堆',
+          gcd: ui('最大公约数'),
+          uart_tx: ui('UART 发送器'),
+          alu_regfile: ui('ALU 与寄存器堆'),
         },
       }
     : {
-        title: 'Local design templates',
+        title: ui('Local design templates'),
         apply: 'Use Template',
         applying: 'Writing template…',
         templates: { gcd: 'GCD', uart_tx: 'UART TX', alu_regfile: 'ALU RegFile' },

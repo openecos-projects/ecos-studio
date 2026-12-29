@@ -1,3 +1,10 @@
+import {
+  applyForkEmir,
+  includesEmir,
+  withoutLegacyEmir,
+  workspaceEmirSettings,
+} from './workspaceEmir'
+import { checkCapabilities } from '../cliSelfCheck'
 import { isDeepStrictEqual } from 'node:util'
 import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
 import { runLayoutEdit, verificationReceipt } from './layoutEdits'
@@ -25,6 +32,7 @@ import {
   relative,
   resolve,
 } from 'node:path'
+import { MPC66_V1_INTERFACE } from '@ecos-studio/shared'
 import type {
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
@@ -39,6 +47,9 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepRequest,
   EccFlowRunStepResult,
+  EccCandidateCapabilitiesRequest,
+  EccCandidateRerunRequest,
+  EccCandidateResumeRequest,
   EccProjectManifest,
   EccRuntimeEvent,
   EccRuntimeOperation,
@@ -95,6 +106,7 @@ import {
 } from './legacyMigration'
 import {
   assertEccCliPlatformSupported,
+  processNotFound,
   EccCliCommandError,
   EccCliProcess,
   type EccCliProcessOptions,
@@ -111,7 +123,7 @@ import {
   scaffoldedProjectInputs,
 } from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
-import { flowBlockOutcome, terminalState } from './operationOutcome'
+import { flowBlockOutcome, readRunFailure, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
 import {
   discoverProject,
@@ -370,7 +382,10 @@ export class EccCliRuntimeService {
     directory: string,
   ): Promise<Record<string, unknown>> {
     const snapshot = await readPersistedEngineeringSnapshot(directory)
-    return isRecord(snapshot.workspaceSpec?.pdk) ? snapshot.workspaceSpec.pdk : {}
+    const spec = isRecord(snapshot.workspaceSpec?.pdk) ? snapshot.workspaceSpec.pdk : {}
+    const binding = snapshot.workspaceBindings?.pdk
+    // Some workspace snapshots store the version only in the binding.
+    return isRecord(binding) ? { ...spec, bindingVersion: binding.version } : spec
   }
 
   async readWorkspaceConfiguration(directory: string) {
@@ -680,6 +695,25 @@ export class EccCliRuntimeService {
         running = args
         await this.cli.run(args, { cwd: projectRoot })
         if (args === rtlImport) imported = true
+        if (request.deriveFrom && args[0] === 'workspace' && options.resolveDerivedEmir) {
+          const manifest = await readProjectManifest(projectRoot)
+          const target = await declaredWorkspaceForDirectory(
+            manifest,
+            request.targetDirectory,
+          )
+          if (
+            target &&
+            target.entry.source_workspace_id === request.deriveFrom.workspaceId &&
+            target.entry.workspace_id === basename(request.targetDirectory) &&
+            isPathWithinRoot(target.directory, projectRoot)
+          ) {
+            const snapshot = await readPersistedEngineeringSnapshot(
+              target.directory,
+              target.entry.workspace_id,
+            )
+            await applyForkEmir(this.cli, projectRoot, snapshot, request.commandId)
+          }
+        }
       }
     } catch (error) {
       await rollbackScaffoldInit?.().catch((cleanupError) => {
@@ -1597,7 +1631,7 @@ export class EccCliRuntimeService {
         session.workspaceId,
         '--output',
         request.outputPath,
-        ...(request.expectedWorkspaceRevision
+        ...(request.expectedWorkspaceRevision !== undefined
           ? ['--expected-revision', String(request.expectedWorkspaceRevision)]
           : []),
         '--no-wait',
@@ -1614,9 +1648,8 @@ export class EccCliRuntimeService {
   async engineeringSnapshot(
     request: EccWorkspaceHandleRequest,
   ): Promise<EccEngineeringSnapshot> {
-    return await readPersistedEngineeringSnapshot(
-      this.requireSession(request.workspaceHandle).directory,
-    )
+    const session = this.requireSession(request.workspaceHandle)
+    return await readPersistedEngineeringSnapshot(session.directory, session.workspaceId)
   }
 
   async workspaceSnapshot(
@@ -1734,6 +1767,22 @@ export class EccCliRuntimeService {
       workspaceHandle: tracked.session.handle,
     })
     return { cancelled: true, operationId: tracked.operation.operationId }
+  }
+
+  // Candidate optimization operations are only exposed by the ECC RPC
+  // runtime; the CLI runtime has no counterpart, so fail closed here.
+  async candidateCapabilities(
+    _request: EccCandidateCapabilitiesRequest,
+  ): Promise<unknown> {
+    throw new Error('Candidate capabilities require the ECC RPC runtime.')
+  }
+
+  async candidateRerun(_request: EccCandidateRerunRequest): Promise<unknown> {
+    throw new Error('Candidate rerun requires the ECC RPC runtime.')
+  }
+
+  async candidateResume(_request: EccCandidateResumeRequest): Promise<unknown> {
+    throw new Error('Candidate resume requires the ECC RPC runtime.')
   }
 
   async deriveWorkspace(
@@ -1984,6 +2033,14 @@ export class EccCliRuntimeService {
         throw error
       })
     child.once('exit', (code, signal) => {
+      if (code !== 0 && this.options.onDiagnostic) {
+        void resolveContainedLogPath(session.directory, operationLogPath(runId))
+          .then((path) => (path ? readOperationLogTail(path, 65536) : null))
+          .then((tail) => {
+            if (tail) this.options.onDiagnostic?.(tail.content)
+          })
+          .catch(() => undefined)
+      }
       childExited = { code, signal }
       tracked.registrationPending = false
       void this.refreshOperation(tracked)
@@ -2131,7 +2188,11 @@ export class EccCliRuntimeService {
           '--no-wait',
         ])
         .catch((error) => {
-          if (!(error instanceof EccCliCommandError) || error.exitCode !== 20) throw error
+          if (
+            !processNotFound(error) &&
+            (!(error instanceof EccCliCommandError) || error.exitCode !== 20)
+          )
+            throw error
         })
       await this.refreshOperation(tracked)
     } catch (error) {
@@ -2230,13 +2291,35 @@ export class EccCliRuntimeService {
       return
     }
     if (tracked.registrationPending) return
-    const terminal = terminalState(flow, tracked.requestedCancel)
+    const failure = await readRunFailure(
+      tracked.session.directory,
+      tracked.operation.operationId,
+    )
+    if (
+      refreshSequence !== tracked.refreshSequence ||
+      isTerminal(tracked.operation.state)
+    )
+      return
+    const ledgerState = terminalState(flow, tracked.requestedCancel)
+    const terminal =
+      ledgerState === 'succeeded' && (failure || telemetry?.failure)
+        ? 'failed'
+        : ledgerState
     const flowBlock = flowBlockOutcome(flow, tracked.operation.kind, terminal)
     tracked.operation = {
       ...tracked.operation,
       error:
         terminal === 'failed'
-          ? (telemetry?.failure ?? { code: 'flow_failed', message: 'ECC flow failed.' })
+          ? {
+              ...telemetry?.failure,
+              code: failure?.code ?? telemetry?.failure?.code ?? 'flow_failed',
+              message:
+                failure?.message ??
+                telemetry?.failure?.message ??
+                (flow.steps.every((step) => step.state === 'Unstart')
+                  ? 'ECC flow exited before starting any step'
+                  : 'ECC flow failed.'),
+            }
           : null,
       flow,
       ...(flowBlock ? { flowBlock } : {}),
@@ -2292,7 +2375,7 @@ export class EccCliRuntimeService {
       ])
       return true
     } catch (error) {
-      if (error instanceof EccCliCommandError && error.exitCode === 22) return false
+      if (processNotFound(error)) return false
       throw error
     }
   }
@@ -2327,9 +2410,25 @@ export class EccCliRuntimeService {
         `${key}=${encodeCliValue(value)}`,
       ]),
     ]
-    return await this.parameterAccess.run(session.directory, 'write', () =>
-      this.runWorkspaceMutation(session, args),
-    )
+    return await this.parameterAccess.run(session.directory, 'write', async () => {
+      // Save All already waits for each receipt. A concurrent ECC reader can
+      // still own the lock between two --no-wait commands. Retry only an
+      // explicit lock refusal, retaining the command ID and expected revision.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.runWorkspaceMutation(session, args)
+        } catch (error) {
+          if (
+            !(error instanceof EccCliCommandError) ||
+            error.code !== 'workspace_busy' ||
+            error.exitCode !== 20 ||
+            attempt >= 4
+          )
+            throw error
+          await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt))
+        }
+      }
+    })
   }
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {
@@ -2400,7 +2499,9 @@ export class EccCliRuntimeService {
       .then(() => this.cli.run(['version', '--json']))
       .then(({ stdout }) => {
         const value = JSON.parse(stdout)
-        if (
+        if (isRecord(value) && value.cli_protocol_version !== undefined) {
+          checkCapabilities(stdout)
+        } else if (
           !isRecord(value) ||
           value.schema_version !== 2 ||
           value.runtime !== 'ECC CLI' ||
@@ -2411,7 +2512,12 @@ export class EccCliRuntimeService {
             'ECC_CLI_INCOMPATIBLE',
           )
         }
-        const version = typeof value.ecc === 'string' ? value.ecc : 'unknown'
+        const version =
+          typeof value.version === 'string'
+            ? value.version
+            : typeof value.ecc === 'string'
+              ? value.ecc
+              : 'unknown'
         this.supportsWorkspaceExecution = value.workspace_execution_config === 1
         this.contractRuntimeId = `tool:ecc@${version}`
           .replace(/[^A-Za-z0-9._:@+-]/g, '-')
@@ -2634,6 +2740,15 @@ function isTerminal(state: EccRuntimeOperation['state']): boolean {
   return ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(state)
 }
 
+function parameterCapability(record: Record<string, string>) {
+  return {
+    ...(record.support_literal !== undefined
+      ? { support: parseJsonLiteral(record.support_literal) }
+      : {}),
+    ...(record.first_affected ? { firstAffected: record.first_affected } : {}),
+  }
+}
+
 function buildCatalog(
   parameterOutput: string,
   flowOutput: string,
@@ -2655,6 +2770,7 @@ function buildCatalog(
       default: parseJsonLiteral(record.default_literal),
       appliesTo: record.applies_to,
       backendMapping: parseJsonLiteral(record.maps_to_literal),
+      ...parameterCapability(record),
       ...(record.display_key ? { display_key: record.display_key } : {}),
       ...(record.knob_id ? { knob_id: record.knob_id } : {}),
       ...(record.range_literal ? { range: parseJsonLiteral(record.range_literal) } : {}),
@@ -2752,6 +2868,7 @@ function parseWorkspaceParameterRecords(output: string): {
         default: parseJsonLiteral(record.default_literal!),
         description: record.description ?? '',
         param: record.id!,
+        ...parameterCapability(record),
         ...(Array.isArray(range) ? { range } : {}),
         ...(record.source ? { source: record.source } : {}),
         type: record.type!,
@@ -2870,6 +2987,8 @@ function workspaceCreateRtlImport(
 }
 
 interface WorkspaceCreateOptions {
+  resolveDerivedEmir?: boolean
+  settings?: readonly string[]
   existingProjectTiming?: ExistingProjectTiming
   inPlaceRtl?: string[]
   timingInput?: string
@@ -2879,14 +2998,36 @@ async function workspaceCreateOptions(
   request: EccWorkspaceCreateRequest,
   projectRoot: string,
 ): Promise<WorkspaceCreateOptions> {
-  if (
-    request.deriveFrom ||
-    request.projectMode === 'create' ||
-    inputRolePaths(request).has('sdc')
-  ) {
-    return {}
+  const spec = request.workspaceSpec
+  const flow = requireRecord(spec.flow)
+  const selection = {
+    family: requireString(requireRecord(spec.pdk).familyId),
+    preset: optionalString(flow.flowId) ?? undefined,
+    from: optionalString(flow.fromStepId) ?? undefined,
+    to: optionalString(flow.throughStepId) ?? undefined,
   }
-  return { existingProjectTiming: await inspectExistingProjectTiming(projectRoot) }
+  const sets = parameterSets(spec.parameters)
+  if (request.deriveFrom) {
+    if (!includesEmir(selection)) return { settings: sets }
+    const settings = withoutLegacyEmir(sets)
+    return {
+      settings,
+      resolveDerivedEmir: !settings.some((set) =>
+        set.startsWith('emir.technology_file_path='),
+      ),
+    }
+  }
+  const settings = await workspaceEmirSettings(projectRoot, sets, {
+    ...selection,
+    pdkRoot: requireString(requireRecord(request.workspaceBindings.pdk).root),
+  })
+  if (request.projectMode === 'create' || inputRolePaths(request).has('sdc')) {
+    return { settings }
+  }
+  return {
+    settings,
+    existingProjectTiming: await inspectExistingProjectTiming(projectRoot),
+  }
 }
 
 export function projectSettingsArgs(
@@ -2967,9 +3108,8 @@ export function projectInitArgs(
       request.projectMpc.version,
       '--mpc-root',
       request.projectMpc.root,
-      '--mpc-design-index',
-      String(request.projectMpc.designIndex),
     )
+    args.push(...mpcSelectionArgs(request.projectMpc))
   }
   return args
 }
@@ -2988,7 +3128,6 @@ export function projectManifestCreateArgs(
   ]
   if (mutation.mpc === undefined || mutation.mpc === null) return args
   const mpc = requireRecord(mutation.mpc)
-  const design = requireRecord(mpc.design)
   args.push(
     '--mpc-resource-id',
     requireString(mpc.resource_id),
@@ -2998,10 +3137,38 @@ export function projectManifestCreateArgs(
     requireString(mpc.installed_version),
     '--mpc-root',
     requireString(mpc.path),
-    '--mpc-design-index',
-    String(requireNonNegativeInteger(design.index)),
+  )
+  args.push(
+    ...mpcSelectionArgs({
+      contractVersion: mpc.contract_version,
+      designIndex:
+        mpc.contract_version === 'mpc66_v1' ? undefined : requireRecord(mpc.design).index,
+      interfaceName: mpc.interface_name,
+      uid: mpc.uid,
+      cellName: mpc.cell_name,
+    }),
   )
   return args
+}
+
+function mpcSelectionArgs(mpc: {
+  contractVersion?: unknown
+  designIndex?: unknown
+  interfaceName?: unknown
+  uid?: unknown
+  cellName?: unknown
+}): string[] {
+  if (mpc.contractVersion !== 'mpc66_v1') {
+    return ['--mpc-design-index', String(requireNonNegativeInteger(mpc.designIndex))]
+  }
+  const uid = optionalString(mpc.uid)
+  const cellName = optionalString(mpc.cellName)
+  return [
+    '--mpc-interface',
+    optionalString(mpc.interfaceName) ?? MPC66_V1_INTERFACE,
+    ...(uid ? ['--mpc-uid', uid] : []),
+    ...(cellName ? ['--mpc-cell', cellName] : []),
+  ]
 }
 
 export function workspaceCreateCommands(
@@ -3023,7 +3190,9 @@ export function workspaceCreateCommands(
     ) {
       throw new Error('Creating from output requires a continuation step and endpoint.')
     }
-    const parameters = parameterArgs(request.workspaceSpec.parameters)
+    const parameters = (
+      options?.settings ?? parameterSets(request.workspaceSpec.parameters)
+    ).flatMap((set) => ['--set', set])
     return [
       [
         'workspace',
@@ -3080,10 +3249,9 @@ export function workspaceCreateCommands(
       '--no-wait',
       ...workspaceFlowArgs(request.workspaceSpec),
       ...executionArgs,
-      ...parameterArgs(
-        request.workspaceSpec.parameters,
-        preserveSdc ? 'design.frequency_mhz' : undefined,
-      ),
+      ...(options?.settings ?? parameterSets(request.workspaceSpec.parameters))
+        .filter((set) => !preserveSdc || !set.startsWith('design.frequency_mhz='))
+        .flatMap((set) => ['--set', set]),
     ],
   ]
 }
@@ -3167,11 +3335,13 @@ async function legacyOriginRtlImportArgs(
   return rtlImportArgs(session.projectRoot, { verilog })
 }
 
-function parameterArgs(value: unknown, omitKey?: string): string[] {
+function parameterSets(value: unknown): string[] {
   if (!isRecord(value)) return []
   return Object.entries(value)
-    .filter(([key]) => key !== omitKey)
-    .flatMap(([key, parameter]) => ['--set', `${key}=${encodeCliValue(parameter)}`])
+    .filter(
+      ([key, parameter]) => key !== 'emir.technology_file_path' || parameter != null,
+    )
+    .map(([key, parameter]) => `${key}=${encodeCliValue(parameter)}`)
 }
 
 function encodeCliValue(value: unknown): string {

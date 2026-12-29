@@ -74,7 +74,6 @@ describe('afterPackLinuxSandbox', () => {
     tempDirs.push(appOutDir)
     const executablePath = join(appOutDir, 'ecos-studio')
     await writeFile(executablePath, 'binary-placeholder')
-
     await afterPackLinuxSandbox({
       appOutDir,
       electronPlatformName: 'darwin',
@@ -86,7 +85,6 @@ describe('afterPackLinuxSandbox', () => {
       },
     })
 
-    // The sandbox wrapper is only applied on Linux. The binary must remain untouched.
     expect(await readFile(executablePath, 'utf8')).toBe('binary-placeholder')
   })
 })

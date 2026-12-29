@@ -1,7 +1,7 @@
+import { formatLocale } from '@/i18n/messages'
 /**
- * Step-dashboard QoR parsing for persisted step report files
- * (qor_metrics.json / qor_summary.json / qor_hotspots) until a
- * structured-QoR RPC replaces file parsing.
+ * Step-dashboard QoR parsing. The report-file contract (qor_metrics.json /
+ * qor_summary.json / qor_hotspots) is produced by ECC.
  */
 import {
   wirelengthDivisor,
@@ -1476,7 +1476,7 @@ function placeMetrics(value: unknown, database: unknown): StepDashboardSynthesis
       id: `place-wirelength-${key}`,
       label: humanize(key),
       value:
-        (item / scale).toLocaleString('en-US', {
+        (item / scale).toLocaleString(formatLocale(), {
           useGrouping: false,
           maximumSignificantDigits: 12,
         }) + ' µm',

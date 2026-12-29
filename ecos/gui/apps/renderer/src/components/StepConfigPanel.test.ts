@@ -189,7 +189,7 @@ describe('StepConfigPanel', () => {
       expect(dialog.findAll('button').map((button) => button.text())).toEqual([
         'Cancel',
         'Save Only',
-        'Save & Rerun Pre Floorplan',
+        'Save & Rerun Pre-floorplan',
       ])
       await dialog.findAll('button')[0]!.trigger('click')
       expect(wrapper.findComponent(DownstreamInvalidationDialog).exists()).toBe(false)

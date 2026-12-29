@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { ref } from 'vue'
 import type { ChipViewerFocusTargetKind } from '@ecos-studio/shared'
 import { getStepMetadata } from '@/api/type'
@@ -31,6 +33,6 @@ async function inspect() {
 </script>
 <template>
   <button v-if="workspacePath" type="button" class="wb-button" @click.stop="inspect">
-    <slot>Inspect in Chip Viewer</slot></button
+    <slot>{{ ui('Inspect in Chip Viewer') }}</slot></button
   ><span v-if="error" role="alert">{{ error }}</span>
 </template>

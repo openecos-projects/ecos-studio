@@ -119,3 +119,18 @@ describe('StorageDrawer', () => {
     wrapper.unmount()
   })
 })
+
+it('separates shared toolchain data from disposable storage', async () => {
+  vi.mocked(studioStorageApi.inspect).mockResolvedValue({
+    ...snapshot,
+    totalBytes: 200,
+    sharedDataBytes: 50,
+  })
+  const wrapper = openDrawer()
+  await flushPromises()
+  expect(wrapper.get('.storage-legend').text()).toContain(
+    'Shared toolchain (protected from cleanup)',
+  )
+  expect(wrapper.get('.shared-share').attributes('style')).toContain('25%')
+  wrapper.unmount()
+})

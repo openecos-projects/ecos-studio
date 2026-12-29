@@ -21,6 +21,22 @@ import type {
 } from '@ecos-studio/shared'
 import { scanRtlDirectory } from '../services/rtlDirectoryScanner'
 import { frontendProjectRuns } from '../services/frontendProjectRuns'
+import type { TimingEstimateService } from '../services/timingEstimateService'
+import { readProjectManifest } from '../services/eccCli/persistedState'
+import {
+  previewSlim,
+  slimIntermediates,
+  slimCandidates,
+} from '../services/workspaceSlimService'
+import { experimentReadiness, exportReceipt } from '../services/experimentService'
+import { registerAreaEstimateIpc } from './registerAreaEstimateIpc'
+import type { AreaEstimateService } from '../services/areaEstimateService'
+import { serializeIpcError, type DesktopBridgeErrorResult } from './ipcErrors'
+import {
+  registerAiWorkspaceIpc,
+  aiWorkspaceWrites,
+  type AiWorkspaceServices,
+} from './registerAiWorkspaceIpc'
 import { diagnosticInput, repairInput } from '../services/eccCli/workspaceRepairInput'
 import { assertLayoutWireStep } from '../services/eccCli/layoutEdits'
 import {
@@ -31,12 +47,16 @@ import { findWorkspaceStepGds, openGdsInKlayout } from '../services/klayoutServi
 import { isResourceMirrorMode } from '../services/mirrorFallbackPreference'
 import {
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   shell,
   type IpcMain,
   type IpcMainInvokeEvent,
 } from 'electron'
+import { homedir } from 'node:os'
+import { redactCopilotText } from '@ecos/ai-core/playbook'
+import { isCredentialVariable } from '../services/copilot/credentialResolver'
 import { randomUUID } from 'node:crypto'
 import { mkdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
@@ -45,6 +65,7 @@ import { StudioStorageService } from '../services/studioStorageService'
 import { studioMetaService } from '../services/studioMetaService'
 import type { ProjectInitializer } from '../services/projectManifestService'
 import {
+  sanitizeDiagnosticText,
   desktopApiEventChannels,
   desktopApiIpcChannels,
   type ChipViewerResumeFlowEvent,
@@ -74,6 +95,9 @@ import {
   type EccRuntimeEvent,
   type EccRuntimeOperation,
   type EccRuntimeOperationRequest,
+  type EccCandidateCapabilitiesRequest,
+  type EccCandidateResumeRequest,
+  type EccCandidateRerunRequest,
   type EccRuntimeStartFlowRequest,
   type EccRuntimeStartStepRequest,
   type EccWorkspaceConfigurationUpdateRequest,
@@ -105,6 +129,7 @@ import {
   type DesktopProjectTextFileChunk,
   type DesktopProjectTextFileTail,
   type DesktopSettingsValue,
+  type DesktopEccMcpStatus,
   type DesktopShutdownStatus,
   type ResourceImportPdkRequest,
   type ResourceImportLocalRequest,
@@ -135,11 +160,15 @@ import {
   type WorkspaceStepInfoRequest,
   type WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
+import { assertRendererSettingKeyAllowed } from './settingsKeyPolicy'
 import {
   executeChipViewerProtectedRun,
   type ChipViewerRunProtection,
 } from '../services/chipViewer/chipViewerRunExecution'
 import type { ChipViewerWorkspaceRevisionNotification } from '../services/chipViewerService'
+import { registerAiRunnerIpc } from './registerAiRunnerIpc'
+import type { AiRunnerService } from '../services/aiRunner/runnerService'
+import { registerCopilotIpc, type CopilotIpcService } from './registerCopilotIpc'
 import type { ProjectWorkspaceConfiguration } from '../services/projectManagementReadService'
 import {
   closeWindow,
@@ -150,7 +179,10 @@ import {
 } from '../services/windowService'
 import { electronLogger } from '../services/logger'
 import { setMenuActionEnabled } from '../services/menuService'
-import { runWithWindowScope } from '../services/windowScopeContext'
+import {
+  getDesktopOperationContext,
+  runWithDesktopOperationContext,
+} from '../services/windowScopeContext'
 import { replaySettings } from '../services/replayService'
 import { normalizeWorkspacePath } from '../services/workspacePath'
 import {
@@ -179,20 +211,17 @@ import {
 } from '../services/workspacePdkBindings'
 import { registerBackgroundLifecycleIpc } from './registerBackgroundLifecycleIpc'
 import { projectWorkspaceImportFailure } from '../services/projectWorkspaceImportService'
+import type {
+  ChipViewerHealthStateMachine,
+  ProcessSupervisor,
+  SidecarName,
+} from '../services/processSupervisor'
+
+export { serializeIpcError }
 
 export type IpcMainLike = Pick<IpcMain, 'handle'>
 
 type IpcHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
-
-interface DesktopBridgeErrorResult {
-  error: {
-    code?: string
-    details?: unknown
-    message: string
-    name: string
-  }
-  ok: false
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -212,12 +241,25 @@ function isShutdownBlockedProductCommand(value: unknown): boolean {
     'workspace.exportSignoff',
     'workspace.continueCreation',
     'workspace.abandonCreation',
+    'candidate.rerun',
+    'candidate.resume',
   ].includes(value.command)
 }
 
+const proposalWriteChannels = new Set<string>([
+  ...aiWorkspaceWrites,
+  desktopApiIpcChannels.workspaceApplyRtlPatch,
+  desktopApiIpcChannels.applyRtlProposal,
+  desktopApiIpcChannels.applyMacroProposal,
+  desktopApiIpcChannels.copilotConfirmProposal,
+  desktopApiIpcChannels.copilotConfirmProjectConfigProposal,
+  desktopApiIpcChannels.copilotConfirmTuningLaunchProposal,
+])
 const acceptedWorkChannels = new Set<string>([
+  desktopApiIpcChannels.workspaceSlimIntermediates,
   desktopApiIpcChannels.applyWorkspaceRepair,
   desktopApiIpcChannels.repairProjectDoctor,
+  ...proposalWriteChannels,
   desktopApiIpcChannels.productCommandExecute,
   desktopApiIpcChannels.studioMetaUpdate,
   desktopApiIpcChannels.studioSourcesWriteFile,
@@ -242,7 +284,20 @@ const acceptedWorkChannels = new Set<string>([
 ])
 
 export interface DesktopBridgeServices {
+  aiWorkspace?: AiWorkspaceServices
   getAuthorizedWorkspaceRoot(windowId: number): string | undefined
+  areaEstimate?: AreaEstimateService
+  timingEstimate?: TimingEstimateService
+  aiRunner?: AiRunnerService
+  sidecarSupervisors?: Record<SidecarName, ProcessSupervisor>
+  chipViewerHealth?: ChipViewerHealthStateMachine
+  copilotService: CopilotIpcService &
+    Pick<import('../services/copilot/copilotService').CopilotService, 'runnerProfile'>
+  eccMcpDiscoveryService?: { getStatus(): Promise<DesktopEccMcpStatus> }
+  tiers?: Pick<import('../services/ecosup/pdkTierService').PdkTierService, 'run'> & {
+    discover?(): Promise<void>
+    rediscover?(): Promise<void>
+  }
   cliInstallerService?: {
     status(): Promise<import('@ecos-studio/shared').CliInstallState>
     ensureBundle(options?: { installShim?: boolean }): Promise<string>
@@ -301,6 +356,9 @@ export interface DesktopBridgeServices {
     readEngineeringAnalysis(
       request: unknown,
     ): Promise<import('@ecos-studio/shared').WorkspaceEngineeringAnalysisSnapshot>
+    readQualityAnalysis(
+      request: unknown,
+    ): Promise<import('@ecos-studio/shared').QualityAnalysisResult>
     clearWindow(windowId: number): void
     getArtifact(
       request: import('@ecos-studio/shared').BackendWorkspaceArtifactRequest,
@@ -450,6 +508,7 @@ export interface DesktopBridgeServices {
   }
   resourceManagerService: {
     getStorageRoots?(): readonly string[]
+    getSharedDataRoots?(): readonly string[]
     getMirrorPreference(): Promise<ResourceMirrorMode>
     setMirrorPreference(mode: ResourceMirrorMode): Promise<ResourceMirrorMode>
     listResources(): Promise<ResourceList>
@@ -478,6 +537,7 @@ export interface DesktopBridgeServices {
       force?: boolean
       refreshRegistry?: boolean
     }): Promise<unknown>
+    onManifestChanged?(listener: () => void | Promise<void>): () => void
     onRegistryChanged(listener: () => void): () => void
   }
   pdkInventoryService: {
@@ -545,7 +605,15 @@ export interface DesktopBridgeServices {
     workspaceInfo(workspaceHandle: string, step: string, id: string): Promise<unknown>
   }
   eccRuntimeService: {
+    applyProjectSettings?(
+      projectRoot: string,
+      sets: readonly string[],
+      unsets: readonly string[],
+    ): Promise<void>
     cancelOperation(request: EccRuntimeOperationRequest): Promise<unknown>
+    candidateCapabilities(request: EccCandidateCapabilitiesRequest): Promise<unknown>
+    candidateRerun(request: EccCandidateRerunRequest): Promise<unknown>
+    candidateResume(request: EccCandidateResumeRequest): Promise<unknown>
     cancelOperationLegacy(
       operationId?: string,
     ): Promise<{ cancelled: boolean; operationId?: string }>
@@ -609,7 +677,9 @@ export interface DesktopBridgeServices {
       request: EccWorkspaceCreateValidationRequest,
     ): Promise<EccWorkspaceCreateValidationResult>
     workspaceInfo(request: EccWorkspaceInfoRequest): Promise<unknown>
-    workspaceSnapshot(request: EccWorkspaceHandleRequest): Promise<unknown>
+    workspaceSnapshot(
+      request: EccWorkspaceHandleRequest,
+    ): Promise<import('@ecos-studio/shared').EccWorkspaceRuntimeSnapshot>
     workspaceSession(workspaceHandle: string): Promise<EccWorkspaceOpenResult>
   }
   workspaceCreationJournal?: {
@@ -688,54 +758,6 @@ function isNodeErrorWithCode(error: unknown, code: string): boolean {
   )
 }
 
-function readErrorPath(error: unknown): string | null {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'path' in error &&
-    typeof error.path === 'string'
-  ) {
-    return error.path
-  }
-
-  return null
-}
-
-function summarizeProjectBinaryReadError(path: string, error: unknown): string {
-  if (isNodeErrorWithCode(error, 'ENOENT')) {
-    const errorPath = readErrorPath(error) ?? path
-    return `[workspace] Missing project binary file: ${errorPath}`
-  }
-
-  return `[workspace] Failed to read project binary file: ${path}`
-}
-
-function serializeError(error: unknown): {
-  code?: string
-  details?: unknown
-  message: string
-  name: string
-} {
-  if (error instanceof Error) {
-    const details = (error as { details?: unknown }).details
-    return {
-      code:
-        typeof (error as NodeJS.ErrnoException).code === 'string'
-          ? (error as NodeJS.ErrnoException).code
-          : undefined,
-      // Only plain JSON-shaped details cross the bridge; anything else is dropped.
-      details: isRecord(details) || Array.isArray(details) ? details : undefined,
-      message: error.message,
-      name: error.name,
-    }
-  }
-
-  return {
-    message: String(error),
-    name: 'Error',
-  }
-}
-
 function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   // Force quit deliberately rejects in-flight sidecar operations.
   if (isNodeErrorWithCode(error, 'ECC_SIDECAR_FORCE_QUIT')) return true
@@ -762,34 +784,35 @@ function shouldSilenceIpcError(channel: string, error: unknown): boolean {
   )
 }
 
-function summarizeIpcError(channel: string, args: unknown[], error: unknown): string {
-  if (channel === desktopApiIpcChannels.workspaceReadProjectBinaryFile) {
-    return summarizeProjectBinaryReadError(String(args[0] ?? ''), error)
-  }
-
-  return `[ipc] Handler ${channel} failed`
+// File logs persist Error stacks. Only record projected identifiers and classification.
+function warnIpcFailure(message: string, error: DesktopBridgeErrorResult['error']) {
+  const { code, category, occurrence_id } = error.ecos_error
+  electronLogger.warn(message, {
+    code,
+    category,
+    occurrence_id,
+    requestId: error.requestId,
+  })
 }
 
 function wrapIpcHandler(channel: string, handler: IpcHandler): IpcHandler {
   return async (event, ...args): Promise<unknown | DesktopBridgeErrorResult> => {
-    const windowId = typeof event?.sender?.id === 'number' ? event.sender.id : undefined
+    const windowId = typeof event?.sender?.id === 'number' ? event.sender.id : null
+    const requestId = randomUUID()
     const run = async (): Promise<unknown | DesktopBridgeErrorResult> => {
       try {
         return await handler(event, ...args)
       } catch (error) {
-        if (!shouldSilenceIpcError(channel, error)) {
-          electronLogger.warn(summarizeIpcError(channel, args, error), error)
-        }
-        return {
-          error: serializeError(error),
-          ok: false,
-        }
+        const serialized = serializeIpcError(error, requestId)
+        if (!shouldSilenceIpcError(channel, error))
+          warnIpcFailure(`[ipc] Handler ${channel} failed`, serialized)
+        return { error: serialized, ok: false }
       }
     }
-    if (windowId === undefined) {
-      return await run()
-    }
-    return await runWithWindowScope(windowId, run)
+    return await runWithDesktopOperationContext(
+      { windowId, requestId, channel, startedAt: Date.now() },
+      run,
+    )
   }
 }
 
@@ -1163,6 +1186,42 @@ export function registerIpc(
     })
   }
 
+  const registerWorkspaceHandler = (channel: string, listener: IpcHandler) => {
+    if (!proposalWriteChannels.has(channel)) return handle(channel, listener)
+    handle(channel, async (event, input) => {
+      requireBackendMutationAllowed(event)
+      const result = await listener(event, input)
+      invalidateBackendWorkspaceForSender(event.sender)
+      return result
+    })
+  }
+  registerAreaEstimateIpc(
+    handle,
+    services.areaEstimate,
+    (id) => services.getAuthorizedWorkspaceRoot(id),
+    (path) => services.eccRuntimeService.discoverProject(path),
+    services.timingEstimate,
+    {
+      authorizeProject: (path) =>
+        services.workspaceService.authorizeProjectManagementReadRoot(path),
+      applyProjectCoreUtil: async (event, projectRoot, coreUtil) => {
+        requireBackendMutationAllowed(event)
+        if (!services.eccRuntimeService.applyProjectSettings) {
+          throw new Error('项目配置写入服务不可用')
+        }
+        await services.eccRuntimeService.applyProjectSettings(
+          projectRoot,
+          [`floorplan.core_util=${coreUtil}`],
+          [],
+        )
+        invalidateBackendWorkspaceForSender(event.sender)
+      },
+    },
+  )
+  registerAiRunnerIpc(handle, services.aiRunner)
+  registerCopilotIpc(registerWorkspaceHandler, services.copilotService)
+  registerAiWorkspaceIpc(registerWorkspaceHandler, services.aiWorkspace)
+
   const requireCreationCleanupAllowed = async (
     event: IpcMainInvokeEvent,
     projectRoot: string,
@@ -1320,7 +1379,7 @@ export function registerIpc(
         eventId: `layout-edit-${action}:${notification.workspaceHandle}:${notification.workspaceRevision}:${randomUUID()}`,
         operationId: `layout-edit-${action}:${notification.workspaceHandle}`,
         origin: 'gui',
-        payload: { source: `layout.edit.${action}` },
+        payload: { source: notification.source ?? `layout.edit.${action}` },
         sequence: 0,
         timestamp: Date.now(),
         workspaceId: notification.workspaceHandle,
@@ -1330,6 +1389,19 @@ export function registerIpc(
   }
 
   services.chipViewerService.onWorkspaceRevisionChanged = publishLayoutRevision
+
+  const requireShellSessionOwner = (
+    sender: IpcMainInvokeEvent['sender'],
+    sessionId: unknown,
+  ): string => {
+    if (
+      typeof sessionId !== 'string' ||
+      shellSessions.get(sessionId)?.sender !== sender
+    ) {
+      throw new Error('Unknown shell session for this window.')
+    }
+    return sessionId
+  }
 
   const killShellSession = async (sessionId: string): Promise<void> => {
     const session = shellSessions.get(sessionId)
@@ -1402,9 +1474,9 @@ export function registerIpc(
 
     const onDestroyed = (): void => {
       void detachTrackedWorkspaceHandle(workspaceHandle).catch((error: unknown) => {
-        electronLogger.warn(
-          `[ipc] Failed to release workspace handle during window teardown: ${workspaceHandle}`,
-          error,
+        warnIpcFailure(
+          '[ipc] Failed to release workspace handle during window teardown',
+          serializeIpcError(error, randomUUID()),
         )
       })
     }
@@ -1614,19 +1686,23 @@ export function registerIpc(
   })
 
   handle(desktopApiIpcChannels.settingsGet, async (_event, key) => {
-    return await services.settingsStore.get(key as string)
+    return await services.settingsStore.get(assertRendererSettingKeyAllowed(key))
   })
 
   handle(desktopApiIpcChannels.settingsSet, async (_event, key, value) => {
-    await services.settingsStore.set(key as string, value as DesktopSettingsValue)
+    await services.settingsStore.set(
+      assertRendererSettingKeyAllowed(key),
+      value as DesktopSettingsValue,
+    )
   })
 
   handle(desktopApiIpcChannels.settingsDelete, async (_event, key) => {
-    await services.settingsStore.delete(key as string)
+    await services.settingsStore.delete(assertRendererSettingKeyAllowed(key))
   })
 
   const studioStorage = new StudioStorageService({
     resourceRoots: services.resourceManagerService.getStorageRoots?.(),
+    sharedDataRoots: services.resourceManagerService.getSharedDataRoots?.(),
     requireProjectManifest: true,
     openPath: (path) => shell.openPath(path),
     showItemInFolder: (path) => shell.showItemInFolder(path),
@@ -2028,6 +2104,21 @@ export function registerIpc(
     }
     return result
   })
+  handle(desktopApiIpcChannels.copyDiagnosticText, async (_event, input) => {
+    if (typeof input !== 'string' || input.length > 8 * 1024 * 1024)
+      throw Error('Invalid diagnostic text')
+    const { key } = await services.copilotService.runnerProfile()
+    const secrets = Object.entries(process.env).flatMap(([name, value]) =>
+      value && isCredentialVariable(name) && /(?:KEY|TOKEN|SECRET)$/.test(name)
+        ? [value]
+        : [],
+    )
+    if (key) secrets.push(key)
+    clipboard.writeText(
+      sanitizeDiagnosticText(redactCopilotText(input, secrets), homedir()),
+    )
+  })
+
   handle(desktopApiIpcChannels.exportDiagnosticBundle, (_event, input) =>
     services.workspaceDiagnostics.exportDiagnosticBundle(diagnosticInput(input)),
   )
@@ -2523,9 +2614,12 @@ export function registerIpc(
           pendingRoots,
         )
       } catch (error) {
-        electronLogger.warn(
-          '[workspace] Failed to persist external source approval: %s',
-          error instanceof Error ? error.message : String(error),
+        warnIpcFailure(
+          '[workspace] Failed to persist external source approval',
+          serializeIpcError(
+            error,
+            getDesktopOperationContext()?.requestId ?? randomUUID(),
+          ),
         )
       }
     }
@@ -2714,8 +2808,12 @@ export function registerIpc(
     desktopApiIpcChannels.workspacePrepareProjectDirectoryReplacement,
     async (event, path) => {
       requireBackendMutationAllowed(event)
-      if (typeof path !== 'string') throw new Error('Workspace path must be a string')
-      return await services.workspaceService.prepareProjectDirectoryReplacement(path)
+      return await services.workspaceService.prepareProjectDirectoryReplacement(
+        (() => {
+          if (typeof path !== 'string') throw new Error('Workspace path must be a string')
+          return path
+        })(),
+      )
     },
   )
 
@@ -2836,8 +2934,28 @@ export function registerIpc(
         window.webContents.send(channel, event)
     }
   }
-  services.chipViewerService.onStateChanged = (event) =>
+  services.chipViewerService.onStateChanged = (event) => {
+    // P1-N16: Drive both ChipViewerHealthStateMachine and chip-viewer ProcessSupervisor from real runtime state events.
+    if (services.chipViewerHealth) {
+      services.chipViewerHealth.update({
+        processAlive: event.open,
+        ipcBound: event.open,
+        handshakeOk: event.open,
+        snapshotValid: event.open && !event.snapshotUpdating,
+        viewportReady: event.open && !event.busy && !event.snapshotUpdating,
+      })
+    }
+    const viewerSupervisor = services.sidecarSupervisors?.['chip-viewer']
+    if (viewerSupervisor) {
+      if (event.open) {
+        if (event.busy || event.snapshotUpdating) viewerSupervisor.markStarting()
+        else viewerSupervisor.markReady()
+      } else {
+        viewerSupervisor.markStopped()
+      }
+    }
     sendViewerEvent(desktopApiEventChannels.chipViewerStateChanged, event)
+  }
   services.chipViewerService.onSelectionChanged = (event) =>
     sendViewerEvent(desktopApiEventChannels.chipViewerSelectionChanged, event)
   services.chipViewerService.onResumeFlow = (event) =>
@@ -2911,6 +3029,13 @@ export function registerIpc(
     },
   )
 
+  handle(
+    desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis,
+    async (_event, request) => {
+      return await services.backendWorkspaceService.readQualityAnalysis(request)
+    },
+  )
+
   handle(desktopApiIpcChannels.backendWorkspaceGetOverview, async () => {
     return await services.backendWorkspaceService.getOverview()
   })
@@ -2958,10 +3083,12 @@ export function registerIpc(
   )
 
   handle(desktopApiIpcChannels.resourcesList, async () => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.resourceManagerService.listResources()
   })
 
   handle(desktopApiIpcChannels.resourcesGet, async (_event, resourceId) => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.resourceManagerService.getResource(resourceId as string)
   })
 
@@ -3032,66 +3159,92 @@ export function registerIpc(
     return await services.resourceManagerService.validatePdk(resourceId as string)
   })
 
-  handle(
-    desktopApiIpcChannels.resourcesRemovePdkReference,
-    async (_event, resourceId) => {
-      return await services.resourceManagerService.removePdkReference(
-        resourceId as string,
-      )
-    },
-  )
-
-  handle(desktopApiIpcChannels.resourcesImportPdkPath, async (_event, request) => {
-    return await services.resourceManagerService.importPdkPath(
-      (request as ResourceImportPdkRequest).path,
-    )
-  })
-
-  handle(desktopApiIpcChannels.resourcesImportLocalPath, async (_event, request) => {
-    const importRequest = request as ResourceImportLocalRequest
-    return await services.resourceManagerService.importLocalPath(
-      importRequest.resourceId,
-      importRequest.path,
-    )
-  })
-
-  handle(desktopApiIpcChannels.resourcesRefreshRegistry, async () => {
-    return await services.resourceManagerService.refreshRegistry()
-  })
-
-  handle(desktopApiIpcChannels.resourcesCheckUpdates, async (_event, options) => {
-    return await services.resourceManagerService.checkResourceUpdates(
-      options as { force?: boolean; refreshRegistry?: boolean } | undefined,
-    )
-  })
-
-  // Registry listings are served cache-first while a background refresh runs;
-  // broadcast a completed refresh so renderers can re-fetch stale listings.
-  services.resourceManagerService.onRegistryChanged(() => {
+  const broadcastResourcesChanged = (): void => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
         window.webContents.send(desktopApiEventChannels.resourcesChanged)
       }
     }
+  }
+
+  handle(
+    desktopApiIpcChannels.resourcesRemovePdkReference,
+    async (_event, resourceId) => {
+      const result = await services.resourceManagerService.removePdkReference(
+        resourceId as string,
+      )
+      broadcastResourcesChanged()
+      return result
+    },
+  )
+
+  handle(desktopApiIpcChannels.resourcesImportPdkPath, async (_event, request) => {
+    const result = await services.resourceManagerService.importPdkPath(
+      (request as ResourceImportPdkRequest).path,
+    )
+    broadcastResourcesChanged()
+    return result
   })
 
+  handle(desktopApiIpcChannels.resourcesImportLocalPath, async (_event, request) => {
+    const importRequest = request as ResourceImportLocalRequest
+    const result = await services.resourceManagerService.importLocalPath(
+      importRequest.resourceId,
+      importRequest.path,
+    )
+    broadcastResourcesChanged()
+    return result
+  })
+
+  handle(desktopApiIpcChannels.resourcesRefreshRegistry, async () => {
+    await services.tiers?.rediscover?.().catch(() => undefined)
+    return await services.resourceManagerService.refreshRegistry()
+  })
+
+  handle(desktopApiIpcChannels.resourcesCheckUpdates, async (_event, options) => {
+    const checkOptions = options as
+      | { force?: boolean; refreshRegistry?: boolean }
+      | undefined
+    if (checkOptions?.force || checkOptions?.refreshRegistry) {
+      await services.tiers?.rediscover?.().catch(() => undefined)
+    }
+    return await services.resourceManagerService.checkResourceUpdates(checkOptions)
+  })
+
+  // Registry listings are served cache-first while a background refresh runs;
+  // broadcast completed refreshes and runtime/manifest changes so renderers
+  // across panels and windows stay synchronized without manual reload.
+  services.resourceManagerService.onRegistryChanged(broadcastResourcesChanged)
+  services.resourceManagerService.onManifestChanged?.(broadcastResourcesChanged)
+
   handle(desktopApiIpcChannels.pdkInventoryList, async () => {
+    await services.tiers?.discover?.().catch(() => undefined)
     return await services.pdkInventoryService.listInstallations()
   })
   handle(desktopApiIpcChannels.pdkInventoryImport, async (_event, request) => {
-    return await services.pdkInventoryService.importInstallation(
-      request as PdkImportRequest,
-    )
+    const { root, displayName, familyId, version } = request as PdkImportRequest
+    const result = await services.pdkInventoryService.importInstallation({
+      root,
+      displayName,
+      familyId,
+      version,
+    })
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryLocate, async (_event, request) => {
-    return await services.pdkInventoryService.locateInstallation(
+    const result = await services.pdkInventoryService.locateInstallation(
       request as PdkLocateRequest,
     )
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryRemove, async (_event, installationId) => {
-    return await services.pdkInventoryService.removeInstallation(
+    const result = await services.pdkInventoryService.removeInstallation(
       String(installationId ?? ''),
     )
+    broadcastResourcesChanged()
+    return result
   })
   handle(desktopApiIpcChannels.pdkInventoryResolveBinding, async (_event, request) => {
     return await services.pdkInventoryService.resolveBinding(
@@ -3433,6 +3586,93 @@ export function registerIpc(
         )
   })
 
+  async function ownedExperiment(event: IpcMainInvokeEvent, workspaceHandle: unknown) {
+    if (typeof workspaceHandle !== 'string') throw new Error('Invalid workspace handle.')
+    const sub = workspaceHandleSubscriptions.get(workspaceHandle)
+    if (!sub || sub.sender !== event.sender || sub.designTool !== 'backend')
+      throw new Error('An owned backend workspace is required.')
+    const snapshot = await services.eccRuntimeService.workspaceSnapshot({
+      workspaceHandle,
+    })
+    if (
+      !snapshot ||
+      snapshot.workspaceHandle !== workspaceHandle ||
+      typeof snapshot.directory !== 'string' ||
+      !sub.directories.has(normalizeWorkspacePath(snapshot.directory)) ||
+      workspaceHandleSubscriptions.get(workspaceHandle) !== sub
+    )
+      throw new Error('Workspace session changed.')
+    const project = await services.eccRuntimeService.discoverProject(snapshot.directory)
+    const scope = project && {
+      projectRoot: project.projectRoot,
+      currentDirectory: snapshot.directory,
+      isActive(directory: string) {
+        return (
+          workspaceHandleSubscriptions.get(workspaceHandle) !== sub ||
+          backendWorkspaceOpenClaims.has(directory) ||
+          Boolean(workspaceWindowRegistry.findWindow(directory)) ||
+          [...workspaceHandleSubscriptions.values()].some((session) =>
+            session.directories.has(directory),
+          )
+        )
+      },
+    }
+    return { snapshot, scope }
+  }
+  async function slimScope(event: IpcMainInvokeEvent, handle: unknown, id: unknown) {
+    if (typeof id !== 'string' || !id) throw Error('Invalid workspace ID')
+    const { scope } = await ownedExperiment(event, handle)
+    if (!scope) throw Error('An owned project is required')
+    return { scope, id }
+  }
+  handle(desktopApiIpcChannels.workspacePreviewSlim, async (event, handle, target) => {
+    const { scope, id } = await slimScope(event, handle, target)
+    return previewSlim(scope, id)
+  })
+  handle(
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+    async (event, handle, target, previewId) => {
+      if (typeof previewId !== 'string' || !/^[a-f0-9]{64}$/.test(previewId))
+        throw Error('Invalid preview')
+      const { scope, id } = await slimScope(event, handle, target)
+      return slimIntermediates(scope, id, previewId)
+    },
+  )
+
+  async function experimentContext(event: IpcMainInvokeEvent, handle: unknown) {
+    const { snapshot, scope } = await ownedExperiment(event, handle)
+    const [cli, installations] = await Promise.all([
+      services.cliInstallerService?.status().catch(() => undefined),
+      services.pdkInventoryService.listInstallations().catch(() => []),
+    ])
+    const manifest = scope
+      ? await readProjectManifest(scope.projectRoot).catch(() => undefined)
+      : undefined
+    const analysis = await services.backendWorkspaceService
+      .readEngineeringAnalysis({ workspacePath: snapshot.directory, domain: 'power' })
+      .catch(() => undefined)
+    return {
+      snapshot,
+      cli,
+      installations,
+      manifest,
+      slimCandidates:
+        manifest && scope ? await slimCandidates(manifest, scope).catch(() => []) : [],
+      emir: analysis?.power?.emir,
+    }
+  }
+  handle(desktopApiIpcChannels.workspaceExperimentReadiness, async (event, handle) =>
+    experimentReadiness(await experimentContext(event, handle)),
+  )
+  handle(desktopApiIpcChannels.workspaceExportReceipt, async (event, handle) => {
+    const context = await experimentContext(event, handle)
+    const version =
+      context.cli?.status === 'dev-wrapper' || context.cli?.status === 'ready'
+        ? await services.appInfoService.getVersions().catch(() => undefined)
+        : undefined
+    return exportReceipt({ ...context, runtimeEcc: version?.ecc })
+  })
+
   function ownedEditScope(event: IpcMainInvokeEvent, request: unknown) {
     if (!isRecord(request) || typeof request.workspaceHandle !== 'string')
       throw new Error('Invalid layout edit request.')
@@ -3626,6 +3866,18 @@ export function registerIpc(
     )
   })
 
+  handle(desktopApiIpcChannels.eccMcpGetStatus, async () => {
+    if (!services.eccMcpDiscoveryService) {
+      throw new Error('ECC MCP discovery service is unavailable.')
+    }
+    return await services.eccMcpDiscoveryService.getStatus()
+  })
+
+  handle(desktopApiIpcChannels.ecosup, async (_event, request) => {
+    if (!services.tiers) throw new Error('ecosup unavailable')
+    return services.tiers.run(request)
+  })
+
   handle(desktopApiIpcChannels.cliInstallerGetStatus, async () => {
     return await requireCliInstallerService(services).status()
   })
@@ -3655,6 +3907,7 @@ export function registerIpc(
     const isSenderDestroyed = (): boolean =>
       typeof sender.isDestroyed === 'function' ? sender.isDestroyed() : false
     let sessionId: string | null = null
+    let exited = false
     const onDestroyed = (): void => {
       if (!sessionId) return
       void killShellSession(sessionId)
@@ -3664,24 +3917,22 @@ export function registerIpc(
       services.shellService.createSession(
         options as DesktopShellSessionOptions,
         (payload) => {
-          if ('exitCode' in payload) finishRun?.()
-          if (isSenderDestroyed()) return
-          if (typeof sender.send !== 'function') return
-
           if ('data' in payload) {
-            sender.send(desktopApiEventChannels.shellData, payload)
-          } else {
-            shellSessions.delete(payload.sessionId)
-            if (typeof sender.off === 'function') {
-              sender.off('destroyed', onDestroyed)
-            }
-            sender.send(desktopApiEventChannels.shellExit, payload)
+            if (!isSenderDestroyed())
+              sender.send?.(desktopApiEventChannels.shellData, payload)
+            return
           }
+
+          exited = true
+          finishRun?.()
+          shellSessions.delete(payload.sessionId)
+          sender.off?.('destroyed', onDestroyed)
+          if (!isSenderDestroyed())
+            sender.send?.(desktopApiEventChannels.shellExit, payload)
         },
       )
     const input = options as DesktopShellSessionOptions
     let finishRun: (() => void) | undefined
-    let exited = false
     const createProtected = async () => {
       if (input.workspaceRun !== true || typeof input.cwd !== 'string')
         throw new Error('Invalid workspace run')
@@ -3727,20 +3978,28 @@ export function registerIpc(
     return session
   })
 
-  handle(desktopApiIpcChannels.shellWrite, async (_event, sessionId, data) => {
-    await services.shellService.write(sessionId as string, data as string)
+  handle(desktopApiIpcChannels.shellWrite, async (event, sessionId, data) => {
+    const id = requireShellSessionOwner(event.sender, sessionId)
+    if (typeof data !== 'string') throw new Error('Shell input must be a string.')
+    await services.shellService.write(id, data)
   })
 
-  handle(desktopApiIpcChannels.shellResize, async (_event, sessionId, cols, rows) => {
-    await services.shellService.resize(
-      sessionId as string,
-      cols as number,
-      rows as number,
-    )
+  handle(desktopApiIpcChannels.shellResize, async (event, sessionId, cols, rows) => {
+    const id = requireShellSessionOwner(event.sender, sessionId)
+    if (
+      typeof cols !== 'number' ||
+      !Number.isFinite(cols) ||
+      typeof rows !== 'number' ||
+      !Number.isFinite(rows)
+    ) {
+      throw new Error('Shell dimensions must be finite numbers.')
+    }
+    await services.shellService.resize(id, cols, rows)
   })
 
-  handle(desktopApiIpcChannels.shellKill, async (_event, sessionId) => {
-    await killShellSession(sessionId as string)
+  handle(desktopApiIpcChannels.shellKill, async (event, sessionId) => {
+    if (typeof sessionId === 'string' && !shellSessions.has(sessionId)) return
+    await killShellSession(requireShellSessionOwner(event.sender, sessionId))
   })
 
   handle(desktopApiIpcChannels.systemOpenExternal, async (_event, url) => {
@@ -3757,6 +4016,22 @@ export function registerIpc(
       throw new Error(`Refusing to open external URL with scheme '${parsed.protocol}'`)
     }
     await shell.openExternal(url)
+  })
+
+  // P1-N16 / SPI-15: Expose live sidecar supervision snapshots + ChipViewer 5-condition health state machine.
+  handle(desktopApiIpcChannels.diagnosticsGetSidecarHealth, async () => {
+    const sidecars = services.sidecarSupervisors
+      ? Object.fromEntries(
+          Object.entries(services.sidecarSupervisors).map(([name, supervisor]) => [
+            name,
+            supervisor.snapshot(),
+          ]),
+        )
+      : {}
+    return {
+      sidecars,
+      chipViewer: services.chipViewerHealth?.snapshot() ?? null,
+    }
   })
 }
 

@@ -8,6 +8,9 @@ function createDoctorFixture(overrides = {}) {
   const cwd = overrides.cwd ?? '/repo/ecos/gui'
 
   return runGuiDoctor({
+    discoverAgent:
+      overrides.discoverAgent ??
+      (async () => ({ launch: { version: '0.1.0', source: 'dev', contractMajor: 1 } })),
     access: async (path) => {
       if (!existingPaths.has(path)) {
         throw Object.assign(new Error(`missing ${path}`), { code: 'ENOENT' })
@@ -47,7 +50,7 @@ describe('runGuiDoctor', () => {
 
     expect(report.summary).toEqual({
       errors: 0,
-      ok: 6,
+      ok: 7,
       warnings: 0,
     })
     expect(report.checks.map((check) => check.name)).toEqual([
@@ -55,9 +58,27 @@ describe('runGuiDoctor', () => {
       'pnpm',
       'pnpm install',
       'ECC CLI',
+      'ecos-agent',
       'native resources',
       'Nix',
     ])
+  })
+
+  it('checks agent compatibility independently of the ECC CLI', async () => {
+    const report = await createDoctorFixture()
+    expect(report.checks.find((c) => c.name === 'ecos-agent')).toMatchObject({
+      status: 'ok',
+      message: '0.1.0 (dev), compatible contract v1',
+    })
+    const incompatible = await createDoctorFixture({
+      discoverAgent: async () => {
+        throw Error('Unsupported contract major 2')
+      },
+    })
+    expect(incompatible.checks.find((c) => c.name === 'ecos-agent')).toMatchObject({
+      status: 'warning',
+      message: 'Unsupported contract major 2',
+    })
   })
 
   it('marks missing install state and native resources as errors', async () => {
@@ -101,7 +122,7 @@ describe('runGuiDoctor', () => {
 
     expect(report.summary).toEqual({
       errors: 0,
-      ok: 4,
+      ok: 5,
       warnings: 2,
     })
     expect(report.checks).toEqual(

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
+import type { CanFork, ForkSuggestion } from './analysis/quality/tuning/tuningModel'
+import { desktopQualitySource } from './analysis/quality/qualitySource'
 import { useFlowInsights } from '@/composables/useFlowInsights'
 import AnalysisOverviewTab from './analysis/AnalysisOverviewTab.vue'
 import AnalysisTimingTab from './analysis/AnalysisTimingTab.vue'
@@ -13,9 +15,15 @@ import { analysisTabs, type AnalysisTab } from './workbenchNavigation'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 import { exportCsv } from './workbenchExport'
 
+const QualityPanel = defineAsyncComponent(
+  () => import('./analysis/quality/QualityPanel.vue'),
+)
 const props = defineProps<
   OverviewProps & {
     tab: AnalysisTab
+    workspacePath?: string
+    canFork?: CanFork
+    revision?: number
     error: string | null
   }
 >()
@@ -23,11 +31,14 @@ const emit = defineEmits<{
   refresh: []
   tab: [tab: AnalysisTab]
   recipe: []
+  'open-project-compare': []
+  'fork-suggestion': [suggestion: ForkSuggestion]
   'open-params-step': [step: string]
   'open-layout': [step?: string]
   'go-flow': []
 }>()
 const { w, label, analysisTabLabel } = useWorkbenchI18n()
+const qualitySource = computed(() => desktopQualitySource(props.workspacePath))
 const tones = computed(() =>
   computeAnalysisTabTones(props.snapshot, props.comparison, props.findings),
 )
@@ -79,15 +90,26 @@ function trendsCsv() {
         {{ analysisTabLabel(id) }}
       </button>
     </nav>
-    <div v-if="error" class="wb-row wb-card wb-bad" role="alert">
+    <div v-if="error && tab !== 'quality'" class="wb-row wb-card wb-bad" role="alert">
       {{ error }}
       <button type="button" class="wb-button" @click="emit('refresh')">
         <i class="ri-refresh-line" aria-hidden="true" />
         {{ w('refresh') }}
       </button>
     </div>
+    <QualityPanel
+      v-if="tab === 'quality'"
+      :key="JSON.stringify([workspacePath, revision])"
+      :source="qualitySource"
+      :revision="revision"
+      :can-fork="canFork"
+      @navigate-tab="emit('tab', $event)"
+      @open-project-compare="emit('open-project-compare')"
+      @open-params-step="emit('open-params-step', $event)"
+      @fork-suggestion="emit('fork-suggestion', $event)"
+    />
     <AnalysisOverviewTab
-      v-if="tab === 'overview'"
+      v-else-if="tab === 'overview'"
       :snapshot="snapshot"
       :comparison="comparison"
       :spec-metrics="specMetrics"
@@ -126,6 +148,8 @@ function trendsCsv() {
     <AnalysisPowerTab
       v-else-if="tab === 'power'"
       :power="snapshot?.power"
+      :macro-count="snapshot?.physical?.area.macroCount"
+      :qor="comparison?.qorSnapshotExtension"
       :loading="loading"
       @open-layout="emit('open-layout', $event)"
       @open-params-step="emit('open-params-step', $event)"

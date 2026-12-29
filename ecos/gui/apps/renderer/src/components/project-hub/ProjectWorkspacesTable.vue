@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref, watch } from 'vue'
 import type { BackendProjectActiveOperation } from '@ecos-studio/shared'
 import { useI18n } from '@/i18n'
@@ -77,6 +80,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'select-workspace': [workspaceId: string]
   'open-workspace': [workspace: ProjectWorkspace]
+  'goto-directory': [path: string]
   'toggle-menu': [workspaceId: string, event: MouseEvent]
   'close-menu': []
   'dispatch-menu': [workspace: ProjectWorkspace, action: WorkspaceMenuAction]
@@ -102,6 +106,10 @@ const menuFixedStyle = ref<Record<string, string>>({})
 const menuPlacedAbove = ref(false)
 
 const isBackend = computed(() => props.project.projectType === 'backend')
+function stepLabel(name: string) {
+  return isBackend.value ? stepTitleFor(name) : name
+}
+
 const showCompareCheckboxes = computed(
   () => isBackend.value && props.project.workspaces.length >= 2,
 )
@@ -214,6 +222,8 @@ const visibleEntries = computed<UnifiedWorkspaceEntry[]>(() => {
         workspace.sourceWorkspaceId ?? '',
         workspace.startStep,
         workspace.endStep,
+        stepLabel(workspace.startStep),
+        stepLabel(workspace.endStep),
         metrics?.statusLabel ?? '',
         metrics?.analysisLabel ?? '',
         metrics?.signoffLabel ?? '',
@@ -317,12 +327,16 @@ function handleToggleMenu(workspaceId: string, event: MouseEvent) {
     const rect = trigger.getBoundingClientRect()
     const viewportHeight = window.innerHeight || 900
     const viewportWidth = window.innerWidth || 1280
-    const spaceBelow = viewportHeight - rect.bottom - 12
-    const spaceAbove = rect.top - 12
-    const placeAbove = spaceBelow < 280 && spaceAbove > spaceBelow
+    // The expanded terminal covers the viewport below Project Hub.
+    const hub = trigger.closest('.project-hub')?.getBoundingClientRect()
+    const spaceBelow =
+      Math.min(viewportHeight, hub?.bottom || viewportHeight) - rect.bottom - 12
+    const spaceAbove = rect.top - Math.max(0, hub?.top ?? 0) - 12
+    const maxMenuHeight = 480
+    const placeAbove = spaceBelow < maxMenuHeight && spaceAbove > spaceBelow
     menuPlacedAbove.value = placeAbove
     const rightOffset = Math.max(8, viewportWidth - rect.right)
-    const maxHeight = Math.max(160, Math.min(420, placeAbove ? spaceAbove : spaceBelow))
+    const maxHeight = Math.min(maxMenuHeight, placeAbove ? spaceAbove : spaceBelow)
     menuFixedStyle.value = placeAbove
       ? {
           position: 'fixed',
@@ -670,7 +684,9 @@ function stepStatusClass(status: ProjectStepStatus): string {
                   @click="emit('select-workspace', entry.workspace.id)"
                 >
                   <span class="workspace-identity">
-                    <strong class="font-mono-tech">{{ entry.workspace.id }}</strong>
+                    <strong data-user-content class="font-mono-tech">{{
+                      entry.workspace.id
+                    }}</strong>
                     <i
                       v-if="isBaselineWorkspace(entry.workspace.id, entry.metrics)"
                       class="ri-star-fill workspace-baseline-icon"
@@ -678,9 +694,9 @@ function stepStatusClass(status: ProjectStepStatus): string {
                       :aria-label="hubT('baseline')"
                       role="img"
                     ></i>
-                    <em v-if="entry.metrics?.isRecommended" class="ws-badge is-best"
-                      >best</em
-                    >
+                    <em v-if="entry.metrics?.isRecommended" class="ws-badge is-best">{{
+                      ui('best')
+                    }}</em>
                     <i
                       v-if="isPinned(entry.workspace.id)"
                       class="ri-lock-line workspace-lock-icon"
@@ -691,13 +707,13 @@ function stepStatusClass(status: ProjectStepStatus): string {
                   </span>
                   <span class="ws-submeta">
                     <small
-                      >{{ entry.workspace.startStep }} →
-                      {{ entry.workspace.endStep }}</small
+                      >{{ stepLabel(entry.workspace.startStep) }} →
+                      {{ stepLabel(entry.workspace.endStep) }}</small
                     >
                     <small v-if="entry.parentLabel" class="workspace-fork-origin">
                       · {{ t('projectsViewFrom') }} {{ entry.parentLabel
                       }}<template v-if="entry.branchStep">
-                        @ {{ entry.branchStep }}</template
+                        @ {{ stepLabel(entry.branchStep) }}</template
                       >
                     </small>
                     <span v-for="tag in entry.tags" :key="tag" class="ws-tag-chip">{{
@@ -916,6 +932,16 @@ function stepStatusClass(status: ProjectStepStatus): string {
         <i class="ri-delete-bin-line" aria-hidden="true"></i>
         <span>{{ t('projectsViewDeleteWorkspace') }}</span>
       </button>
+      <button
+        type="button"
+        class="row-action-menu-item"
+        :disabled="!openMenuWorkspace.workspacePath"
+        :title="openMenuWorkspace.workspacePath"
+        @click="emit('goto-directory', openMenuWorkspace.workspacePath)"
+      >
+        <i class="ri-terminal-box-line" aria-hidden="true"></i>
+        <span>{{ hubT('goto') }}</span>
+      </button>
     </div>
 
     <div
@@ -929,8 +955,9 @@ function stepStatusClass(status: ProjectStepStatus): string {
       <header>
         <strong>{{ t('projectsViewWorkspaceFlowSteps') }}</strong>
         <small
-          >{{ selectedPopoverWorkspace.id }} · {{ selectedPopoverWorkspace.startStep }} ->
-          {{ selectedPopoverWorkspace.endStep }}</small
+          >{{ selectedPopoverWorkspace.id }} ·
+          {{ stepLabel(selectedPopoverWorkspace.startStep) }} ->
+          {{ stepLabel(selectedPopoverWorkspace.endStep) }}</small
         >
       </header>
       <p v-if="popoverBranchRows.status === 'loading'" class="popover-step-empty">
@@ -960,7 +987,7 @@ function stepStatusClass(status: ProjectStepStatus): string {
           emit('start-from-popover-step', selectedPopoverWorkspace.id, row)
         "
       >
-        <span>{{ row.step }}</span>
+        <span>{{ stepLabel(row.step) }}</span>
         <em :class="stepStatusClass(row.status)">{{ row.label }}</em>
         <span v-if="row.canCreateWorkspace" class="popover-step-add">
           <i class="ri-add-line"></i>
@@ -972,7 +999,7 @@ function stepStatusClass(status: ProjectStepStatus): string {
       v-if="project.workspaces.length && !visibleEntries.length"
       class="workspace-tree-empty"
     >
-      <p class="hub-note">No matching workspaces.</p>
+      <p class="hub-note">{{ ui('No matching workspaces.') }}</p>
       <button type="button" class="workspaces-tool-btn" @click="resetFilters">
         {{ hubT('resetFilters') }}
       </button>

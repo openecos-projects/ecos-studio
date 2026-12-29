@@ -8,6 +8,9 @@ import type {
 } from '../flow-insights/flowInsightsData'
 import TimingCriticalPaths from './TimingCriticalPaths.vue'
 
+const askCopilot = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useAskCopilot', () => ({ useAskCopilot: () => ({ askCopilot }) }))
+
 function path(
   id: string,
   analysisType: 'setup' | 'hold',
@@ -139,4 +142,25 @@ describe('TimingCriticalPaths', () => {
     expect(wrapper.find('.timing-pager-info').text()).toBe('2 / 2')
     wrapper.unmount()
   })
+})
+
+it('offers diagnosis only for failing paths and includes the timing context', async () => {
+  const failing = {
+    ...path('failure', 'hold', -0.2),
+    startPoint: 'u0/Q',
+    endPoint: 'u9/A',
+  }
+  const wrapper = mount(TimingCriticalPaths, {
+    props: { criticalPaths: { setup: [path('passing', 'setup', 0.1)], hold: [failing] } },
+  })
+  expect(wrapper.findAll('[aria-label="Ask Copilot"]')).toHaveLength(1)
+  await wrapper.get('[aria-label="Ask Copilot"]').trigger('click')
+  expect(askCopilot).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: 'failure',
+      prompt: expect.stringContaining(
+        'Check: hold\nCorner: MAX_125/RCworst\nSlack: -0.2 ns\nEndpoints: u0/Q → u9/A\nStages: 2',
+      ),
+    }),
+  )
 })

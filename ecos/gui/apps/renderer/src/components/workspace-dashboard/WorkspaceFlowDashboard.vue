@@ -2,7 +2,7 @@
   <section
     class="flow-diagram"
     :class="{ 'workspace-flow-dashboard': !inlineDetails }"
-    aria-label="Flow diagram"
+    :aria-label="ui('Flow diagram')"
   >
     <FlowDiagramToolbar
       v-if="!minimalToolbar"
@@ -15,9 +15,11 @@
     />
     <slot name="overview" />
     <div class="flow-viewport">
-      <p v-if="error" class="flow-empty" role="alert">{{ error }}</p>
+      <p v-if="!steps.length && flowError" class="flow-empty" role="alert">
+        {{ flowError }}
+      </p>
       <p v-else-if="!steps.length" class="flow-empty" role="status">
-        {{ isLoading ? 'Loading flow…' : 'No flow steps are available.' }}
+        {{ isLoading ? ui('Loading flow…') : ui('No flow steps are available.') }}
       </p>
       <div
         v-else
@@ -25,7 +27,7 @@
         class="flow-scroll"
         :class="{ 'is-panning': isPanning }"
         tabindex="0"
-        aria-label="Scrollable flow diagram"
+        :aria-label="ui('Scrollable flow diagram')"
         @wheel="onFlowWheel"
         @keydown.self="onFlowKeydown"
         @pointerdown="startPan"
@@ -89,7 +91,7 @@
               class="flow-edges"
               :width="graphWidth"
               :height="graphHeight"
-              aria-label="Flow dependencies"
+              :aria-label="ui('Flow dependencies')"
             >
               <defs>
                 <marker
@@ -158,6 +160,13 @@
           </div>
         </div>
       </div>
+      <div v-if="steps.length && flowError" class="flow-stale-banner" role="alert">
+        <i class="ri-error-warning-line" aria-hidden="true" />
+        <span class="flow-stale-message">{{ flowError }}</span>
+        <button class="flow-stale-refresh" type="button" @click="refreshFlow">
+          {{ t('refresh') }}
+        </button>
+      </div>
       <div v-if="inlineDetails && steps.length" class="flow-status-pill">
         <span class="flow-status-progress" role="status">
           <i
@@ -223,7 +232,7 @@
       v-if="!inlineDetails"
       :visible="Boolean(selectedStep && detailKind === 'run')"
       modal
-      :header="`Run ${selectedStep?.label ?? 'step'}`"
+      :header="ui('Run {0}', selectedStep?.label ?? 'step')"
       :style="{ width: 'min(440px, calc(100vw - 32px))' }"
       :draggable="false"
       @update:visible="closeDetails"
@@ -232,12 +241,16 @@
         v-if="selectedStep && isFinalizationStep(selectedStep) && !checksPassed"
         role="status"
       >
-        Harden and Signoff require mandatory verification steps and their checklists to
-        pass.
+        {{
+          ui(
+            'Harden and Signoff require mandatory verification steps and their checklists to pass.',
+          )
+        }}
       </p>
       <div v-else-if="selectedStep && detailKind === 'run'" class="step-run-action">
         <span
-          >Run {{ selectedStep.label }} using the current workspace configuration.</span
+          >{{ ui('Run') }} {{ selectedStep.label }}
+          {{ ui('using the current workspace configuration.') }}</span
         >
         <FlowRunControl
           :key="selectedStep.id"
@@ -250,6 +263,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
+
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { useRunningStepTelemetry } from './useRunningStepTelemetry'
@@ -313,7 +328,9 @@ const emit = defineEmits<{
   signoff: []
 }>()
 const { t } = useI18n()
-const { projectedSteps, dynamicFlowStages, isLoading, error } = useBackendFlowStages()
+const { projectedSteps, dynamicFlowStages, isLoading, error, refreshFlowStages } =
+  useBackendFlowStages()
+const flowError = computed(() => error?.value ?? null)
 const { configurableSteps } = useConfigurableFlowSteps(dynamicFlowStages)
 function canConfigure(path: string): boolean {
   const step = configurableFlowStep(path)
@@ -370,6 +387,7 @@ const completedSteps = computed(
 )
 const issues = computed(() =>
   steps.value.filter((step) => {
+    if (step.status === 'cancelled') return false
     const diagnostic = badges.value.get(step.id)
     if (diagnostic) return diagnostic.state !== 'blocked'
     return (
@@ -459,12 +477,18 @@ const stageLanes = computed(() =>
 const positions = computed(() => layout.value.positions)
 const signoffPosition = computed(() => positions.value.get(SIGNOFF_MILESTONE_ID))
 const positionedSteps = computed(() =>
-  steps.value.map((step) => ({ step, ...positions.value.get(step.id)! })),
+  steps.value.flatMap((step) => {
+    const position = positions.value.get(step.id)
+    return position ? [{ step, ...position }] : []
+  }),
 )
 const graphWidth = computed(() => layout.value.width)
 const graphHeight = computed(() => layout.value.height)
 const drawnEdges = computed(() =>
-  topology.value.edges.map((edge) => ({ ...edge, path: edgePath(edge) })),
+  topology.value.edges.flatMap((edge) => {
+    const path = edgePath(edge)
+    return path ? [{ ...edge, path }] : []
+  }),
 )
 const orderedEdges = computed(() =>
   drawnEdges.value
@@ -505,8 +529,9 @@ function isFinalizationStep(step: DashboardFlowStep): boolean {
   return sameFlowStepName(step.id, 'Harden') || sameFlowStepName(step.id, 'Signoff')
 }
 function edgePath(edge: FlowEdge): string {
-  const from = positions.value.get(edge.from)!
-  const to = positions.value.get(edge.to)!
+  const from = positions.value.get(edge.from)
+  const to = positions.value.get(edge.to)
+  if (!from || !to) return ''
   const heading = layout.value.lanes.find(
     (lane) => lane.rowTop > from.y && lane.rowTop <= to.y,
   )?.heading
@@ -518,6 +543,10 @@ function edgePath(edge: FlowEdge): string {
     heading,
     layout.value.card,
   )
+}
+function refreshFlow(): void {
+  if (typeof refreshFlowStages === 'function') void refreshFlowStages()
+  else void session.refresh?.()
 }
 function selectNextIssue(): void {
   const current = issues.value.findIndex(
@@ -838,6 +867,48 @@ watch(selectedStep, (step) => {
   .flow-status-pill {
     bottom: 53px;
   }
+}
+.flow-stale-banner {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 28px));
+  padding: 6px 10px;
+  border: 1px solid
+    color-mix(in srgb, var(--warning-color, #f59e0b) 45%, var(--border-color));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warning-color, #f59e0b) 12%, var(--bg-secondary));
+  color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  font-size: 11.5px;
+}
+.flow-stale-banner > i {
+  flex: none;
+  color: var(--warning-color, #f59e0b);
+  font-size: 14px;
+}
+.flow-stale-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-stale-refresh {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.flow-stale-refresh:hover {
+  border-color: var(--accent-color);
 }
 .flow-empty {
   padding: 12px;

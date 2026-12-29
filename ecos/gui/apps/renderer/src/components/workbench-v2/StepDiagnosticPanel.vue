@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { runtimeText } from '@/i18n/messages'
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import {
   isWorkspaceRepairAction,
   validRepairWorkspaceId,
@@ -16,6 +18,7 @@ import { jumpLabel, type DiagnosticJump } from './diagnosticActions'
 import {
   buildNoticeConfigPlan,
   buildRepairConfigPlan,
+  extractActionParameters,
   localizeReadinessSummary,
   localizeStepNotice,
   repairParameterMeta,
@@ -29,6 +32,7 @@ import {
   type FailureAction,
   type FailureDiagnosis,
 } from './failureDiagnosis'
+import { rescuePlan } from './utilizationRescue'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
 export interface RepairAndRunPayload {
@@ -38,6 +42,7 @@ export interface RepairAndRunPayload {
 }
 
 export interface BlockedStepCause {
+  checklist?: boolean
   stepId: string
   label: string
   diagnosis?: FailureDiagnosis
@@ -62,12 +67,20 @@ const emit = defineEmits<{
   jump: [jump: DiagnosticJump]
   fix: [action: FailureAction]
   openSource: [location: NonNullable<FailureDiagnosis['location']>]
+  agent: []
   bundle: []
   params: []
   analysis: []
 }>()
 
 const { w, label, openSourceLabel } = useWorkbenchI18n()
+const allowed = useTuningEligibility(() =>
+  Boolean(
+    props.diagnosis ||
+    props.step.notices?.some(({ code }) => code === 'place.target_density_ignored') ||
+    props.readinessDiagnostics?.some((item) => item.actions?.length),
+  ),
+)
 
 const sourceWorkspaceId = computed(
   () =>
@@ -76,12 +89,35 @@ const sourceWorkspaceId = computed(
     'workspace',
 )
 
+const fixedFrame = computed(() =>
+  Boolean(
+    props.workspaceParams?.fixedFrame ||
+    props.workspaceParams?.['floorplan.die_builder.mode'] === 'die_size' ||
+    props.workspaceParams?.['floorplan.die_builder.mode'] === 'mpc-frame' ||
+    /mpc-frame/i.test(props.diagnosis?.rawSummary ?? ''),
+  ),
+)
 const configPlan = computed(() =>
   props.diagnosis
-    ? buildRepairConfigPlan(props.diagnosis, props.workspaceParams)
+    ? buildRepairConfigPlan(
+        props.diagnosis,
+        {
+          ...props.workspaceParams,
+          fixedFrame: fixedFrame.value,
+        },
+        allowed.value,
+      )
     : undefined,
 )
 
+const rescue = computed(() =>
+  fixedFrame.value || configPlan.value || !allowed.value('floorplan.core_util')
+    ? undefined
+    : rescuePlan(
+        props.workspaceParams?.['floorplan.core_util'],
+        props.diagnosis?.overflowPct,
+      ),
+)
 const canToggleInPlace = computed(() => (configPlan.value?.fields.length ?? 0) === 1)
 
 const draftValues = ref<Record<string, unknown>>({})
@@ -111,7 +147,12 @@ function resetDraft() {
 
   const noticeInit: Record<string, unknown> = {}
   for (const notice of props.step.notices ?? []) {
-    const noticePlan = buildNoticeConfigPlan(notice, props.step.id, props.workspaceParams)
+    const noticePlan = buildNoticeConfigPlan(
+      notice,
+      props.step.id,
+      props.workspaceParams,
+      allowed.value,
+    )
     for (const field of noticePlan?.fields ?? []) {
       noticeInit[field.key] = field.recommendedValue
     }
@@ -134,7 +175,12 @@ function resetDraft() {
 }
 
 watch(
-  () => [props.step.id, props.diagnosis?.fingerprint, props.repairContext?.workspacePath],
+  [
+    () => props.step.id,
+    () => props.diagnosis?.fingerprint,
+    () => props.repairContext?.workspacePath,
+    () => configPlan.value?.fields.map(({ key }) => key).join('\0'),
+  ],
   resetDraft,
   { immediate: true },
 )
@@ -316,6 +362,19 @@ async function executeTransactionalRepair(
         ),
     }
   }
+  if (
+    request.action === 'fork_candidate' &&
+    preview.target_workspace &&
+    preview.target_workspace.split(/[/\\]/).pop() !== request.targetWorkspace
+  ) {
+    return {
+      ok: false,
+      reason: label(
+        'Unexpected fork target. No changes applied.',
+        '派生目标不匹配，未执行更改。',
+      ),
+    }
+  }
   onPhase?.('applying')
   const applied = await api.applyWorkspaceRepair({
     ...request,
@@ -340,6 +399,18 @@ async function executeTransactionalRepair(
     )
       ? applied.target_workspace.split(/[/\\]/).pop()
       : undefined
+  if (
+    request.action === 'fork_candidate' &&
+    (!targetWorkspace || targetWorkspace !== request.targetWorkspace)
+  ) {
+    return {
+      ok: false,
+      reason: label(
+        'Unexpected fork target. Run stopped.',
+        '派生目标不匹配，已停止重跑。',
+      ),
+    }
+  }
   emit('repairedAndRun', {
     workspaceId: targetWorkspace,
     rerunFromStep:
@@ -347,6 +418,34 @@ async function executeTransactionalRepair(
     actionId: request.action,
   })
   return { ok: true }
+}
+
+async function forkRescue() {
+  if (!rescue.value || !props.repairContext || props.busy || saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    const result = await executeTransactionalRepair(
+      {
+        ...props.repairContext,
+        action: 'fork_candidate',
+        targetWorkspace: suggestCandidateWorkspaceId(
+          sourceWorkspaceId.value,
+          props.existingWorkspaceIds,
+        ),
+        params: {
+          from_step: 'pre_floorplan',
+          params: { 'floorplan.core_util': rescue.value.after },
+        },
+      },
+      'pre_floorplan',
+    )
+    if (!result.ok) saveError.value = result.reason
+  } catch (error) {
+    saveError.value = String(error)
+  } finally {
+    saving.value = false
+  }
 }
 
 async function saveAndRerun() {
@@ -434,7 +533,7 @@ function activateAction(action?: RemediationAction) {
     return emit('openSource', diag.location)
   }
   if (isWorkspaceRepairAction(action.id)) return emit('jump', actionJump(action))
-  if (action.ui_target === 'agent') return
+  if (action.ui_target === 'agent') return emit('agent')
   if (
     action.ui_target === 'chip_viewer.macro_placement' ||
     action.id === 'open_macro_editor'
@@ -526,13 +625,24 @@ function noticeAction(notice: PersistedStepNotice) {
   }
 }
 
+// Action buttons must not re-enable a stale patch which was withheld from the editor.
+function visibleAction(action: RemediationAction) {
+  if (action.id !== 'fork_candidate' && action.id !== 'set_param') return true
+  const keys = Object.keys(extractActionParameters(action))
+  return (
+    keys.length > 0 &&
+    keys.every(
+      (key) => allowed.value(key) && key.split(':').at(-1) !== 'floorplan.core_util',
+    )
+  )
+}
 const visibleActions = computed(() =>
-  (props.diagnosis?.actions ?? []).filter(
-    (action) => action.ui_target !== 'agent' || isWorkspaceRepairAction(action.id),
-  ),
+  (props.diagnosis?.actions ?? []).filter(visibleAction),
 )
 const primaryAction = computed(() => visibleActions.value[0])
-const secondaryActions = computed(() => visibleActions.value.slice(1))
+const secondaryActions = computed(() =>
+  visibleActions.value.slice(1).filter((action) => action.ui_target !== 'agent'),
+)
 const coordsAction = computed(() =>
   props.diagnosis?.actions.find((action) => action.ui_target === 'chip_viewer.coords'),
 )
@@ -555,10 +665,24 @@ const showAnalysisAction = computed(() =>
     props.diagnosis?.code === 'lvs.violations_detected',
   ),
 )
+const showCopilotAction = computed(() =>
+  Boolean(
+    props.diagnosis &&
+    (props.diagnosis.confidence !== 'confirmed' ||
+      props.diagnosis.actions.some(
+        (action) => action.tier === 'decision' || action.ui_target === 'agent',
+      )),
+  ),
+)
 
 const noticeViews = computed(() =>
   (props.step.notices ?? []).map((notice) => {
-    const plan = buildNoticeConfigPlan(notice, props.step.id, props.workspaceParams)
+    const plan = buildNoticeConfigPlan(
+      notice,
+      props.step.id,
+      props.workspaceParams,
+      allowed.value,
+    )
     const field = plan?.fields[0]
     const validation = field
       ? validateField(field, noticeDrafts.value[field.key])
@@ -573,7 +697,12 @@ const noticeViews = computed(() =>
   }),
 )
 
-const readinessItems = computed(() => props.readinessDiagnostics ?? [])
+const readinessItems = computed(() =>
+  (props.readinessDiagnostics ?? []).map((item) => ({
+    ...item,
+    actions: item.actions?.filter(visibleAction),
+  })),
+)
 const hasContent = computed(() =>
   Boolean(
     props.diagnosis ||
@@ -653,6 +782,40 @@ const hasContent = computed(() =>
           {{ suggestion }}
         </p>
 
+        <p
+          v-if="fixedFrame && diagnosis.category === 'physical_capacity'"
+          class="wb-warn"
+        >
+          {{
+            label(
+              'Fixed frame. Check area limits before changing utilization.',
+              '固定外框不允许自动扩容，请先核对可用面积。',
+            )
+          }}
+        </p>
+        <section v-if="rescue && repairContext" class="tech-card wb-card wb-stack">
+          <strong>floorplan.core_util {{ rescue.before }} → {{ rescue.after }}</strong>
+          <p v-if="rescue.growth === null">
+            {{
+              label(
+                'Baseline utilization unknown. Check available area and any fixed frame before forking. Clock settings are preserved.',
+                '基线利用率未知，派生前请核对可用面积及固定外框。保留时钟约束。',
+              )
+            }}
+          </p>
+          <p v-else>
+            {{
+              label(
+                `Estimated core area +${rescue.growth}%. A fixed frame may prevent expansion. Keeps baseline and clocks. Restarts from pre_floorplan.`,
+                `核心面积需求约 +${rescue.growth}%。固定外框可能无法扩容，请核对尺寸。保留基线与时钟约束，从 pre_floorplan 重跑。`,
+              )
+            }}
+          </p>
+          <button class="wb-button" :disabled="saving || busy" @click="forkRescue">
+            {{ label('Fork low-utilization rescue workspace', '派生低利用率救援工作区') }}
+          </button>
+          <p v-if="saveError" role="alert" class="wb-bad">{{ saveError }}</p>
+        </section>
         <div v-if="configPlan && repairContext" class="step-repair-form wb-stack">
           <div v-for="item in fieldViews" :key="item.field.key" class="step-repair-field">
             <div class="wb-row step-repair-field-head">
@@ -786,7 +949,7 @@ const hasContent = computed(() =>
             </span>
           </div>
 
-          <p v-if="saveError" class="step-repair-error" role="alert">
+          <p v-if="saveError && !rescue" class="step-repair-error" role="alert">
             {{ saveError }}
           </p>
 
@@ -814,7 +977,7 @@ const hasContent = computed(() =>
               class="wb-button"
               @click="activateAction(coordsAction)"
             >
-              {{ label('Locate in Chip Viewer', '在 Chip Viewer 中定位') }}
+              {{ label('Locate in Chip Viewer', '在版图视图中定位') }}
             </button>
             <button
               v-if="showAnalysisAction"
@@ -826,6 +989,14 @@ const hasContent = computed(() =>
             </button>
             <button type="button" class="wb-button" @click="emit('bundle')">
               {{ label('Export Bundle', '导出诊断包') }}
+            </button>
+            <button
+              v-if="showCopilotAction"
+              type="button"
+              class="wb-button"
+              @click="emit('agent')"
+            >
+              {{ label('Ask Copilot', '交给 Copilot 排查') }}
             </button>
           </div>
         </div>
@@ -880,6 +1051,14 @@ const hasContent = computed(() =>
           <button type="button" class="wb-button" @click="emit('bundle')">
             {{ label('Export Bundle', '导出诊断包') }}
           </button>
+          <button
+            v-if="showCopilotAction"
+            type="button"
+            class="wb-button"
+            @click="emit('agent')"
+          >
+            {{ label('Ask Copilot', '交给 Copilot 排查') }}
+          </button>
         </div>
       </div>
     </article>
@@ -894,21 +1073,31 @@ const hasContent = computed(() =>
         <span class="step-diag-title">
           <i class="ri-lock-2-line wb-warn" aria-hidden="true" />
           <strong>{{
-            label('Blocked by Upstream Failure', '被上游失败步骤阻塞')
+            blockedBy.checklist
+              ? label(
+                  `Blocked by ${blockedBy.label} checklist`,
+                  `被 ${blockedBy.label} 检查清单阻塞`,
+                )
+              : label('Blocked by Upstream Failure', '被上游失败步骤阻塞')
           }}</strong>
         </span>
         <span class="wb-pill">{{ blockedBy.label }}</span>
       </header>
       <p class="step-diag-summary">
         {{
-          label(
-            `Upstream step "${blockedBy.label}" did not complete, so this step has not run yet.`,
-            `上游步骤「${blockedBy.label}」执行失败，导致本步骤尚未运行。`,
-          )
+          blockedBy.checklist
+            ? label(
+                'Resolve the upstream checklist failures before running Harden.',
+                '请先解决上游检查清单失败项，再运行 Harden。',
+              )
+            : label(
+                `Upstream step "${blockedBy.label}" did not complete, so this step has not run yet.`,
+                `上游步骤「${blockedBy.label}」执行失败，导致本步骤尚未运行。`,
+              )
         }}
       </p>
       <p v-if="blockedBy.diagnosis?.summary" class="wb-muted step-diag-suggestion">
-        {{ label('Root cause', '根因') }}: {{ blockedBy.diagnosis.summary }}
+        {{ label('Root cause', '根因') }}: {{ runtimeText(blockedBy.diagnosis.summary) }}
       </p>
       <div class="wb-row step-diag-actions">
         <button

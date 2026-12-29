@@ -1,3 +1,4 @@
+import { ui } from '@/i18n/messages'
 import { getOptionalDesktopApi } from '@/platform/desktop'
 import type { GdsViewerOpenRequest } from '@ecos-studio/shared'
 
@@ -76,8 +77,8 @@ export async function launchGdsView(
   if (!api?.gdsViewer) {
     deps.showToast({
       severity: 'error',
-      summary: 'GDS View Error',
-      detail: 'KLayout GDS launcher API is unavailable in this environment.',
+      summary: ui('GDS View Error'),
+      detail: ui('KLayout GDS launcher API is unavailable in this environment.'),
       life: 10000,
     })
     return false
@@ -88,7 +89,7 @@ export async function launchGdsView(
   } catch (error) {
     deps.showToast({
       severity: 'error',
-      summary: 'GDS View Error',
+      summary: ui('GDS View Error'),
       detail: error instanceof Error ? error.message : String(error),
       life: 15000,
     })

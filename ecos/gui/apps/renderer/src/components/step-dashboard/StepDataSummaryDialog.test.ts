@@ -38,7 +38,7 @@ describe('StepDataSummaryDialog', () => {
     expect(componentSource).toContain(':rows="activeModel.chartRows"')
     expect(componentSource).toContain('No non-zero bins')
     expect(componentSource).toContain('Distribution')
-    expect(componentSource).toContain('{{ activeModel.rows.length }} bins')
+    expect(componentSource).toContain("{{ activeModel.rows.length }} {{ ui('bins') }}")
 
     // One series, one hue; the table is the always-readable twin of the chart.
     expect(barsSource).toContain('itemStyle: { color: tokens.accent')

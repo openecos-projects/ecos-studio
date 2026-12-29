@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CliInstallerProgressEvent } from '@ecos-studio/shared'
+import { EXPECTED_ECC_COMMIT, type CliInstallerProgressEvent } from '@ecos-studio/shared'
 import {
   CliInstallerService,
   type CliInstallerResourceManager,
@@ -56,17 +56,40 @@ function createFakeEccBundle(root: string): {
 
 type FakeSpawnResult = { code: number | null; output?: string }
 
+function makeValidD7VersionJson(version: string = STUB_VERSION): string {
+  return JSON.stringify({
+    schema_version: 2,
+    version,
+    commit: EXPECTED_ECC_COMMIT,
+    cli_protocol_version: 2,
+    workspace_schema_version: 3,
+    pdk_schema: 'ics55-v2',
+    supported_pdk_profiles: ['ics55-9t-lite', 'ics55-9t-standard', 'ics55-9t-full'],
+  })
+}
+
 function createSpawnDouble(
   result: FakeSpawnResult | (() => FakeSpawnResult),
+  contractVersion: string = STUB_VERSION,
 ): ReturnType<typeof vi.fn> & { mock: { calls: Array<[string, string[], unknown]> } } {
-  const spawn = vi.fn((_command: unknown, _args: unknown, _options: unknown) => {
+  const spawn = vi.fn((_command: unknown, args: unknown, _options: unknown) => {
     const child = new EventEmitter()
     const stdout = new EventEmitter()
     const stderr = new EventEmitter()
     Object.assign(child, { stdout, stderr })
     queueMicrotask(() => {
       const resolved = typeof result === 'function' ? result() : result
-      if (resolved.output) stdout.emit('data', Buffer.from(resolved.output))
+      const argList = Array.isArray(args) ? args : []
+      if (
+        argList[0] === 'version' &&
+        argList[1] === '--json' &&
+        resolved.code === 0 &&
+        !resolved.output?.trim().startsWith('{')
+      ) {
+        stdout.emit('data', Buffer.from(makeValidD7VersionJson(contractVersion) + '\n'))
+      } else if (resolved.output) {
+        stdout.emit('data', Buffer.from(resolved.output))
+      }
       child.emit('close', resolved.code)
     })
     return child
@@ -121,6 +144,7 @@ function createService(
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
+    contractVersion?: string
     externalBinDir?: string | null
     runtimeInUse?: () => boolean | Promise<boolean>
   } = {},
@@ -129,7 +153,10 @@ function createService(
   const dataDir = join(root, 'ecc-runtime')
   const binDir = join(root, 'bin')
   const resourceManager = options.resourceManager ?? createResourceManagerDouble()
-  const spawn = createSpawnDouble(options.spawnResult ?? { code: 0, output: 'ecc 1.0' })
+  const spawn = createSpawnDouble(
+    options.spawnResult ?? { code: 0, output: 'ecc 1.0' },
+    options.contractVersion ?? options.expectedVersion ?? STUB_VERSION,
+  )
   const service = new CliInstallerService({
     resourceManager,
     env: { PATH: '/usr/bin' },
@@ -169,6 +196,22 @@ afterEach(() => {
 })
 
 describe('CliInstallerService', () => {
+  it('retains the active environment when a replacement shim is refused', async () => {
+    const { service, root, dataDir, binDir } = createService()
+    const first = createExternalEccBinDir(root)
+    await service.bindSharedRuntime(first, {
+      PATH: '/verified/bin',
+      ECOS_PROFILE: 'studio-current',
+    })
+    const env = readFileSync(join(dataDir, 'env'), 'utf8')
+    expect(env).toContain('/verified/bin')
+    writeFileSync(join(binDir, 'ecos-ecc'), '#!/bin/sh\necho external\n')
+    await expect(
+      service.bindSharedRuntime(join(root, 'next'), { ECOS_PROFILE: 'studio-next' }),
+    ).rejects.toThrow('Refusing to overwrite')
+    expect(readFileSync(join(dataDir, 'env'), 'utf8')).toBe(env)
+    expect((await service.status()).versionDir).toBe(first)
+  })
   it('installs from a bundled package with layout, env file, shim, and current link', async () => {
     const root = createTempDir('ecos-cli-installer-src-')
     const bundle = createFakeEccBundle(root)
@@ -223,7 +266,7 @@ describe('CliInstallerService', () => {
     expect(status.shimPath).toBe(shimPath)
 
     expect(spawn).toHaveBeenCalledWith(
-      expect.stringMatching(/\.tmp-\d+[/\\]binaries[/\\]ecc$/),
+      expect.stringMatching(/\.tmp-\d+-[0-9a-f]{8}[/\\]binaries[/\\]ecc$/),
       ['--version'],
       expect.objectContaining({ timeout: expect.any(Number) }),
     )
@@ -246,8 +289,10 @@ describe('CliInstallerService', () => {
     }
     expect(downloadCall.resourceId).toBe('tool:ecc')
     expect(downloadCall.version).toBe(STUB_VERSION)
-    expect(downloadCall.destinationDir).toBe(
-      join(dataDir, `.tmp-${process.pid}`, 'binaries'),
+    expect(downloadCall.destinationDir).toMatch(
+      new RegExp(
+        `${join(dataDir, `.tmp-${process.pid}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[0-9a-f]{8}[/\\\\]binaries$`,
+      ),
     )
 
     const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
@@ -279,7 +324,7 @@ describe('CliInstallerService', () => {
     expect(events.at(-1)).toMatchObject({ phase: 'error' })
   })
 
-  it('reports self-check failures but still switches current', async () => {
+  it('refuses to switch current when self-check fails on fresh install and preserves active on upgrade (FI-13)', async () => {
     const root = createTempDir('ecos-cli-installer-sc-')
     const bundle = createFakeEccBundle(root)
     const { dataDir, service } = createService({
@@ -287,15 +332,61 @@ describe('CliInstallerService', () => {
       spawnResult: { code: 1, output: 'error while loading shared libraries' },
     })
 
-    await service.ensureBundle({ installShim: true })
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      /self-check failed.*shared libraries/i,
+    )
 
-    const versionDir = join(dataDir, currentVersionDirName(dataDir))
-    const record = JSON.parse(readFileSync(join(versionDir, 'install.json'), 'utf8'))
-    expect(record.selfCheck.ok).toBe(false)
-    expect(record.selfCheck.detail).toContain('shared libraries')
-
+    // Fresh install must NOT leave a broken active current symlink.
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
     const status = await service.status()
-    expect(status.status).toBe('self-check-failed')
+    expect(status.status).toBe('failed')
+    expect(status.error).toContain('shared libraries')
+
+    // When a healthy active version already exists, a failing upgrade must preserve it untouched.
+    const healthy = createService({
+      resourcesPath: bundle.resourcesPath,
+      expectedVersion: '1.0.0',
+    })
+    const activeBefore = await healthy.service.ensureBundle()
+    const failingUpgrade = new CliInstallerService({
+      resourceManager: healthy.resourceManager,
+      env: { PATH: '/usr/bin' },
+      platform: 'linux',
+      isPackaged: true,
+      appPath: join(root, 'app2'),
+      resourcesPath: bundle.resourcesPath,
+      userDataPath: join(root, 'user-data2'),
+      dataDir: healthy.dataDir,
+      binDir: healthy.binDir,
+      spawn: spawnLike(createSpawnDouble({ code: 1, output: 'broken binary' })),
+      expectedVersion: '2.0.0',
+    })
+    await expect(failingUpgrade.ensureBundle()).rejects.toThrow(/self-check failed/i)
+    expect(join(healthy.dataDir, currentVersionDirName(healthy.dataDir))).toBe(
+      activeBefore,
+    )
+  })
+
+  it('refuses failed first installs and preserves the previous version and shim on upgrade failure', async () => {
+    let ok = false
+    const { dataDir, binDir, service } = createService({
+      spawnResult: () =>
+        ok
+          ? { code: 0, output: 'ecc 1.0.0' }
+          : { code: 1, output: 'error while loading shared libraries' },
+    })
+    await expect(service.ensureBundle()).rejects.toThrow('shared libraries')
+    expect(existsSync(join(dataDir, 'current'))).toBe(false)
+    ok = true
+    const active = await service.ensureBundle({ installShim: true })
+    const shim = readFileSync(join(binDir, 'ecos-ecc'), 'utf8')
+    ok = false
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(
+      'shared libraries',
+    )
+    expect(realpathSync(join(dataDir, 'current'))).toBe(active)
+    expect(readFileSync(join(binDir, 'ecos-ecc'), 'utf8')).toBe(shim)
+    expect((await service.status()).status).toBe('ready')
   })
 
   it('reinstalls on version drift and keeps the previous version directory', async () => {
@@ -317,7 +408,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir: first.dataDir,
       binDir: first.binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 2.0' })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 2.0' }, '2.0.0')),
       expectedVersion: '2.0.0',
     })
     await next.checkSyncOnStartup()
@@ -362,15 +453,17 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      expectedVersion: STUB_VERSION,
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
+    await expect(service.installShim()).rejects.toThrow(/compatible ECC bundle/)
+    await service.ensureBundle()
     await expect(service.installShim()).rejects.toThrow(
       /Unable to write [\s\S]*manually with:/,
     )
     // The bundle itself still installs and current points at a complete install,
     // but a missing shim means the host command is NOT ready.
-    await service.ensureBundle()
     const versionDir = join(dataDir, currentVersionDirName(dataDir))
     expect(existsSync(join(versionDir, 'install.json'))).toBe(true)
     const status = await service.status()
@@ -405,7 +498,8 @@ describe('CliInstallerService', () => {
       userDataPath,
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      expectedVersion: STUB_VERSION,
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
     })
 
     await service.installShim()
@@ -464,10 +558,23 @@ describe('CliInstallerService', () => {
     const bundle = createFakeEccBundle(root)
     const first = createService({
       resourcesPath: bundle.resourcesPath,
-      spawnResult: { code: 1, output: 'cannot open shared object file' },
+      spawnResult: { code: 0, output: 'ecc 1.0.0' },
     })
     const brokenDir = await first.service.ensureBundle()
+    const receipt = join(brokenDir, 'install.json')
+    writeFileSync(
+      receipt,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(receipt, 'utf8')),
+        selfCheck: { ok: false },
+      }),
+    )
     expect(currentVersionDirName(first.dataDir)).toBe(basename(brokenDir))
+    // Simulate a pre-existing active install whose recorded self-check was degraded on disk.
+    const installJsonPath = join(brokenDir, 'install.json')
+    const recorded = JSON.parse(readFileSync(installJsonPath, 'utf8'))
+    recorded.selfCheck = { ok: false, detail: 'cannot open shared object file' }
+    writeFileSync(installJsonPath, JSON.stringify(recorded, null, 2))
 
     // A fresh reinstall with a passing self-check must repair the directory
     // (startup drift sync does not retry environmental self-check failures).
@@ -610,7 +717,7 @@ describe('CliInstallerService', () => {
       userDataPath: join(root, 'user-data'),
       dataDir,
       binDir,
-      spawn: spawnLike(createSpawnDouble({ code: 0 })),
+      spawn: spawnLike(createSpawnDouble({ code: 0, output: 'ecc 1.0.0\n' })),
       expectedVersion: STUB_VERSION,
     })
 
@@ -691,7 +798,8 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '1.0.0',
-      spawnResult: { code: 0, output: 'ecc 2.0.0' },
+      contractVersion: '2.0.0',
+      spawnResult: { code: 0, output: 'ecc 1.0.0' },
     })
 
     const status = await service.status()
@@ -708,12 +816,45 @@ describe('CliInstallerService', () => {
     const { service } = createService({
       externalBinDir: externalBin,
       expectedVersion: '0.1.0-alpha.12',
+      contractVersion: '0.1.0a12',
       spawnResult: { code: 0, output: 'ecc 0.1.0a12' },
     })
 
     const status = await service.status()
     expect(status.installedVersion).toBe('0.1.0a12')
     expect(status.warning).toBeNull()
+  })
+
+  it('retains the contract version and summarizes a failed PDK check', async () => {
+    const root = createTempDir('ecos-cli-installer-external-pdk-')
+    const payload = JSON.stringify([
+      {
+        pdk: 'show',
+        root: '/pdks/v2-2026.10.28-525ac37',
+        files: Array(500).fill('/pdks/abc'),
+      },
+      {
+        kind: 'error',
+        error: 'pdk_invalid',
+        reason: 'Ambiguous PDK manifests: found checksums in both the root and sha256/',
+      },
+    ])
+    let probes = 0
+    const { service } = createService({
+      externalBinDir: createExternalEccBinDir(root),
+      resourceManager: createResourceManagerDouble({
+        createRuntimeEnv: async () => ({ ECC_PDK_ROOT: root }),
+      }),
+      spawnResult: () =>
+        ++probes === 4 ? { code: 1, output: payload } : { code: 0, output: 'ecc 2.0.0' },
+    })
+    const status = await service.status()
+    expect(status.status).toBe('self-check-failed')
+    expect(status.installedVersion).toBe(STUB_VERSION)
+    expect(status.warning).toBeNull()
+    expect(status.error).toContain('Ambiguous PDK manifests')
+    expect(status.error).not.toContain('/pdks')
+    expect(status.error!.length).toBeLessThan(200)
   })
 
   it('reports an external runtime self-check failure', async () => {
@@ -728,6 +869,34 @@ describe('CliInstallerService', () => {
     expect(status.status).toBe('self-check-failed')
     expect(status.source).toBe('external')
     expect(status.error).toContain('loader error')
+  })
+
+  it('refuses an external ECC without 9T capabilities before writing the environment or shim', async () => {
+    const root = createTempDir('ecos-cli-incompatible-')
+    const { service, dataDir, binDir } = createService({
+      externalBinDir: createExternalEccBinDir(root),
+      spawnResult: { code: 0, output: JSON.stringify({ version: STUB_VERSION }) },
+    })
+    await expect(service.ensureBundle({ installShim: true })).rejects.toThrow(/ICS55 9T/)
+    await expect(service.installShim()).rejects.toThrow(/ICS55 9T/)
+    expect(existsSync(join(dataDir, 'env'))).toBe(false)
+    expect(existsSync(join(binDir, 'ecos-ecc'))).toBe(false)
+  })
+
+  it('rechecks a changed executable even if an old bundle receipt reports success', async () => {
+    let compatible = true
+    const { service } = createService({
+      spawnResult: () => ({
+        code: 0,
+        output: compatible ? 'ecc 1.0' : JSON.stringify({ version: STUB_VERSION }),
+      }),
+    })
+    const dir = await service.ensureBundle({ installShim: true })
+    expect((await service.status()).status).toBe('ready')
+    compatible = false
+    writeFileSync(join(dir, 'binaries/ecc'), '#!/bin/sh\necho replaced\n')
+    await expect(service.status()).resolves.toMatchObject({ status: 'self-check-failed' })
+    await expect(service.installShim()).rejects.toThrow(/ICS55 9T/)
   })
 
   it('configures an external runtime without acquisition and points the shim at it', async () => {

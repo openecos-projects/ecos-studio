@@ -38,6 +38,19 @@ describe('ProjectScopeService fallback PDK naming', () => {
     })
   })
 
+  it.each([
+    ['ICsprout55-pdk', 'ics55'],
+    ['ICS-55', 'ics55'],
+    ['Vendor-ICS55', 'vendor_ics55'],
+  ])('identifies the complete PDK folder name %s', async (name, pdkId) => {
+    realpath.mockResolvedValue('/pdks/' + name)
+    stat.mockResolvedValue({ isDirectory: () => true })
+    readdir.mockResolvedValue([])
+    await expect(
+      new ProjectScopeService().scanPdkDirectory('/pdks/' + name),
+    ).resolves.toMatchObject({ pdkId })
+  })
+
   it('recursively lists LEF and Liberty resources under the PDK root', async () => {
     realpath.mockResolvedValue('/pdks/ics55')
     stat.mockResolvedValue({

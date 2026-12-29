@@ -184,6 +184,9 @@ describe('ProjectAnalysisPanel recommendation', () => {
     const wrapper = mountPanel()
 
     expect(wrapper.find('.dash-recommend-id').text()).toBe('ws_b')
+    expect(wrapper.get('.dash-recommend .dash-eyebrow').text()).toBe(
+      'Best workspace by QoR',
+    )
     expect(wrapper.find('.dash-recommend-headline strong').text()).toContain('74.2')
     expect(wrapper.find('.dash-recommend-note').text()).toBe('QoR YELLOW band')
   })

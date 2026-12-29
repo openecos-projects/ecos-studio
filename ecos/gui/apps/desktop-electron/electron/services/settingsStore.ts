@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { DesktopSettingsValue } from '@ecos-studio/shared'
 
@@ -88,11 +89,21 @@ export class SettingsStore {
   private async writeAll(settings: SettingsRecord): Promise<void> {
     await mkdir(dirname(this.filePath), { recursive: true })
 
-    const tempFilePath = `${this.filePath}.tmp`
+    const tempFilePath = `${this.filePath}.${randomUUID()}.tmp`
     const content = `${JSON.stringify(settings, null, 2)}\n`
 
-    await writeFile(tempFilePath, content, 'utf8')
-    await rename(tempFilePath, this.filePath)
+    try {
+      await writeFile(tempFilePath, content, {
+        encoding: 'utf8',
+        mode: 0o600,
+        flag: 'wx',
+      })
+      if (process.platform !== 'win32') await chmod(tempFilePath, 0o600)
+      await rename(tempFilePath, this.filePath)
+    } catch (error) {
+      await rm(tempFilePath, { force: true }).catch(() => undefined)
+      throw error
+    }
     this.cache = { ...settings }
   }
 

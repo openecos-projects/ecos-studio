@@ -117,7 +117,7 @@ describe('buildWorkspaceCreationModel', () => {
         flowId: 'harden',
         inputMode: 'rtl',
         mpc,
-        pdk: { familyId: 'ics55', mode: 'default', version: '1.10.100' },
+        pdk: { familyId: 'ics55', mode: 'default', version: '2.0.0' },
         projectPresetParameters: {
           frequency_max: 200,
           core_utilization: 0.65,
@@ -129,7 +129,7 @@ describe('buildWorkspaceCreationModel', () => {
       flowId: 'harden',
       inputMode: 'rtl',
       mpc,
-      pdk: { familyId: 'ics55', mode: 'default', version: '1.10.100' },
+      pdk: { familyId: 'ics55', mode: 'default', version: '2.0.0' },
     })
     expect(model.parameters).toMatchObject([
       { source: 'projectPreset', state: 'defaulted', value: 200 },

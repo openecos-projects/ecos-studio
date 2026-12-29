@@ -3,13 +3,22 @@ import type {
   EngineeringPowerIntegrity,
   EngineeringVerificationSummary,
 } from '@ecos-studio/shared'
-import { isDrvCheck, signoffState } from '../signoffChecks'
+import { isMacroGds, missingMacroGds, isDrvCheck, signoffState } from '../signoffChecks'
 import type { Locale } from '@/i18n'
+import { formatGateTitle } from '@/views/project-management/diagnosisFormat'
 import { analysisForStep } from '../workbenchNavigation'
 import { translate, analysisLabel, type AnalysisKey } from './analysisI18n'
 import type { AnalysisTone, OverviewProps, RedesignedAnalysisTab } from './analysisTypes'
 import { mhz, num, pct, ratio } from './analysisFormat'
-import { drvTone, drvCounts, modes, slackTone, worst, slackText } from './timingModel'
+import {
+  allSetupCornersClosed,
+  drvTone,
+  drvCounts,
+  modes,
+  slackTone,
+  worst,
+  slackText,
+} from './timingModel'
 
 export interface ClosureBlocker {
   id: string
@@ -98,13 +107,18 @@ export function buildPowerInsights(
   if (e.available) {
     if (e.technologyIsSynthetic)
       add('synthetic', 'synthetic', translate(locale, 'syntheticDetail'))
-    if (e.exploratory || e.supplyCoverage?.allowUnmappedPgPins)
+    if (
+      e.exploratory ||
+      e.supplyCoverage?.allowUnmappedPgPins ||
+      (e.supplyCoverage?.coveragePercent ?? 100) < 100 ||
+      e.supplyCoverage?.suppliesWithoutBothContacts
+    )
       add(
         'exploratory',
         'exploratory',
         translate(
           locale,
-          e.supplyCoverage?.allowUnmappedPgPins ? 'unmapped' : 'syntheticDetail',
+          e.supplyCoverage?.allowUnmappedPgPins ? 'unmapped' : 'emirRisk',
         ),
       )
     const violations = e.emViolationCount ?? e.emSummary?.violations
@@ -184,7 +198,7 @@ export function buildClosureBlockers(
     if (tone === 'bad' || tone === 'warn')
       rows.push({
         id: 'drv',
-        severity: tone === 'bad' ? 'blocked' : 'warn',
+        severity: 'warn',
         domainTab: 'timing',
         title: t('drv'),
         detail:
@@ -198,13 +212,18 @@ export function buildClosureBlockers(
       })
     const actual = timing.minimumFrequencyMhz ?? specMetrics?.frequencyMhz
     const target = timing.targetFrequencyMhz
+    const setupClosed = allSetupCornersClosed(timing)
     if (actual != null && target != null && actual < target)
       rows.push({
         id: 'frequency',
-        severity: 'fail',
+        severity: setupClosed ? 'warn' : 'fail',
         domainTab: 'timing',
         title: t('frequency'),
-        detail: mhz(actual) + ' < ' + mhz(target),
+        detail:
+          mhz(actual) +
+          ' < ' +
+          mhz(target) +
+          (setupClosed ? ' · ' + t('fmaxEstimate') : ''),
         paramStep: 'timingOptimization',
         layoutStep: 'sta',
       })
@@ -221,10 +240,16 @@ export function buildClosureBlockers(
   if (timing?.cts.available && (timing.cts.targetUnmetCount ?? 0) > 0)
     rows.push({
       id: 'cts',
-      severity: 'fail',
+      severity: 'warn',
       domainTab: 'timing',
       title: t('skewMiss'),
-      detail: 'CTS · ' + num(timing.cts.targetUnmetCount),
+      detail: [
+        t('softTarget'),
+        num(timing.cts.targetUnmetCount),
+        timing.cts.worstSkewNs == null ? '' : num(timing.cts.worstSkewNs, 4) + ' ns',
+      ]
+        .filter(Boolean)
+        .join(' · '),
       paramStep: 'cts',
       layoutStep: 'cts',
     })
@@ -282,46 +307,103 @@ export function buildClosureBlockers(
     ...buildPhysicalInsights(snapshot?.physical, locale),
     ...buildPowerInsights(snapshot?.power, locale),
   )
+  const ext = comparison?.qorSnapshotExtension
+  const macroDetails = [
+    ...missingMacroGds(findings).map((f) => f.summary || f.title),
+    ...(ext?.diagnoses ?? [])
+      .filter(
+        (d) =>
+          (isMacroGds(d.diagnosisId) || isMacroGds(d.rootCauseCode ?? '')) &&
+          !/^(resolved|inactive|pass|passed)$/i.test(d.state),
+      )
+      .flatMap((d) =>
+        d.triggerFeatures.length
+          ? d.triggerFeatures
+          : [ext?.feasibility.closureGap || d.diagnosisId],
+      ),
+    ...(ext?.feasibility.gates ?? [])
+      .filter((g) => isMacroGds(g.id) && g.state === 'failed')
+      .map((g) => g.metrics.join(', ') || ext?.feasibility.closureGap || g.stage),
+  ]
+  if (macroDetails.length)
+    rows.push({
+      id: 'macro-gds',
+      severity: 'blocked',
+      domainTab: 'physical',
+      title: t('macroGds'),
+      detail: [...new Set(macroDetails)].join(' · '),
+      layoutStep: 'filler',
+    })
   for (const finding of findings) {
+    if (isMacroGds(finding.id)) continue
     const state = signoffState(finding.state, finding.blocked)
     if (state !== 'failed' && state !== 'warning') continue
     // A single electrical check can also appear as measured STA violations.
-    if (isDrvCheck(finding)) {
+    const isDrv = isDrvCheck(finding)
+    if (isDrv) {
       const drv = rows.find((row) => row.id === 'drv')
       if (drv) {
-        if (state === 'failed') drv.severity = 'blocked'
+        if (finding.blocked) drv.severity = 'blocked'
         continue
       }
     }
     rows.push({
       id: 'finding-' + finding.id,
-      severity: state === 'failed' ? 'blocked' : 'warn',
+      severity: (isDrv ? finding.blocked : state === 'failed') ? 'blocked' : 'warn',
       title: finding.title,
       detail: finding.summary,
       domainTab: analysisForStep(finding.step),
     })
   }
-  const feasibility = comparison?.qorSnapshotExtension?.feasibility
+  const earlyWarning = ext?.preRouteEarlyWarning
+  if (earlyWarning?.triggered) {
+    rows.push({
+      id: 'early-warning',
+      severity: 'warn',
+      domainTab: 'physical',
+      title: t('earlyWarning') + ' · ' + earlyWarning.severity,
+      detail: earlyWarning.reasons.join(' · '),
+      layoutStep: 'placement',
+    })
+  }
+  const feasibility = ext?.feasibility
   for (const gate of feasibility?.gates ?? []) {
-    if (gate.state === 'failed' && !rows.some((row) => row.id === gate.id))
+    if (gate.state !== 'failed' || isMacroGds(gate.id)) continue
+    if (
+      ['GATE_MAX_TRANSITION', 'GATE_MAX_CAPACITANCE', 'GATE_MAX_FANOUT'].includes(gate.id)
+    ) {
+      const drv = rows.find((row) => row.id === 'drv')
+      if (drv) {
+        if (gate.blocksTapeout) drv.severity = 'blocked'
+        continue
+      }
+    }
+    if (
+      !rows.some((row) => row.id === 'gate-' + gate.id) &&
+      !(gate.id === 'GATE_LEC' && rows.some((row) => row.id === 'lec'))
+    )
       rows.push({
         id: 'gate-' + gate.id,
         severity: gate.blocksTapeout ? 'blocked' : 'warn',
         domainTab: analysisForStep(gate.stage),
-        title: t('gate') + ' · ' + gate.id,
+        title: t('gate') + ' · ' + formatGateTitle(gate.id),
         detail: gate.metrics.join(', ') || gate.stage,
       })
   }
+  const timingVerdictOnly =
+    feasibility?.verdict === 'TIMING_FAIL' || feasibility?.failureDomain === 'timing_only'
   if (
-    (feasibility?.status === 'PHYSICAL_FAIL' || comparison?.scalarStatus === 'FAIL') &&
+    (feasibility?.status === 'PHYSICAL_FAIL' ||
+      feasibility?.verdict === 'TIMING_FAIL' ||
+      comparison?.scalarStatus === 'FAIL') &&
     !rows.some((row) => row.severity !== 'warn')
   )
     rows.push({
       id: 'gate',
       severity: 'blocked',
-      domainTab: 'verification',
-      title: t('gate'),
-      detail: t('fail'),
+      domainTab: timingVerdictOnly ? 'timing' : 'verification',
+      title: timingVerdictOnly ? t('timingFail') : t('gate'),
+      detail: feasibility?.closureGap || t('fail'),
     })
   const priority = { blocked: 0, fail: 1, warn: 2 }
   return rows.sort((a, b) => priority[a.severity] - priority[b.severity])
@@ -348,6 +430,7 @@ export function computeAnalysisTabTones(
       v && Object.values(gateTones(v)).every((t) => t === 'good') ? 'good' : 'neutral',
     power: snapshot?.power?.power.available ? 'good' : 'neutral',
     convergence: 'neutral',
+    quality: 'neutral',
   }
   for (const row of buildClosureBlockers(snapshot, comparison, null, findings)) {
     for (const tab of [row.domainTab, 'overview'] as const)

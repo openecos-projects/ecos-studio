@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
+import { ICS55_AUTO_CORE_UTIL_FLOOR, isProtectedWorkspaceParameter } from '@ecos/ai-core'
+import type { EccQorSnapshotPrescription } from '@ecos-studio/shared'
+import { useTuningEligibility } from '@/composables/useTuningEligibility'
 import { engineeringStage } from '../workspaceJourney'
 import type {
   OverviewProps,
@@ -21,6 +25,7 @@ import {
   mw,
   ns,
   num,
+  ratioOrPct,
   pct,
   ratio,
   wire,
@@ -28,6 +33,12 @@ import {
 } from './analysisFormat'
 import { useAnalysisI18n } from './analysisI18n'
 import { worst } from './timingModel'
+import {
+  formatBottleneckClass,
+  formatParamPatchEntries,
+  formatRootCauseTitle,
+} from '@/views/project-management/diagnosisFormat'
+import PrescriptionPreview from './PrescriptionPreview.vue'
 import AnalysisEmptyState from './AnalysisEmptyState.vue'
 import AnalysisKpiStrip from './AnalysisKpiStrip.vue'
 const props = defineProps<OverviewProps>()
@@ -39,6 +50,46 @@ watch(
   () => (compare.value = false),
 )
 const ext = computed(() => props.comparison?.qorSnapshotExtension)
+const pathType = computed(() => {
+  const type = ext.value?.criticalPathAnatomy?.analysisType
+  return type && /^(hold|min)$/i.test(type)
+    ? 'Hold'
+    : type && /^(setup|max)$/i.test(type)
+      ? 'Setup'
+      : type
+})
+const allowed = useTuningEligibility(() =>
+  Boolean(ext.value?.prescriptions?.some((item) => item.paramPatch)),
+)
+// A copied command would apply the entire historical patch. Do not offer a
+// partial or stale command when any of its settings fails the current checks.
+function canPreview(item: EccQorSnapshotPrescription) {
+  const patch = Object.entries(item.paramPatch)
+  const metrics = props.specMetrics
+  const fixed = metrics && 'fixedOutline' in metrics && metrics.fixedOutline === true
+  return (
+    patch.length > 0 &&
+    patch.every(([key, value]) => {
+      const name = key
+        .slice(key.lastIndexOf(':') + 1)
+        .trim()
+        .toLowerCase()
+      const literal = Array.isArray(value) ? JSON.stringify(value) : String(value)
+      if (!allowed.value(key) || isProtectedWorkspaceParameter(name, literal))
+        return false
+      if (fixed && name.startsWith('floorplan.')) return false
+      if (
+        name !== 'floorplan.core_util' &&
+        name !== 'floorplan.die_builder.die_util.utilization'
+      )
+        return true
+      const ratio = typeof value === 'string' ? Number(value) : value
+      return (
+        typeof ratio === 'number' && ratio >= ICS55_AUTO_CORE_UTIL_FLOOR && ratio <= 1
+      )
+    })
+  )
+}
 const blockers = computed(() =>
   buildClosureBlockers(
     props.snapshot,
@@ -67,13 +118,30 @@ const signoffDone = computed(() => {
   )
 })
 const verdict = computed(() => {
-  const failures = blockers.value.filter((row) => row.severity !== 'warn').length
-  if (failures) return { tone: 'bad', text: t('blocked') + ' (' + failures + ')' }
+  const failures = blockers.value.filter(
+    (row) => row.severity === 'fail' || row.severity === 'blocked',
+  ).length
+  const feasibilityVerdict = ext.value?.feasibility.verdict
+  if (failures) {
+    if (feasibilityVerdict === 'TIMING_FAIL') {
+      return { tone: 'warn', text: t('timingFail') + ' (' + failures + ')' }
+    }
+    if (feasibilityVerdict === 'PHYSICAL_FAIL') {
+      return { tone: 'bad', text: t('physicalFail') + ' (' + failures + ')' }
+    }
+    return { tone: 'bad', text: t('blocked') + ' (' + failures + ')' }
+  }
   if (blockers.value.length) return { tone: 'warn', text: t('warn') }
   if (!props.loading && ext.value?.feasibility.status === 'PASS')
     return { tone: 'good', text: t('pass') }
   return { tone: 'neutral', text: t('unverified') }
 })
+const showQualityPotential = computed(
+  () =>
+    ext.value?.qualityPotentialScore != null &&
+    (ext.value.feasibility.status === 'PHYSICAL_FAIL' ||
+      props.comparison?.scalarStatus === 'FAIL'),
+)
 const destinations: RedesignedAnalysisTab[] = [
   'timing',
   'timing',
@@ -87,6 +155,7 @@ const items = computed<AnalysisKpi[]>(() => {
   const spec = props.specMetrics
   const w = physical?.wirelength
   const p = power?.power
+  const frequency = blockers.value.find((row) => row.id === 'frequency')
   const gates = v ? gateTones(v) : null
   const emir = power?.emir
   const emTone: AnalysisTone = !emir?.available
@@ -108,7 +177,7 @@ const items = computed<AnalysisKpi[]>(() => {
       ]
         .filter(Boolean)
         .join(' · '),
-      tone: blockers.value.some((b) => b.id === 'frequency') ? 'bad' : 'neutral',
+      tone: frequency ? (frequency.severity === 'warn' ? 'warn' : 'bad') : 'neutral',
     },
     {
       label: t('timingDrv'),
@@ -154,7 +223,7 @@ const items = computed<AnalysisKpi[]>(() => {
       tone: tones.value.power,
     },
     {
-      label: t('quality'),
+      label: t('routingQuality'),
       value: wire(w?.routedTotalUm),
       detail:
         t('detour') +
@@ -212,6 +281,7 @@ const available = computed(() => {
     (s?.power && Object.values(s.power).some((v) => v.available)) ||
     props.comparison?.score != null ||
     ext.value?.interimScore != null ||
+    ext.value?.prescriptions?.length ||
     (props.specMetrics && Object.values(props.specMetrics).some((v) => v != null))
   )
 })
@@ -226,7 +296,12 @@ const available = computed(() => {
     />
     <template v-else>
       <header class="ea-toolbar">
-        <h3>{{ comparison?.workspaceName || basename(snapshot?.workspacePath) }}</h3>
+        <div>
+          <h3>{{ comparison?.workspaceName || basename(snapshot?.workspacePath) }}</h3>
+          <small v-if="ext?.feasibility.closureGap" class="ea-muted">
+            {{ t('closureGap') }} · {{ ext.feasibility.closureGap }}
+          </small>
+        </div>
         <div class="ea-row">
           <span class="ea-pill"
             >{{ t(interim ? 'interim' : 'qor') }} ·
@@ -237,11 +312,41 @@ const available = computed(() => {
               )
             }}</span
           >
+          <span v-if="showQualityPotential" class="ea-pill">
+            {{ t('qualityPotential') }} · {{ num(ext?.qualityPotentialScore, 1) }}
+          </span>
           <span class="ea-pill" :data-tone="verdict.tone"
             >{{ t('gate') }} · {{ verdict.text }}</span
           >
+          <button
+            v-if="comparison"
+            type="button"
+            class="ea-btn"
+            :title="t('qorTuningNote')"
+            @click="emit('navigate-tab', 'quality')"
+          >
+            {{ t('quality') }}
+            <i class="ri-arrow-right-line" aria-hidden="true" />
+          </button>
         </div>
       </header>
+      <div
+        v-if="ext?.preRouteEarlyWarning?.triggered"
+        class="ea-note"
+        data-tone="warn"
+        role="status"
+      >
+        <div class="ea-toolbar">
+          <div class="ea-row">
+            <span class="ea-pill">{{ ext.preRouteEarlyWarning.severity }}</span>
+            <strong>{{ t('earlyWarning') }}</strong>
+            <span class="ea-muted">{{
+              ext.preRouteEarlyWarning.reasons.join(' · ')
+            }}</span>
+          </div>
+        </div>
+        <div class="ea-muted">{{ t('preRouteAdvice') }}</div>
+      </div>
       <AnalysisKpiStrip
         :items="items"
         interactive
@@ -294,6 +399,99 @@ const available = computed(() => {
           :data-tone="signoffDone && !loading ? 'good' : 'neutral'"
         >
           {{ t(loading ? 'loading' : signoffDone ? 'clear' : 'pending') }}
+        </div>
+      </section>
+      <section v-if="ext?.criticalPathAnatomy" class="ea-card">
+        <header class="ea-toolbar">
+          <h3>
+            {{ t('criticalPath') }}
+            <span class="ea-pill">{{ pathType }}</span>
+          </h3>
+          <div class="ea-row">
+            <span class="ea-pill">{{
+              formatBottleneckClass(ext.criticalPathAnatomy.bottleneckClass)
+            }}</span>
+            <span v-if="ext.criticalPathAnatomy.worstCorner" class="ea-muted">
+              {{ ext.criticalPathAnatomy.worstCorner }}
+            </span>
+            <span v-if="ext.criticalPathAnatomy.slackNs != null" class="ea-muted">
+              {{ ns(ext.criticalPathAnatomy.slackNs) }}
+            </span>
+          </div>
+        </header>
+        <div class="ea-stack">
+          <div class="ea-row">
+            <span
+              >{{ t('logicLevels') }} · {{ ext.criticalPathAnatomy.logicLevels }}</span
+            >
+            <span class="ea-muted">
+              {{ t('cellNetSplit') }} ·
+              {{
+                ratioOrPct(
+                  ext.criticalPathAnatomy.cellDelayPct,
+                  ext.criticalPathAnatomy.netDelayPct,
+                )
+              }}
+            </span>
+          </div>
+          <small
+            v-if="ext.criticalPathAnatomy.startPoint || ext.criticalPathAnatomy.endPoint"
+            class="ea-muted"
+          >
+            {{ ext.criticalPathAnatomy.startPoint }} →
+            {{ ext.criticalPathAnatomy.endPoint }}
+          </small>
+        </div>
+      </section>
+      <section v-if="ext?.prescriptions?.length" class="ea-card">
+        <header class="ea-toolbar">
+          <h3>{{ t('prescriptions') }} · {{ ext.prescriptions.length }}</h3>
+          <span class="ea-pill">{{ t('qorReference') }}</span>
+        </header>
+        <p class="ea-muted">{{ t('qorTuningNote') }}</p>
+        <div class="ea-stack ea-queue">
+          <div
+            v-for="item in ext.prescriptions"
+            :key="`${item.priorityRank}-${item.rootCauseCode}-${item.title}`"
+            class="ea-note ea-stack"
+            data-tone="neutral"
+          >
+            <div class="ea-toolbar">
+              <div class="ea-row">
+                <span v-if="item.confidence" class="ea-pill">{{ item.confidence }}</span>
+                <strong>{{ item.title }}</strong>
+                <span class="ea-muted">{{
+                  formatRootCauseTitle(item.rootCauseCode)
+                }}</span>
+              </div>
+              <span v-if="item.rerunFromStep" class="ea-muted">
+                {{ t('rerunFrom') }} · {{ stepTitleFor(item.rerunFromStep) }}
+              </span>
+            </div>
+            <div class="ea-muted">{{ item.summary }}</div>
+            <div
+              v-if="formatParamPatchEntries(item.paramPatch, allowed).length"
+              class="ea-row"
+            >
+              <code
+                v-for="entry in formatParamPatchEntries(item.paramPatch, allowed)"
+                :key="entry"
+                class="ea-pill"
+                >{{ entry }}</code
+              >
+            </div>
+            <PrescriptionPreview
+              v-if="canPreview(item)"
+              :item="item"
+              @open="emit('open-params-step', $event)"
+            />
+            <small v-if="item.expectedImpact" class="ea-muted">
+              {{ t('expectedImpact') }} · {{ item.expectedImpact }}
+            </small>
+            <small v-if="item.guardrails.length" class="ea-muted">
+              {{ t('guardrails') }} · {{ item.guardrails.join(' · ') }}
+            </small>
+          </div>
         </div>
       </section>
       <section class="ea-card">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import Dialog from 'primevue/dialog'
 import { computed, ref, watch } from 'vue'
 import type { JourneyStep } from './workspaceJourney'
@@ -42,7 +43,7 @@ watch(index, (value) => {
         >{{ w('from') }}
         <select v-model="from" class="wb-input">
           <option v-for="step in steps" :key="step.id" :value="step.id">
-            {{ step.label ?? step.id }}
+            {{ stepTitleFor(step.label ?? step.id) }}
           </option>
         </select></label
       >
@@ -55,7 +56,7 @@ watch(index, (value) => {
             :value="step.id"
             :disabled="i < index"
           >
-            {{ step.label ?? step.id }}
+            {{ stepTitleFor(step.label ?? step.id) }}
           </option>
         </select></label
       >

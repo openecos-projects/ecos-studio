@@ -43,6 +43,7 @@ mod replay;
 mod slice3d;
 mod timing;
 mod timing_route;
+mod visual_ipc;
 
 use std::path::{Path, PathBuf};
 
@@ -95,6 +96,18 @@ struct Args {
 
     #[arg(long)]
     edit_result_dir: Option<PathBuf>,
+
+    /// Directory receiving visual IPC commands.
+    #[arg(long, requires = "ipc_result_dir", value_name = "DIR")]
+    ipc_command_dir: Option<PathBuf>,
+
+    /// Directory receiving visual IPC responses.
+    #[arg(long, value_name = "DIR")]
+    ipc_result_dir: Option<PathBuf>,
+
+    /// Root directory for visual IPC PNG captures.
+    #[arg(long, value_name = "DIR")]
+    capture_dir: Option<PathBuf>,
 
     #[arg(long)]
     edit_dirty: bool,
@@ -602,6 +615,14 @@ fn main() -> Result<()> {
     let edit_domain = EditDomain::launch(&args.mode, args.edit_domain);
     let edit_command_dir = args.edit_command_dir.clone();
     let edit_result_dir = args.edit_result_dir.clone();
+    let visual_ipc =
+        args.ipc_command_dir
+            .zip(args.ipc_result_dir)
+            .map(|(command_dir, result_dir)| visual_ipc::VisualIpcPaths {
+                command_dir,
+                result_dir,
+                capture_dir: args.capture_dir,
+            });
     let edit_dirty = args.edit_dirty;
     let macro_staging_file = args.macro_staging_file.clone();
     let drc_data = args.drc_data.clone();
@@ -656,6 +677,7 @@ fn main() -> Result<()> {
                         .map(|s| s.target_format)
                         .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb),
                     actual_render_mode,
+                    visual_ipc,
                 )
                 .with_theme(args.theme)
                 .with_studio_ipc(args.ipc_port, ipc_token, &_cc.egui_ctx),
@@ -935,6 +957,47 @@ mod tests {
         let no_token_cmd =
             build_safe_mode_restart_command(exe, ["--manifest", "geometry.manifest"], None);
         assert!(!no_token_cmd.get_envs().any(|(k, _)| k == IPC_TOKEN_ENV));
+    }
+
+    #[test]
+    fn visual_ipc_flags_are_optional_in_all_legacy_modes() {
+        for mode in ["view", "edit", "replay"] {
+            let args = Args::try_parse_from([
+                "chip-viewer-native",
+                "--manifest",
+                "geometry.manifest",
+                "--mode",
+                mode,
+                "--edit-command-dir",
+                "edits",
+                "--edit-result-dir",
+                "edit-results",
+                "--macro-staging-file",
+                "staging.json",
+                "--replay-progress-file",
+                "progress.json",
+            ])
+            .unwrap();
+            assert_eq!(args.mode, mode);
+            assert!(args.ipc_command_dir.is_none());
+            assert!(args.ipc_result_dir.is_none());
+            assert!(args.capture_dir.is_none());
+        }
+        let args = Args::try_parse_from([
+            "chip-viewer-native",
+            "--manifest",
+            "geometry.manifest",
+            "--ipc-command-dir",
+            "commands",
+            "--ipc-result-dir",
+            "results",
+            "--capture-dir",
+            "captures",
+        ])
+        .unwrap();
+        assert_eq!(args.ipc_command_dir, Some("commands".into()));
+        assert_eq!(args.ipc_result_dir, Some("results".into()));
+        assert_eq!(args.capture_dir, Some("captures".into()));
     }
 
     #[test]

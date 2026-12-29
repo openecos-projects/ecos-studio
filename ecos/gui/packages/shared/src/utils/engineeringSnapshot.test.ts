@@ -2,7 +2,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { invalidSnapshotsV7, snapshotV7 } from '../../test/engineeringSnapshotV7'
 import type { EccQorSnapshotExtension } from '../contracts/eccRuntime.ts'
+import { parseQorReport } from '../contracts/qorReport.ts'
+import { enrichQorSnapshotExtensionWithReport } from './qorSnapshotExtension.ts'
 import {
   ENGINEERING_SNAPSHOT_CHECKLIST_LIMIT,
   ENGINEERING_SNAPSHOT_MAX_BYTES,
@@ -117,10 +120,16 @@ describe('ECC canonical snapshot fixtures', () => {
       'v6-invalid-missing-workspace-id.json',
       'v6-invalid-schema-version.json',
       'v6-valid.json',
+      'v7-invalid-artifact-absolute-reference.json',
+      'v7-invalid-artifact-availability.json',
+      'v7-invalid-artifact-parent-reference.json',
+      'v7-invalid-missing-workspace-id.json',
+      'v7-invalid-schema-version.json',
+      'v7-valid.json',
     ])
   })
 
-  it('accepts the valid fixture with every section ready', () => {
+  it('accepts the valid v6 fixture with every section ready', () => {
     const validated = parseEngineeringSnapshotJson(fixtureText('v6-valid.json'))
 
     expect(validated.ok).toBe(true)
@@ -157,6 +166,44 @@ describe('ECC canonical snapshot fixtures', () => {
     ).toMatchObject({ hotspotCount: 2, hotspotsTruncated: false })
   })
 
+  it('accepts the valid v7 fixture published by ECC with every section ready', () => {
+    const validated = parseEngineeringSnapshotJson(fixtureText('v7-valid.json'))
+
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.snapshot).toMatchObject({
+      cause: 'workspace.created',
+      parameters: { design: 'gcd', frequency_mhz: 100 },
+      schemaVersion: 7,
+      workspaceId: 'workspace-fixture-v7',
+      workspaceRevision: 1,
+    })
+    for (const [name, section] of Object.entries(validated.sections)) {
+      expect(section.status, `section ${name}`).toBe('ready')
+    }
+    expect(
+      validated.sections.artifacts.status === 'ready' &&
+        validated.sections.artifacts.data.length,
+    ).toBeGreaterThan(0)
+    expect(
+      validated.sections.checklist.status === 'ready' &&
+        validated.sections.checklist.data.items[0],
+    ).toMatchObject({
+      id: 'sta.timing_signoff',
+      blocked: true,
+      state: 'failed',
+    })
+  })
+
+  it('keeps backward compatibility for ECC v7-invalid-schema-version.json (schemaVersion 6)', () => {
+    const validated = parseEngineeringSnapshotJson(
+      fixtureText('v7-invalid-schema-version.json'),
+    )
+    expect(validated.ok).toBe(true)
+    if (!validated.ok) return
+    expect(validated.snapshot.schemaVersion).toBe(6)
+  })
+
   it.each([
     [
       'v6-invalid-schema-version.json',
@@ -183,10 +230,69 @@ describe('ECC canonical snapshot fixtures', () => {
       'ENGINEERING_ARTIFACT_INVALID',
       SNAPSHOT_REBUILD_REQUIRED,
     ],
+    [
+      'v7-invalid-missing-workspace-id.json',
+      'ENGINEERING_SNAPSHOT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-absolute-reference.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-parent-reference.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
+    [
+      'v7-invalid-artifact-availability.json',
+      'ENGINEERING_ARTIFACT_INVALID',
+      SNAPSHOT_REBUILD_REQUIRED,
+    ],
   ])('rejects %s with a stable fail-closed issue', (name, code, recovery) => {
     expect(parseEngineeringSnapshotJson(fixtureText(name))).toEqual({
       ok: false,
       issue: expect.objectContaining({ code, recovery }),
+    })
+  })
+})
+
+describe('Engineering Snapshot v7 consumer', () => {
+  it('parses persisted bytes and validates the workspace and artifact projection', () => {
+    const bytes = new TextEncoder().encode(JSON.stringify(snapshotV7))
+    const parsed = parseEngineeringSnapshotJson(bytes)
+    expect(parsed).toEqual(
+      validateEngineeringSnapshot(snapshotV7, snapshotV7.workspaceId),
+    )
+    expect(parsed).toMatchObject({
+      ok: true,
+      snapshot: {
+        schemaVersion: 7,
+        workspaceId: 'workspace-fixture-v7',
+        workspaceRevision: 2,
+        parameters: { design: 'gcd' },
+      },
+      sections: {
+        artifacts: { status: 'ready', data: snapshotV7.artifacts },
+        flow: { status: 'ready', data: snapshotV7.flow },
+      },
+    })
+  })
+
+  it.each(invalidSnapshotsV7)(
+    'rejects $name with rebuild recovery',
+    ({ snapshot, code }) => {
+      const failure = { ok: false, issue: { code, recovery: SNAPSHOT_REBUILD_REQUIRED } }
+      expect(validateEngineeringSnapshot(snapshot)).toEqual(failure)
+      expect(parseEngineeringSnapshotJson(JSON.stringify(snapshot))).toEqual(failure)
+    },
+  )
+
+  it('refuses an identity mismatch without offering a rebuild', () => {
+    expect(validateEngineeringSnapshot(snapshotV7, 'another-workspace')).toEqual({
+      ok: false,
+      issue: { code: 'ENGINEERING_WORKSPACE_ID_MISMATCH' },
     })
   })
 })
@@ -620,6 +726,206 @@ describe('QoR Snapshot extension section', () => {
     ],
   ])('rejects %s', (_name, mutate) => {
     expect(validateEngineeringSnapshot(snapshotWithExtension(mutate))).toMatchObject({
+      ok: true,
+      sections: {
+        qorSnapshotExtension: {
+          status: 'unavailable',
+          issues: [{ code: 'ENGINEERING_QOR_SNAPSHOT_EXTENSION_INVALID' }],
+        },
+      },
+    })
+  })
+
+  it('accepts additive V5 extension fields and enriches path-free fields from qor_report.json', () => {
+    const base = qorSnapshotExtension()
+    base.scoringEngine = 'qor-v4'
+    base.score = 0
+    base.scalarStatus = 'FAIL'
+    base.feasibility.status = 'PHYSICAL_FAIL'
+    const report = parseQorReport(
+      JSON.stringify({
+        schema_version: 3,
+        scoring_engine: 'qor-v4',
+        design: 'gcd',
+        workspace: '/projects/gcd/ws',
+        timestamp: '2026-12-23T00:00:00.000Z',
+        profile: 'balanced',
+        tclk_ns: 10,
+        feasibility: {
+          status: 'PHYSICAL_FAIL',
+          verdict: 'TIMING_FAIL',
+          failure_domain: 'timing_only',
+          closure_gap: 'Setup WNS -0.25 ns',
+          gates: [],
+        },
+        evidence: {
+          index: 80,
+          state: 'HIGH',
+          integrity: 1,
+          coverage: 0.9,
+          consistency: 1,
+        },
+        qor_record: {
+          timing: { key: 'timing', value: 45, state: 'FAIL', features: [] },
+          interconnect: { key: 'interconnect', value: 85, state: 'PASS', features: [] },
+          area: { key: 'area', value: 90, state: 'PASS', features: [] },
+          power: { key: 'power', value: null, state: 'UNKNOWN', features: [] },
+          robustness: { key: 'robustness', value: 95, state: 'PASS', features: [] },
+        },
+        scalar_summary: { score: 0, status: 'FAIL', profile: 'balanced', weights: {} },
+        quality_potential_summary: {
+          score: 76.5,
+          status: 'YELLOW',
+          profile: 'balanced',
+          weights: {},
+        },
+        priors_source: {
+          path: '/secret/host/priors.json',
+          release_id: 'ics55-9t-r4',
+          match_level: 'exact',
+          active: true,
+        },
+        power: {
+          total_uw: 10,
+          budget_uw: 20,
+          source_path: 'power/report.rpt',
+          source_kind: 'signoff',
+          corner: 'tt',
+          normalized_uw_per_mhz_kgate: 8.2,
+          advisory_band: 'TYPICAL',
+          reference_kind: 'user_budget',
+        },
+        critical_path_anatomy: {
+          analysis_type: 'setup',
+          worst_corner: 'ss_125',
+          slack_ns: -0.25,
+          arrival_ns: 10.25,
+          required_ns: 10.0,
+          start_point: 'u_a/Q',
+          end_point: 'u_b/D',
+          logic_levels: 14,
+          buffer_count: 3,
+          cell_delay_ns: 6.5,
+          net_delay_ns: 3.5,
+          total_data_delay_ns: 10.0,
+          cell_delay_pct: 65,
+          net_delay_pct: 35,
+          is_io_path: false,
+          bottleneck_class: 'logic_dominated',
+        },
+        pre_route_early_warning: {
+          triggered: true,
+          severity: 'WATCH',
+          reasons: ['std_ut near guard'],
+          std_ut_guard: 0.7,
+          congestion_limit: 0.8,
+          setup_wns_period_ratio_guard: 0.15,
+          recommended_action: 'Inspect density',
+          rerun_from_step: 'placement',
+        },
+        diagnoses: [
+          {
+            diagnosis_id: 'timing-watch',
+            state: 'WATCH',
+            severity: 0.4,
+            diagnosis_confidence: 'HIGH',
+            trigger_features: ['timing.setup'],
+            supporting_metrics: [],
+            interpretation: 'timing',
+            affected_dimensions: ['timing'],
+            interventions: [
+              {
+                hypothesis: 'Review clock uncertainty',
+                tier: 'TIER_1_FEASIBILITY',
+                confidence: 'HIGH',
+                parameter_knob: 'timing.uncertainty',
+                validation_procedure: 'rerun STA',
+                rerun_from_step: 'synthesis',
+                param_patch: { 'synthesis.strategy': 'DELAY 6' },
+              },
+            ],
+            intervention_confidence: 'HIGH',
+            validation_required: null,
+            priority_tier: 1,
+            root_cause_code: 'setup.rtl_logic_depth_bound',
+          },
+        ],
+        prescriptions: [
+          {
+            priority_rank: 1,
+            priority_tier: 1,
+            root_cause_code: 'setup.rtl_logic_depth_bound',
+            title: 'Tighten synthesis delay strategy',
+            summary: 'Use DELAY 6.',
+            rerun_from_step: 'synthesis',
+            recommended_recipe: 'timing_9t',
+            param_patch: { 'synthesis.strategy': 'DELAY 6' },
+            cli_command: 'ecc run --from synthesis',
+            expected_impact: '+0.25 ns WNS',
+            guardrails: ['Keep std_ut <= 0.70'],
+            escalation: null,
+            confidence: 'HIGH',
+          },
+        ],
+        inflation: {
+          i_place: 1.1,
+          i_route: 1.2,
+          i_total: 1.32,
+          congestion_severity: 0.1,
+          compatibility_status: 'EXACT_COMPATIBLE',
+        },
+        flow_steps: {},
+        config_warnings: [],
+      }),
+    )!
+
+    const enriched = enrichQorSnapshotExtensionWithReport(base, report)
+    expect(enriched.feasibility.verdict).toBe('TIMING_FAIL')
+    expect(enriched.feasibility.failureDomain).toBe('timing_only')
+    expect(enriched.feasibility.closureGap).toBe('Setup WNS -0.25 ns')
+    expect(enriched.qualityPotentialScore).toBe(76.5)
+    expect(enriched.qualityPotentialStatus).toBe('YELLOW')
+    expect(enriched.priorsSource).toEqual({
+      releaseId: 'ics55-9t-r4',
+      matchLevel: 'exact',
+      active: true,
+    })
+    expect(JSON.stringify(enriched)).not.toContain('/secret/host/priors.json')
+    expect(JSON.stringify(enriched)).not.toContain('ecc run --from synthesis')
+    expect(enriched.diagnoses[0]?.rootCauseCode).toBe('setup.rtl_logic_depth_bound')
+    expect(enriched.diagnoses[0]?.interventions[0]?.rerunFromStep).toBe('synthesis')
+    expect(enriched.prescriptions).toHaveLength(1)
+
+    const snapshot = fixtureSnapshot()
+    snapshot.qorSnapshotExtension = enriched
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
+      ok: true,
+      sections: { qorSnapshotExtension: { status: 'ready', data: enriched } },
+    })
+  })
+
+  it.each([
+    { qualityPotentialScore: 101 },
+    { qualityPotentialStatus: 'PURPLE' },
+    { priorsSource: { releaseId: null, matchLevel: 'bad', active: true } },
+    {
+      preRouteEarlyWarning: {
+        triggered: true,
+        severity: 'CRITICAL',
+        reasons: [],
+        stdUtGuard: 0.7,
+        congestionLimit: 0.8,
+        setupWnsPeriodRatioGuard: 0.15,
+        recommendedAction: null,
+        rerunFromStep: null,
+      },
+    },
+    { prescriptions: [{ priorityRank: -1 }] },
+  ])('rejects malformed V5 extension field %j', (fields) => {
+    const snapshot = snapshotWithExtension((extension) =>
+      Object.assign(extension, { scoringEngine: 'qor-v4' }, fields),
+    )
+    expect(validateEngineeringSnapshot(snapshot)).toMatchObject({
       ok: true,
       sections: {
         qorSnapshotExtension: {

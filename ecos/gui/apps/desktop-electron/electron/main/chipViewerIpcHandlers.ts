@@ -1,3 +1,4 @@
+import { registerChipViewerVisualIpc } from './registerChipViewerVisualIpc'
 import { realpath } from 'node:fs/promises'
 import {
   desktopApiIpcChannels as channels,
@@ -131,6 +132,7 @@ export function registerChipViewerCommands(
     }
   }
 
+  registerChipViewerVisualIpc(handle, service, openRequest)
   handle(channels.chipViewerOpen, async (_event, value) =>
     service.open(await openRequest(value)),
   )

@@ -122,6 +122,7 @@
               <span>{{ t('mpcPreviewDesign') }}</span>
               <select v-model="selectedDesignIndex">
                 <option
+                  data-user-content
                   v-for="design in designs"
                   :key="design.index"
                   :value="design.index"
@@ -184,7 +185,7 @@ import { useI18n } from '@/i18n'
 import { requestWorkspaceWizard } from '@/utils/workspaceNavigation'
 import {
   createProjectManifestMpcSnapshot,
-  parseMpcSpecDesigns,
+  hydrateMpcSpecCandidate,
   type MpcSpecDesign,
 } from '@/utils/mpcSpec'
 
@@ -306,15 +307,7 @@ async function loadMpcSpec(resourceId: string): Promise<void> {
   try {
     const result = await readMpcSpecApi(resourceId)
     if (generation !== specLoadGeneration) return
-    if (
-      result.resource_id !== entry.candidate.resource_id ||
-      result.installed_version !== entry.candidate.installed_version ||
-      normalizePath(result.spec_path) !== normalizePath(entry.candidate.spec_path)
-    ) {
-      throw new Error(t('mpcTemplateChanged'))
-    }
-
-    const parsedDesigns = parseMpcSpecDesigns(result.spec)
+    const parsedDesigns = hydrateMpcSpecCandidate(entry.candidate, result)
     designs.value = parsedDesigns
     selectedDesignIndex.value = parsedDesigns[0].index
   } catch (error) {
@@ -325,10 +318,6 @@ async function loadMpcSpec(resourceId: string): Promise<void> {
       isLoadingSpec.value = false
     }
   }
-}
-
-function normalizePath(value: string): string {
-  return value.trim().replace(/\\/g, '/').replace(/\/+$/, '')
 }
 
 function errorMessage(error: unknown, fallback: string): string {

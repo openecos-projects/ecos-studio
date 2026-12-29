@@ -3,6 +3,7 @@ import {
   desktopApiIpcChannels,
   desktopMenuEventIds,
   type DesktopApi,
+  type DesktopCopilotApi,
 } from '@ecos-studio/shared'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -34,10 +35,17 @@ async function loadDesktopBridge() {
   return contextBridgeExposeInMainWorld.mock.calls
     .filter(([key]) => key === 'ecosDesktop')
     .at(-1)?.[1] as {
+    timingEstimate: NonNullable<DesktopApi['timingEstimate']>
+    areaEstimate: NonNullable<DesktopApi['areaEstimate']>
+    aiRunner: NonNullable<DesktopApi['aiRunner']>
+    copilot: DesktopCopilotApi
+    ecosup: DesktopApi['ecosup']
     getPathForFile: NonNullable<DesktopApi['getPathForFile']>
+    eccMcp: { getStatus(): Promise<unknown> }
     chipViewer: DesktopApi['chipViewer']
     gdsViewer: NonNullable<DesktopApi['gdsViewer']>
     studioMeta: NonNullable<DesktopApi['studioMeta']>
+    aiWorkspace: NonNullable<DesktopApi['aiWorkspace']>
     studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
     runtime: { flow: { runStep(request: unknown): Promise<unknown> } }
@@ -55,6 +63,7 @@ async function loadDesktopBridge() {
     }
     backendWorkspace: {
       readEngineeringAnalysis(request: unknown): Promise<unknown>
+      readQualityAnalysis(request: unknown): Promise<unknown>
       getArtifact(request: unknown): Promise<unknown>
       getChecklistEvidence(request: unknown): Promise<unknown>
       getOverview(): Promise<unknown>
@@ -104,7 +113,10 @@ async function loadDesktopBridge() {
       checkConsistency(projectRoot: string): Promise<unknown>
       repairConsistency(projectRoot: string): Promise<unknown>
     }
-    workspace: {
+    workspace: Pick<
+      DesktopApi['workspace'],
+      'previewSlim' | 'slimIntermediates' | 'experimentReadiness' | 'exportReceipt'
+    > & {
       resetLayoutEdits(request: unknown): Promise<unknown>
       readLayoutEditSummary(request: unknown): Promise<unknown>
       openWaveformExternal(path: string): Promise<void>
@@ -116,7 +128,7 @@ async function loadDesktopBridge() {
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       retainProjectDirectoryReplacement(replacementId: string): Promise<unknown>
     }
-    diagnostics: import('@ecos-studio/shared').WorkspaceDiagnosticsApi
+    diagnostics: DesktopApi['diagnostics']
     workspaceResources: {
       resolveStepInfo(request: unknown): Promise<unknown>
     }
@@ -241,6 +253,65 @@ describe('preload desktop bridge contract', () => {
       [desktopApiIpcChannels.studioMetaUpdate, root, patch],
     ])
   })
+  it('exposes the Copilot commands and strips the Electron event from subscriptions', async () => {
+    const { copilot } = await loadDesktopBridge()
+    const config = { mode: 'byok' } as const
+    const message = { prompt: 'Inspect workspace' }
+    await copilot.diagnoseAiProvider(config)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.copilotDiagnoseAiProvider,
+      config,
+    )
+    await copilot.discoverLocalModels()
+    await copilot.setSessionApiKey('temp', 'http://localhost')
+    await copilot.selectThread('thread')
+    await copilot.confirmProposal('p')
+    await copilot.focusLayoutTarget({ kind: 'net', name: 'clk' })
+    expect(ipcRenderer.invoke.mock.calls.slice(-5)).toEqual([
+      [desktopApiIpcChannels.copilotDiscoverLocalModels],
+      [
+        desktopApiIpcChannels.copilotSetSessionApiKey,
+        { key: 'temp', endpoint: 'http://localhost' },
+      ],
+      [desktopApiIpcChannels.copilotSelectThread, 'thread'],
+      [desktopApiIpcChannels.copilotConfirmProposal, 'p'],
+      [
+        desktopApiIpcChannels.copilotFocusLayoutTarget,
+        { target: { kind: 'net', name: 'clk' }, options: undefined },
+      ],
+    ])
+    await copilot.applyRtlProposal('rtl')
+    await copilot.runFastcheck('rtl')
+    await copilot.applyMacroProposal('macro')
+    await copilot.getStatus()
+    await copilot.saveConfig(config)
+    await copilot.clearApiKey()
+    await copilot.sendMessage(message)
+    await copilot.abort('run')
+    await copilot.getHistory('/workspace')
+    await copilot.clearHistory()
+    expect(ipcRenderer.invoke.mock.calls.slice(-10)).toEqual([
+      [desktopApiIpcChannels.applyRtlProposal, 'rtl'],
+      [desktopApiIpcChannels.runFastcheck, 'rtl'],
+      [desktopApiIpcChannels.applyMacroProposal, 'macro'],
+      [desktopApiIpcChannels.copilotGetStatus],
+      [desktopApiIpcChannels.copilotSaveConfig, config],
+      [desktopApiIpcChannels.copilotClearApiKey],
+      [desktopApiIpcChannels.copilotSendMessage, message],
+      [desktopApiIpcChannels.copilotAbort, 'run'],
+      [desktopApiIpcChannels.copilotGetHistory, '/workspace'],
+      [desktopApiIpcChannels.copilotClearHistory, undefined],
+    ])
+    const listener = vi.fn()
+    const unsubscribe = copilot.onEvent(listener)
+    const [channel, handler] = ipcRenderer.on.mock.calls.at(-1)!
+    const payload = { runId: 'run', type: 'text.delta', text: 'Result' }
+    expect(channel).toBe(desktopApiEventChannels.copilotEvent)
+    handler({ sender: 'private' }, payload)
+    expect(listener).toHaveBeenCalledWith(payload)
+    unsubscribe()
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler)
+  })
 
   it('keeps diagnostic reports when a single Review check finds violations', async () => {
     const bridge = await loadDesktopBridge()
@@ -339,6 +410,50 @@ describe('preload desktop bridge contract', () => {
     delete process.env.ECOS_ELECTRON_SMOKE
   })
 
+  it('routes visual Chip Viewer requests through their typed channels', async () => {
+    const bridge = await loadDesktopBridge()
+    const target = { projectPath: '/work/demo', step: 'Floorplan' }
+    const overlay = { ...target, kind: 'rudy', focusPeak: true } as const
+    const focus = { ...target, kind: 'lvs', target: 'group-1' } as const
+    const capture = { ...target, outputPath: 'viewport.png', width: 640 }
+    const result = { path: '/work/demo/viewport.png', width: 640, height: 480 }
+    ipcRenderer.invoke
+      .mockResolvedValueOnce({ active: true, kind: 'rudy' })
+      .mockResolvedValueOnce({ focused: false, kind: 'lvs' })
+      .mockResolvedValueOnce(result)
+
+    await expect(bridge.chipViewer.setOverlay(overlay)).resolves.toEqual({
+      active: true,
+      kind: 'rudy',
+    })
+    await expect(bridge.chipViewer.visualFocusTarget(focus)).resolves.toEqual({
+      focused: false,
+      kind: 'lvs',
+    })
+    await expect(bridge.chipViewer.captureViewport(capture)).resolves.toEqual(result)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerSetOverlay,
+      overlay,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerVisualFocusTarget,
+      focus,
+    )
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+      desktopApiIpcChannels.chipViewerCaptureViewport,
+      capture,
+    )
+  })
+
+  it('exposes only the ECC MCP status check over its IPC channel', async () => {
+    const bridge = await loadDesktopBridge()
+    const status = { availability: 'ready', mcpSupported: true }
+    ipcRenderer.invoke.mockResolvedValue(status)
+    expect(Object.keys(bridge.eccMcp)).toEqual(['getStatus'])
+    await expect(bridge.eccMcp.getStatus()).resolves.toEqual(status)
+    expect(ipcRenderer.invoke).toHaveBeenCalledExactlyOnceWith('ecc-mcp:get-status')
+  })
+
   it('exposes the Electron desktop bridge in the isolated renderer world', async () => {
     const bridge = await loadDesktopBridge()
 
@@ -398,6 +513,11 @@ describe('preload desktop bridge contract', () => {
         request,
       )
     }
+    await diagnostics.copyText('summary')
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.copyDiagnosticText,
+      'summary',
+    )
     await diagnostics.checkWorkspaceReadiness({
       projectPath,
       workspacePath: '/project/ws',
@@ -648,6 +768,19 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
       desktopApiIpcChannels.backendWorkspaceReadEngineeringAnalysis,
       analysis,
+    )
+    const quality = {
+      workspacePath: analysis.workspacePath,
+      query: { expectedRevision: 9 },
+    }
+    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error: 'stale' })
+    await expect(bridge.backendWorkspace.readQualityAnalysis(quality)).resolves.toEqual({
+      ok: false,
+      error: 'stale',
+    })
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
+      desktopApiIpcChannels.backendWorkspaceReadQualityAnalysis,
+      quality,
     )
 
     const listener = vi.fn()
@@ -990,4 +1123,143 @@ describe('preload desktop bridge contract', () => {
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:complete')
     expect(ipcRenderer.send).toHaveBeenCalledWith('ecos-smoke:failed', 'missing bridge')
   })
+})
+
+it('exposes only typed AI workspace methods and routes each request', async () => {
+  const { aiWorkspace } = await loadDesktopBridge()
+  ipcRenderer.invoke.mockClear()
+  const channels = [
+    desktopApiIpcChannels.aiWorkspacePickLocalRtl,
+    desktopApiIpcChannels.aiWorkspaceInspectLocalRtl,
+    desktopApiIpcChannels.aiWorkspaceCreateProjectFromIntake,
+    desktopApiIpcChannels.aiWorkspaceCreateDemoProject,
+    desktopApiIpcChannels.aiWorkspaceGenerateDraft,
+    desktopApiIpcChannels.aiWorkspaceSimulateDraft,
+    desktopApiIpcChannels.aiWorkspaceApplyDraft,
+    desktopApiIpcChannels.aiWorkspaceLaunchAutoClosure,
+    desktopApiIpcChannels.aiWorkspaceAutoClosureStatus,
+    desktopApiIpcChannels.aiWorkspaceSelectBaseline,
+    desktopApiIpcChannels.aiWorkspaceOpenCandidate,
+  ]
+  expect(Object.keys(aiWorkspace)).toEqual([
+    'pickLocalRtl',
+    'inspectLocalRtl',
+    'createProjectFromIntake',
+    'createDemoProject',
+    'generateDraft',
+    'simulateDraft',
+    'applyDraft',
+    'launchAutoClosure',
+    'autoClosureStatus',
+    'selectBaseline',
+    'openCandidate',
+  ])
+  for (const invoke of Object.values(aiWorkspace)) await invoke({} as never)
+  expect(ipcRenderer.invoke.mock.calls).toEqual(channels.map((channel) => [channel, {}]))
+})
+
+it('exposes typed runner requests and removes the exact event wrapper', async () => {
+  const { aiRunner } = await loadDesktopBridge()
+  const input = { projectRoot: '/project', sessionId: 's' }
+  await aiRunner.getAutopilot(input)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerGetAutopilot,
+    input,
+  )
+  const receive = vi.fn()
+  const candidate = { ...input, workspaceId: 'winner' }
+  await aiRunner.openLayout(candidate)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerOpenLayout,
+    candidate,
+  )
+  const resume = { ...input, ephemeralKey: 'temporary' }
+  await aiRunner.resumeWithCredentials(resume)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.aiRunnerResumeWithCredentials,
+    resume,
+  )
+  const stop = aiRunner.onEvent(receive)
+  const [channel, listener] = ipcRenderer.on.mock.calls.at(-1)!
+  expect(channel).toBe(desktopApiEventChannels.aiRunnerEvent)
+  listener({}, input)
+  expect(receive).toHaveBeenCalledWith(input)
+  stop()
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, listener)
+})
+
+it('only exposes typed local estimate operations', async () => {
+  const { areaEstimate, timingEstimate } = await loadDesktopBridge()
+  ipcRenderer.invoke.mockClear()
+  const input = { targetProfile: 'free' as const, workspacePath: '/w' }
+  await areaEstimate.run(input)
+  const projection = { targetProfile: 'free' as const, snapshotId: 'id' }
+  await areaEstimate.whatIf(projection)
+  await areaEstimate.cancel()
+  await areaEstimate.pickFiles()
+  await areaEstimate.pickDirectory()
+  const projectCoreUtil = { projectRoot: '/p', coreUtil: 0.55 }
+  await areaEstimate.applyProjectCoreUtil?.(projectCoreUtil)
+  await timingEstimate.run(input)
+  await timingEstimate.whatIf(projection)
+  await timingEstimate.cancel()
+  expect(ipcRenderer.invoke.mock.calls).toEqual([
+    ['areaEstimate:run', input],
+    ['areaEstimate:whatIf', projection],
+    ['areaEstimate:cancel'],
+    ['areaEstimate:pickFiles'],
+    ['areaEstimate:pickDirectory'],
+    ['areaEstimate:applyProjectCoreUtil', projectCoreUtil],
+    ['timingEstimate:run', input],
+    ['timingEstimate:whatIf', projection],
+    ['timingEstimate:cancel'],
+  ])
+})
+
+it('limits experiment IPC to a workspace handle', async () => {
+  const api = await loadDesktopBridge()
+  ipcRenderer.invoke.mockResolvedValue({ ok: true, value: {} })
+  await api.workspace.previewSlim('ws', 'old')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspacePreviewSlim,
+    'ws',
+    'old',
+  )
+  await api.workspace.slimIntermediates('ws', 'old', 'preview')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceSlimIntermediates,
+    'ws',
+    'old',
+    'preview',
+  )
+  await api.workspace.exportReceipt('ws')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceExportReceipt,
+    'ws',
+  )
+  await api.workspace.experimentReadiness('ws')
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.workspaceExperimentReadiness,
+    'ws',
+  )
+})
+
+it('exposes only typed ecosup requests and progress through the desktop bridge', async () => {
+  const { ecosup } = await loadDesktopBridge()
+  const request = { action: 'add', tier: 'extra' } as const
+  const guided = { action: 'install', withAgent: true } as const
+  await ecosup.run(guided)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(desktopApiIpcChannels.ecosup, guided)
+  await ecosup.run(request)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(desktopApiIpcChannels.ecosup, request)
+  const listener = vi.fn()
+  const stop = ecosup.onProgress(listener)
+  const callback = ipcRenderer.on.mock.calls.at(-1)![1]
+  callback({}, { event: 'stage' })
+  expect(listener).toHaveBeenCalledWith({ event: 'stage' })
+  stop()
+  expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
+    desktopApiEventChannels.ecosupProgress,
+    callback,
+  )
 })

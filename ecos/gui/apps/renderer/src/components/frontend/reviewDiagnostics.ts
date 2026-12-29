@@ -1,4 +1,10 @@
+import type { FrontendSourceLocation } from '@/utils/frontendQor'
+
 export interface RtlReviewIssue {
+  file?: string
+  code?: string
+  message?: string
+  sourceLocation?: FrontendSourceLocation
   severity: 'error' | 'warning' | 'info'
   category: string
   title: string

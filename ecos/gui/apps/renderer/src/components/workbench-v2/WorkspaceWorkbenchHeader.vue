@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
+import { ui } from '@/i18n/messages'
+
 import { computed, ref } from 'vue'
+import { autopilotStatusLabel, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import type { EccRuntimeOperation, WorkspaceCheckResult } from '@ecos-studio/shared'
 import type { buildWorkspaceJourney } from './workspaceJourney'
 import WorkspaceRunProgress from './WorkspaceRunProgress.vue'
@@ -32,7 +36,13 @@ const props = defineProps<{
   pdk?: string
   frequency?: number | null
   items: TelemetryItem[]
-  status?: 'running' | 'failed' | 'stopped' | 'stale' | 'awaiting_manual_macros'
+  status?:
+    | 'running'
+    | 'failed'
+    | 'stopped'
+    | 'cancelled'
+    | 'stale'
+    | 'awaiting_manual_macros'
   statusStep?: string
   statusDetail?: string
   journey?: ReturnType<typeof buildWorkspaceJourney>
@@ -42,6 +52,10 @@ const props = defineProps<{
   opening?: boolean
   issues?: WorkspaceCheckResult['checks']
   busy: boolean
+  guided?: boolean
+  activeAutopilot?: { sessionId: string; status: string } | null
+  activeTuning?: { sessionId: string; status: string; currentRound?: number } | null
+  closureRecommended?: boolean
   resumable: boolean
   rangeAvailable: boolean
   viewerAvailable: boolean
@@ -61,6 +75,7 @@ const emit = defineEmits<{
   inspectStatus: []
   diagnosis: []
   readiness: []
+  autopilot: []
   stop: []
   tune: []
   compare: []
@@ -68,11 +83,33 @@ const emit = defineEmits<{
   switchWorkspace: [id: string]
   navigate: [tab: WorkbenchTab, analysis?: AnalysisTab]
   toggleSpec: []
+  aiTools: []
 }>()
 const menu = ref<HTMLDetailsElement>()
 const menuTrigger = ref<HTMLElement>()
 const { t } = useI18n()
 const { w, label } = useWorkbenchI18n()
+const autopilotLabel = computed(() => {
+  if (props.activeAutopilot) return ui('AI 托管中')
+  if (props.status === 'running') return ui('交由 AI 接管')
+  if (props.resumable || props.status === 'failed') return ui('AI 托管')
+  return ui('AI 托管流片')
+})
+const autopilotTitle = computed(() => {
+  if (props.activeAutopilot) return ui('点击查看当前 AI 托管进度')
+  if (props.status === 'running')
+    return ui(
+      '当前有手动流程运行中：点击进入 AI 托管页面，可一键接管当前运行，不会中断或重跑',
+    )
+  if (props.resumable || props.status === 'failed')
+    return ui('进入 AI 托管页（支持从当前进度续接或全新托管）')
+  return ui('进入 AI 托管页（摸底→实现→修复→签核）')
+})
+const autopilotStatusText = computed(() =>
+  props.activeAutopilot
+    ? ui(autopilotStatusLabel(props.activeAutopilot.status as AutopilotStatus))
+    : '',
+)
 const issueSummary = computed(() => {
   const issues = props.issues ?? []
   const blockers = issues.filter((issue) => issue.status === 'blocker').length
@@ -159,7 +196,7 @@ function switchWorkspace(event: Event, selectedId?: string) {
               ? label('Awaiting Macros', '等待宏布局')
               : w(status)
           }}<template v-if="status === 'failed' && statusStep">
-            · {{ statusStep }}</template
+            · {{ stepTitleFor(statusStep) }}</template
           >
         </button>
         <button
@@ -174,6 +211,29 @@ function switchWorkspace(event: Event, selectedId?: string) {
           {{ issueSummary }}
         </button>
       </div>
+      <div
+        v-if="!guided"
+        class="workbench-ai-controls"
+        role="group"
+        :aria-label="ui('AI Autopilot')"
+      >
+        <button
+          class="wb-button wb-pill ai-autopilot-entry"
+          :class="{
+            'wb-good': !!activeAutopilot,
+            'wb-warn': !activeAutopilot && status === 'running',
+          }"
+          :title="autopilotTitle"
+          @click="emit('autopilot')"
+        >
+          <span v-if="activeAutopilot" class="ai-status-dot" aria-hidden="true" /><i
+            v-else
+            class="ri-rocket-line"
+          />
+          {{ autopilotLabel }}
+          <template v-if="activeAutopilot"> · {{ autopilotStatusText }}</template>
+        </button>
+      </div>
       <div class="workbench-command-actions">
         <template v-if="status === 'running'">
           <button class="wb-button" @click="emit('navigate', 'logs')">
@@ -184,8 +244,28 @@ function switchWorkspace(event: Event, selectedId?: string) {
           </button>
         </template>
         <button
+          type="button"
+          class="wb-button ai-tools-entry"
+          :class="{
+            'wb-good': activeTuning,
+            'wb-warn': !activeTuning && closureRecommended,
+          }"
+          @click="emit('aiTools')"
+        >
+          <span v-if="activeTuning" class="ai-status-dot" aria-hidden="true" />
+          {{ ui('AI 调参与收敛') }}
+          <template v-if="activeTuning">
+            ·
+            {{
+              activeTuning.status === 'awaiting_approval' ? ui('待批准') : ui('进行中')
+            }}
+          </template>
+          <template v-else-if="closureRecommended"> {{ ui('· 建议收敛') }}</template>
+        </button>
+        <button
           v-show="status !== 'running'"
-          class="wb-button wb-primary flow-run-start-button"
+          class="wb-button flow-run-start-button"
+          :class="{ 'wb-primary': !guided }"
           :aria-busy="status === 'running'"
           :disabled="busy"
           @click="emit('action', 'run')"
@@ -327,6 +407,27 @@ function switchWorkspace(event: Event, selectedId?: string) {
 </template>
 
 <style scoped>
+.workbench-ai-controls {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--border-color);
+}
+.ai-autopilot-entry,
+.ai-tools-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ai-status-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 22%, transparent);
+}
 .workbench-command-actions > :deep(.replay-entry) {
   min-height: 29px;
   padding: 5px 9px;

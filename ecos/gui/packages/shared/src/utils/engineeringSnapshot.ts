@@ -506,7 +506,7 @@ function normalizeArtifacts(
       // step; the field stays a required string but may be empty.
       typeof artifact.stepId !== 'string' ||
       !safeRelativePath(artifact.reference) ||
-      !['available', 'missing'].includes(String(artifact.availability))
+      (artifact.availability !== 'available' && artifact.availability !== 'missing')
     ) {
       return null
     }
@@ -522,7 +522,7 @@ function normalizeArtifacts(
 }
 
 function safeRelativePath(value: unknown): boolean {
-  if (!nonEmptyString(value) || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)) {
+  if (!nonEmptyString(value) || /^(?:[A-Za-z]:)?[\\/]/.test(value)) {
     return false
   }
   return !value.replace(/\\/g, '/').split('/').includes('..')

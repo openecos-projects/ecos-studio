@@ -2,18 +2,22 @@
   <section
     class="review-checks"
     :class="{ individual: target }"
-    aria-label="Review checks"
+    :aria-label="t('frontendReviewChecks')"
   >
-    <p v-if="running" role="status">Review in progress. Waiting for new results…</p>
-    <p v-else-if="!finished" role="status">Run RTL Review to see check results.</p>
-    <p v-else-if="loading" role="status">Reading ECC-FE check results…</p>
+    <p v-if="running" role="status">
+      {{ ui('Review in progress. Waiting for new results…') }}
+    </p>
+    <p v-else-if="!finished" role="status">
+      {{ ui('Run RTL Review to see check results.') }}
+    </p>
+    <p v-else-if="loading" role="status">{{ ui('Reading ECC-FE check results…') }}</p>
     <template v-else>
       <header v-if="!target">
-        <strong>Review checks</strong>
+        <strong>{{ t('frontendReviewChecks') }}</strong>
         <span v-if="status" :class="{ warn: status !== 'clean' }">{{ status }}</span>
-        <span v-if="!warning && props.state.toLowerCase() === 'success'" class="count"
-          >{{ passed }} of {{ rows.length }} passed</span
-        >
+        <span v-if="!warning && props.state.toLowerCase() === 'success'" class="count">{{
+          ui('{0} of {1} passed', passed, rows.length)
+        }}</span>
         <span v-if="!warning && omitted" class="omitted">· {{ omitted }}</span>
         <button
           v-if="attention.length"
@@ -22,18 +26,24 @@
           @click="focused = !focused"
         >
           <i aria-hidden="true" class="ri-filter-3-line"></i>
-          {{ focused ? 'Show all checks' : 'Needs attention · ' + attention.length }}
+          {{
+            focused
+              ? ui('Show all checks')
+              : ui('Needs attention · {0}', attention.length)
+          }}
         </button>
       </header>
       <p v-if="warning" role="alert"><i class="ri-alert-line"></i> {{ warning }}</p>
       <template v-if="target === 'clockcross'">
         <header>
           <strong>{{
-            section === 'cdc' ? 'Clock domain crossings' : 'Reset domain crossings'
+            section === 'cdc'
+              ? ui('Clock domain crossings')
+              : ui('Reset domain crossings')
           }}</strong>
         </header>
         <div class="domain-findings"><slot name="clockcross" /></div>
-        <p class="muted">Combined ClockCross result for both domains</p>
+        <p class="muted">{{ ui('Combined ClockCross result for both domains') }}</p>
       </template>
       <details
         v-for="row in visibleRows"
@@ -45,28 +55,29 @@
       >
         <summary>
           <span class="name"
-            ><i aria-hidden="true" class="ri-arrow-right-s-line"></i>{{ row.label }}</span
+            ><i aria-hidden="true" class="ri-arrow-right-s-line"></i
+            >{{ ui(row.label) }}</span
           >
           <span class="outcome" :class="row.tone">
-            <i aria-hidden="true" :class="row.icon"></i>{{ row.labelStatus }}
+            <i aria-hidden="true" :class="row.icon"></i>{{ ui(row.labelStatus) }}
           </span>
           <span v-if="row.measure" class="readings" :title="row.note">
             <span v-for="item in row.measure.readings" :key="item.label"
-              >{{ item.label }}
+              >{{ ui(item.label) }}
               <b :class="{ bad: item.negative }">{{ item.value }}</b></span
             >
             <span v-if="row.measure.activity">{{ row.measure.activity }}</span>
           </span>
           <span v-else class="explanation">
-            <span class="reason" :title="row.reason || row.note">{{ row.note }}</span>
+            <span class="reason" :title="row.reason || row.note">{{ ui(row.note) }}</span>
             <button
               v-if="row.focus"
               type="button"
               class="configure-check"
-              :aria-label="'Configure ' + row.label"
+              :aria-label="ui('Configure {0}', ui(row.label))"
               @click.stop.prevent="emit('configure', row.focus)"
             >
-              {{ row.focus === 'tools' ? 'Tools' : 'Set up' }}
+              {{ row.focus === 'tools' ? ui('Tools') : ui('Set up') }}
               <i class="ri-arrow-right-line" aria-hidden="true"></i>
             </button>
           </span>
@@ -82,7 +93,7 @@
             </div>
             <div class="legend">
               <span v-for="part in row.measure.parts" :key="part.label"
-                >{{ part.label }} <b>{{ part.value }}</b></span
+                >{{ ui(part.label) }} <b>{{ part.value }}</b></span
               >
             </div>
           </div>
@@ -92,21 +103,21 @@
           />
           <div class="facts">
             <span
-              >Tool status <b>{{ row.native || 'Unknown' }}</b></span
+              >{{ ui('Tool status') }} <b>{{ row.native || 'Unknown' }}</b></span
             >
             <span v-for="item in row.facts" :key="item.label"
-              >{{ item.label }} <b>{{ item.value }}</b></span
+              >{{ ui(item.label) }} <b>{{ item.value }}</b></span
             >
           </div>
-          <p v-if="row.guidance" class="guidance">{{ row.guidance }}</p>
-          <p v-if="row.reason" class="full-reason">{{ row.reason }}</p>
+          <p v-if="row.guidance" class="guidance">{{ ui(row.guidance) }}</p>
+          <p v-if="row.reason" class="full-reason" data-user-content>{{ row.reason }}</p>
           <slot v-if="target !== 'clockcross'" :name="row.id" />
           <details
             v-if="row.report"
             class="report"
             @toggle="toggleReport($event, row.id)"
           >
-            <summary>View check report</summary>
+            <summary>{{ ui('View check report') }}</summary>
             <pre v-if="expanded.has(row.id)">{{
               JSON.stringify(row.report, null, 2)
             }}</pre>
@@ -118,6 +129,9 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from '@/i18n'
+const { t } = useI18n()
+import { ui } from '@/i18n/messages'
 import { computed, ref, watch } from 'vue'
 import FrontendTimingCorners from './FrontendTimingCorners.vue'
 import { record, text, reviewMeasurements } from './reviewMeasurements'
@@ -203,7 +217,10 @@ function reviewGuidance(
   missingTool: string,
 ) {
   if (outcome === 'unavailable')
-    return `Open Configure → Manage tools and verify the path to ${missingTool || 'the required tool'} before running Review again.`
+    return ui(
+      'Open Configure → Manage tools and verify the path to {0} before running Review again.',
+      missingTool || ui('the required tool'),
+    )
   if (outcome === 'timeout')
     return 'The check ran out of time. Inspect the last log entry for progress or a stalled tool before retrying.'
   if (outcome === 'skipped' && /missing SDC/i.test(reason))
@@ -253,13 +270,13 @@ const rows = computed(() => {
       (hint?.focus === 'review_sdc' ? hint.note : reason) ||
       hint?.note ||
       (outcome === 'partial' && check?.blackbox_instances
-        ? 'Black boxes ' + String(check.blackbox_instances)
+        ? ui('Black boxes {0}', check.blackbox_instances)
         : '') ||
       (outcome === 'not_requested'
         ? '—'
         : facts
             .slice(0, 2)
-            .map((item) => item.label + ' ' + item.value)
+            .map((item) => ui(item.label) + ' ' + item.value)
             .join(' · ') ||
           native ||
           'No recorded result')
@@ -296,7 +313,7 @@ const omitted = computed(() =>
   ['skipped', 'not_requested']
     .flatMap((key) => {
       const n = rows.value.filter((row) => row.outcome === key).length
-      return n ? [n + (key === 'skipped' ? ' skipped' : ' not requested')] : []
+      return n ? [ui(key === 'skipped' ? '{0} skipped' : '{0} not requested', n)] : []
     })
     .join(' · '),
 )

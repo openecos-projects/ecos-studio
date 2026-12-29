@@ -1,3 +1,5 @@
+import { sanitizeDiagnosticText } from '@ecos-studio/shared'
+import { sizerOverflow } from './utilizationRescue'
 import type {
   DiagnosticConfidence,
   PersistedStepFailure,
@@ -24,6 +26,7 @@ export type FailureAction =
   | 'open_doctor'
   | 'open_checklist'
 export interface FailureDiagnosis {
+  overflowPct?: number
   confidence: DiagnosticConfidence
   inferredFromLog: boolean
   code?: string
@@ -46,7 +49,8 @@ export interface FailureDiagnosis {
   fingerprint: string
 }
 export const relevantErrorLine =
-  /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b/i
+  /\b(error|fatal|failed|failure|exception|killed|timeout|out of memory)\b|\bexec:[^\n]*\bnot found\b|command not found|cannot execute binary file|error while loading shared libraries|permission denied/i
+const replayNoiseLine = /^Replay unavailable for\b/i
 type Label = (en: string, zh: string) => string
 
 export const actionLabels = {
@@ -121,7 +125,7 @@ function guidance(
       'open_macros',
       label(
         'Save macro positions in Chip Viewer, then resume.',
-        '在 Chip Viewer 中保存宏单元位置，然后继续运行。',
+        '在版图视图中保存宏单元位置，然后继续运行。',
       ),
     ]
   switch (category) {
@@ -145,8 +149,8 @@ function guidance(
       return [
         'open_params',
         label(
-          'Lower floorplan.core_util or enlarge die area, then rerun from Pre Floorplan.',
-          '降低核心利用率 (floorplan.core_util) 或增大芯片面积，并从 Pre Floorplan 重跑。',
+          'Check cell utilization, routing bottlenecks and fixed outlines before changing the floorplan.',
+          '调整布图前请检查标准单元利用率、布线瓶颈及固定外形。',
         ),
       ]
     case 'design_data':
@@ -199,20 +203,31 @@ export function diagnoseFailure(
   },
   label: (en: string, zh: string) => string = (en) => en,
 ): FailureDiagnosis {
-  const lines = (input.logs ?? '')
+  const rawLines = (input.logs ?? '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
+  const filteredLines = rawLines.filter((line) => !replayNoiseLine.test(line))
+  const lines = filteredLines.length ? filteredLines : rawLines
   const errors = lines
     .filter(
       (line) => relevantErrorLine.test(line) || extractLogSourceLinks(line).length > 0,
     )
     .slice(-6)
   const failure = input.persistedFailure
-  const code = failure?.code ?? input.code
+  const rawCode = failure?.code ?? input.code
   const message = failure?.message ?? input.message
   const excerpt = errors.length ? errors : lines.slice(-6)
   const text = [message, input.logs].filter(Boolean).join('\n')
+  const overflowPct = sizerOverflow(
+    input.step,
+    failure,
+    [text, input.message, input.hint].join('\n'),
+  )
+  const code = overflowPct ? 'placement.area_or_density_infeasible' : rawCode
+  const facts = overflowPct
+    ? { ...failure?.facts, utilization_pct: overflowPct, limit_pct: 99 }
+    : failure?.facts
   const location =
     coordinates(failure?.facts?.file, failure?.facts?.line) ??
     failure?.evidence
@@ -228,12 +243,14 @@ export function diagnoseFailure(
       .map((line) => extractLogSourceLinks(line)[0])
       .find(Boolean) ??
     extractLogSourceLinks(text)[0]
-  const structured = Boolean(code || failure?.kind || failure?.actions?.length)
-  const category = structured
-    ? structuredCategory(code, failure?.kind)
-    : input.flowGate
-      ? 'flow_gate'
-      : logCategory(text, location)
+  const structured = Boolean(rawCode || failure?.kind || failure?.actions?.length)
+  const category = overflowPct
+    ? 'physical_capacity'
+    : structured
+      ? structuredCategory(code, failure?.kind)
+      : input.flowGate
+        ? 'flow_gate'
+        : logCategory(text, location)
   const macro =
     code === 'macro.manual_placement_required' ||
     (!structured && category === 'flow_gate' && /macro/i.test(input.step + text))
@@ -264,7 +281,7 @@ export function diagnoseFailure(
       ]
   const localized = localizeDiagnostic(
     code,
-    failure?.facts,
+    facts,
     resolvedActions,
     failure?.recovery_start_step,
     label,
@@ -305,9 +322,10 @@ export function diagnoseFailure(
     causeStep: macro ? 'macro_placement' : (failure?.cause_step ?? input.step),
     affectedSteps: failure?.affected_steps,
     blockedSteps: failure?.blocked_steps,
-    recoveryStartStep: failure?.recovery_start_step,
+    recoveryStartStep: overflowPct ? 'pre_floorplan' : failure?.recovery_start_step,
     substage: failure?.substage,
-    facts: failure?.facts,
+    facts,
+    overflowPct,
     factsChips: localized.chips.length ? localized.chips : undefined,
     actions: resolvedActions,
     location: location ?? null,
@@ -325,17 +343,19 @@ export function diagnoseFailure(
 }
 
 export function formatDiagnosisReport(diagnosis: FailureDiagnosis): string {
-  return [
-    `#${diagnosis.fingerprint} · ${diagnosis.category}`,
-    diagnosis.code,
-    diagnosis.confidence,
-    diagnosis.causeStep ?? diagnosis.step,
-    diagnosis.substage,
-    diagnosis.summary,
-    diagnosis.location && `${diagnosis.location.file}:${diagnosis.location.line}`,
-    ...diagnosis.excerpt,
-    ...diagnosis.suggestions,
-  ]
-    .filter(Boolean)
-    .join('\n')
+  return sanitizeDiagnosticText(
+    [
+      `#${diagnosis.fingerprint} · ${diagnosis.category}`,
+      diagnosis.code,
+      diagnosis.confidence,
+      diagnosis.causeStep ?? diagnosis.step,
+      diagnosis.substage,
+      diagnosis.summary,
+      diagnosis.location && `${diagnosis.location.file}:${diagnosis.location.line}`,
+      ...diagnosis.excerpt,
+      ...diagnosis.suggestions,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  )
 }

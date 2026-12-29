@@ -224,7 +224,15 @@ export async function readEmir(lookup: StepLookup): Promise<Emir> {
   const topIrHotspots = irHotspots(ir ? irReport(ir) : rows(data.top_ir_hotspots))
   const topEmHotspots = emHotspots(em ? emReport(em) : rows(data.top_em_hotspots))
   const worst = Math.max(...topIrHotspots.map((row) => row.dropPercent ?? -1))
-  const irDropRatio = finite(data.emir_ir_drop_ratio) ?? (worst >= 0 ? worst / 100 : null)
+  const vddWorstDropRatio = finite(data.emir_vdd_worst_drop_ratio)
+  const vssWorstBounceRatio = finite(data.emir_vss_worst_bounce_ratio)
+  const irDropRatio =
+    finite(data.emir_ir_drop_ratio) ??
+    (vddWorstDropRatio !== null || vssWorstBounceRatio !== null
+      ? Math.max(vddWorstDropRatio ?? 0, vssWorstBounceRatio ?? 0)
+      : worst >= 0
+        ? worst / 100
+        : null)
   const emViolationCount =
     finite(data.emir_em_violation_count) ??
     (emSummary?.evaluated ? emSummary.violations : null)
@@ -244,6 +252,8 @@ export async function readEmir(lookup: StepLookup): Promise<Emir> {
     available,
     stepId: step.id,
     irDropRatio,
+    vddWorstDropRatio,
+    vssWorstBounceRatio,
     emViolationCount,
     technologyIsSynthetic:
       data.technology_is_synthetic === true ||

@@ -327,7 +327,10 @@ describe('workspace dashboard layout', () => {
         })
         .waitFor()
       await diagnosis
-        .getByText(`Affected steps · ${dependent.name}`, { exact: true })
+        .getByText(
+          `Affected steps · ${dependent.name === 'pre_floorplan' ? 'Pre-floorplan' : dependent.name}`,
+          { exact: true },
+        )
         .waitFor()
     } finally {
       await writeFile(path, original)

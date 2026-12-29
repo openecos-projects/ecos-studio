@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import {
   buildPpaRecipes,
@@ -87,7 +88,7 @@ const selected = computed(
             <tr v-for="change in selected.changes" :key="change.key">
               <th scope="row">{{ change.key }}</th>
               <td>{{ change.current }} → {{ change.proposed }}</td>
-              <td>{{ change.earliestAffectedStep }}</td>
+              <td>{{ stepTitleFor(change.earliestAffectedStep) }}</td>
             </tr>
           </tbody>
         </table>

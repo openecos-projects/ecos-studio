@@ -50,6 +50,8 @@ const emit = defineEmits<{
 
 <style scoped>
 .manager-sidebar {
+  position: sticky;
+  top: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -58,9 +60,8 @@ const emit = defineEmits<{
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bg-primary) 78%, transparent);
+  border-radius: 10px;
+  background: var(--bg-secondary);
 }
 
 .resource-nav {
@@ -161,8 +162,9 @@ const emit = defineEmits<{
   font-weight: 700;
 }
 
-@media (max-width: 1240px) {
+@media (max-width: 960px) {
   .manager-sidebar {
+    position: static;
     flex: 0 0 auto;
     flex-direction: column;
     gap: 12px;

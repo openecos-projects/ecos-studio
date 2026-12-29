@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { useI18n } from '@/i18n'
-import { fixture, trendsFixture } from './analysis/analysisFixtures'
+import type { QualityAnalysisResult } from '@ecos-studio/shared'
+import {
+  qualityReportFixture,
+  qualityTuningFixture,
+} from '../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
+import { comparisonFixture, fixture, trendsFixture } from './analysis/analysisFixtures'
 import type { AnalysisTab } from './workbenchNavigation'
 import { exportCsv } from './workbenchExport'
 import EngineeringAnalysisHub from './EngineeringAnalysisHub.vue'
@@ -49,6 +54,8 @@ it('marks only measured statuses in both languages', async () => {
   snapshot.power.emir.available = false
   snapshot.power.power.groups[0].percent = 20
   const wrapper = render('overview', snapshot)
+  const initial = wrapper.text()
+  expect(initial).not.toMatch(/\p{Script=Han}/u)
   const tabs = wrapper.findAll('nav button')
   expect(tabs.map((t) => t.text())).toEqual([
     'Overview',
@@ -57,6 +64,7 @@ it('marks only measured statuses in both languages', async () => {
     'Verification',
     'Power & Integrity',
     'Convergence & Compute',
+    'Tuning Advisor',
   ])
   for (const [index, tone] of ['bad', 'bad', 'warn', 'bad', 'good'].entries()) {
     expect(tabs[index].get('.status-dot').classes()).toContain('wb-' + tone)
@@ -68,13 +76,32 @@ it('marks only measured statuses in both languages', async () => {
   setLocale('zh-CN')
   await nextTick()
   expect(tabs.map((t) => t.text())).toEqual([
-    '收敛总览',
+    '总览',
     '时序与时钟',
     '物理与布线',
-    '物理验证',
+    '验证',
     '功耗与完整性',
     '收敛与算力',
+    '调参建议',
   ])
+  setLocale('en')
+  await nextTick()
+  expect(wrapper.text()).toBe(initial)
+})
+
+it('routes the existing QoR card to the tuning advisor without changing the score or fetching a report eagerly', async () => {
+  const read = vi.fn()
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
+  const view = render('overview')
+  await view.setProps({
+    workspacePath: '/project/active',
+    comparison: comparisonFixture(),
+  })
+  expect(view.text()).toContain('QoR Score · 72')
+  await view.get('.ea-view header button').trigger('click')
+  expect(view.emitted('tab')).toEqual([['quality']])
+  expect(view.emitted('open-params-step')).toBeUndefined()
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('requests a retry after errors and forwards step actions', async () => {
@@ -112,4 +139,82 @@ it('exports database and resource data without engineering reports', async () =>
     'database-trends.csv',
     'step-resources.csv',
   ])
+})
+
+it('requests the tuning advisor only on demand and discards inactive workspace results', async () => {
+  const first = Promise.withResolvers<QualityAnalysisResult>()
+  const q = qualityReportFixture('active', 8)
+  q.evidence.physical.drc = {
+    ...q.evidence.physical.drc,
+    total: 1,
+    detail: 'summary',
+    groups: [{ rule: 'spacing', layer: 'M6', count: 1, relatedCount: null }],
+  }
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValue({ ok: true, report: q })
+  const focusTarget = vi.fn()
+  vi.stubGlobal('ecosDesktop', {
+    backendWorkspace: { readQualityAnalysis: read },
+    chipViewer: { focusTarget },
+  })
+  const view = render('overview')
+  await view.setProps({ workspacePath: '/project/other', revision: 3 })
+  expect(read).not.toHaveBeenCalled()
+  await view.setProps({ tab: 'quality' })
+  await vi.waitFor(
+    () =>
+      expect(read).toHaveBeenCalledExactlyOnceWith({
+        workspacePath: '/project/other',
+        query: { expectedRevision: 3 },
+      }),
+    { timeout: 5000 },
+  )
+  await view.setProps({ workspacePath: '/project/active', revision: 8 })
+  await flushPromises()
+  expect(read).toHaveBeenLastCalledWith({
+    workspacePath: '/project/active',
+    query: { expectedRevision: 8 },
+  })
+  first.resolve({ ok: true, report: qualityReportFixture('inactive', 3) })
+  await flushPromises()
+  expect(view.text()).not.toContain('inactive')
+  await view.get('[data-action=compare]').trigger('click')
+  expect(view.emitted('open-project-compare')).toEqual([[]])
+  expect(focusTarget).not.toHaveBeenCalled()
+})
+
+it('keeps the engineering overview accessible with an older desktop bridge', async () => {
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: {} })
+  const view = render('quality')
+  await vi.waitFor(
+    () => expect(view.get('[role=alert]').text()).toContain('does not support'),
+    { timeout: 5000 },
+  )
+  await view.get('[role=alert] button').trigger('click')
+  expect(view.emitted('tab')).toEqual([['overview']])
+})
+
+it('forwards advisor navigation, edits and explicit trial actions to the workspace', async () => {
+  const report = qualityTuningFixture()
+  const read = vi.fn().mockResolvedValue({ ok: true, report })
+  vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
+  const view = render('overview')
+  await view.setProps({
+    tab: 'quality',
+    workspacePath: '/project/ws_current',
+    canFork: () => true,
+  })
+  await vi.waitFor(() => expect(view.find('.qt-suggestion').exists()).toBe(true))
+  const [, edit, fork] = view.findAll('.qt-suggestion button')
+  await edit.trigger('click')
+  await fork.trigger('click')
+  expect(view.emitted('open-params-step')).toEqual([['timing_opt']])
+  expect(view.emitted('fork-suggestion')).toEqual([
+    [{ key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }],
+  ])
+  expect(read).toHaveBeenCalledTimes(1)
+  await view.setProps({ canFork: () => false })
+  expect(view.findAll('.qt-suggestion button')).toHaveLength(2)
 })

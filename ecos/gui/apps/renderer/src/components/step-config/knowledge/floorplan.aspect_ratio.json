@@ -2,7 +2,9 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "floorplan.aspect_ratio",
   "tool": {
-    "name": "ECC-Floorplan"
+    "name": "ECC-Floorplan",
+    "revision": "ecc.agent.floorplan_parameter_observer.v2",
+    "source_sha256": "sha256:d00195368831c4fc319e44fa851006978cadb71515e4d9e4f90814141e9acd76"
   },
   "stage": "postFloorplan",
   "surface": {
@@ -19,9 +21,7 @@
     "exclusive_maximum": false,
     "reference_values": [0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.33, 1.5, 2, 3, 4, 5]
   },
-  "write_mapping": {
-    "kind": "identity"
-  },
+  "write_mapping": { "kind": "identity" },
   "consumers": [
     {
       "consumer_id": "ifp.die_builder.die_aspect_ratio",
@@ -32,6 +32,14 @@
   ],
   "runtime_probe_ids": ["floorplan.dimension_solver"],
   "source_spans": [
+    {
+      "span_id": "ifp.floorplan.runtime_report",
+      "role": "runtime_report_producer",
+      "file": "ecc/agent/data/floorplan_parameter_observer.py",
+      "start": 1,
+      "end": 113,
+      "sha256": "sha256:d00195368831c4fc319e44fa851006978cadb71515e4d9e4f90814141e9acd76"
+    },
     {
       "span_id": "ifp.die_builder.config",
       "role": "native_normalization",
@@ -67,9 +75,7 @@
       }
     ]
   },
-  "review": {
-    "status": "source-audited"
-  },
+  "review": { "status": "source-audited" },
   "effectiveness_conditions": [
     {
       "kind": "dimension_solver",
