@@ -4,6 +4,8 @@ import { basename, join } from 'node:path'
 import type { EccRuntimeOperation } from '@ecos-studio/shared'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
 import { prepareDesign, type E2EDesign } from './support/design'
+import { validateConcurrencySteps } from './support/concurrencySteps'
+import { readFlowSteps } from './support/flow'
 import { createMilestoneShots } from './support/screenshots'
 import {
   cancelFlow,
@@ -105,6 +107,14 @@ describe('product e2e: concurrent workspace flows', () => {
   ] as const)(
     '$description',
     async ({ scenario }) => {
+      const startAfterStep =
+        scenario === 'finish-both'
+          ? process.env.ECOS_E2E_CONCURRENCY_START_AFTER_STEP?.trim() || undefined
+          : undefined
+      const throughStep =
+        scenario === 'finish-both'
+          ? process.env.ECOS_E2E_CONCURRENCY_THROUGH_STEP?.trim() || undefined
+          : undefined
       const { page } = launched!
       const workspaces: WorkspaceJourney[] = []
       const operations: EccRuntimeOperation[] = []
@@ -114,6 +124,7 @@ describe('product e2e: concurrent workspace flows', () => {
             ...design,
             projectId,
             pdkInstallationId,
+            ...(throughStep ? { throughStepId: throughStep } : {}),
             workspaceName: `${scenario}-${suffix}`,
           })
           workspaces.push(workspace)
@@ -125,10 +136,20 @@ describe('product e2e: concurrent workspace flows', () => {
           }
         }
 
+        if (scenario === 'finish-both') {
+          for (const workspace of workspaces) {
+            const steps = await readFlowSteps(workspace.workspaceDir)
+            validateConcurrencySteps(
+              steps.map((step) => step.name),
+              startAfterStep,
+              throughStep,
+            )
+          }
+        }
+
         if (scenario !== 'simultaneous-start') {
           for (const workspace of workspaces) {
-            const startAfterStep = process.env.ECOS_E2E_CONCURRENCY_START_AFTER_STEP
-            if (scenario === 'finish-both' && operations.length === 1 && startAfterStep) {
+            if (operations.length === 1 && startAfterStep) {
               await vi.waitUntil(
                 async () => {
                   const projection = await page.evaluate(() =>
@@ -324,6 +345,12 @@ describe('product e2e: concurrent workspace flows', () => {
             ? ['succeeded', 'succeeded']
             : ['cancelled', 'cancelled'],
         )
+        if (throughStep) {
+          for (const workspace of workspaces) {
+            const steps = await readFlowSteps(workspace.workspaceDir)
+            expect(steps.find((step) => step.name === throughStep)?.state).toBe('Success')
+          }
+        }
         const logs = await Promise.all(
           operations.map((operation, index) =>
             readOperationLog(page, workspaces[index], operation.operationId),

@@ -233,7 +233,7 @@ class SizerPackagingTests(unittest.TestCase):
                     self.assertEqual(result.returncode == 0, probe != "broken", result.stderr)
 
 
-class SizerRevisionTests(unittest.TestCase):
+class PackagingFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -241,8 +241,6 @@ class SizerRevisionTests(unittest.TestCase):
         self.script = self.root / ".github/scripts/build-binaries.sh"
         self.script.parent.mkdir(parents=True)
         shutil.copy(Path(__file__).parents[1] / "build-binaries.sh", self.script)
-        self.revision = self.root / "ecc/.github/revision.toml"
-        self.revision.parent.mkdir(parents=True)
         self.env = dict(
             os.environ,
             CHIPCOMPILER_ECC_SIZER_ROOT="",
@@ -253,6 +251,22 @@ class SizerRevisionTests(unittest.TestCase):
         node = self.root / "node"
         node.write_text("#!/bin/sh\nexit 0\n")
         node.chmod(0o755)
+
+    def make_runtime(self):
+        source = self.root / "source"
+        for name in ("bin/Sizer", "libexec/Sizer", "lib/ld-linux-x86-64.so.2", "src/sizer_os.tcl"):
+            path = source / name
+            path.parent.mkdir(parents=True)
+            path.write_text('#!/bin/bash\n[[ "$*" == "-env /dev/null --help" ]]\n')
+            path.chmod(0o755)
+        return source
+
+
+class SizerRevisionTests(PackagingFixture):
+    def setUp(self):
+        super().setUp()
+        self.revision = self.root / "ecc/.github/revision.toml"
+        self.revision.parent.mkdir(parents=True)
         self.gh = self.root / "gh"
         self.gh.write_text(
             '#!/bin/bash\nset -eu\necho "$*" >> gh.log\n'
@@ -283,15 +297,6 @@ class SizerRevisionTests(unittest.TestCase):
         self.revision.write_text(
             "[sizer]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items())
         )
-
-    def make_runtime(self):
-        source = self.root / "source"
-        for name in ("bin/Sizer", "libexec/Sizer", "lib/ld-linux-x86-64.so.2", "src/sizer_os.tcl"):
-            path = source / name
-            path.parent.mkdir(parents=True)
-            path.write_text('#!/bin/bash\n[[ "$*" == "-env /dev/null --help" ]]\n')
-            path.chmod(0o755)
-        return source
 
     def test_download_uses_revision_and_stages_verified_runtime(self):
         archive = self.root / "runtime.tar.gz"
@@ -361,3 +366,73 @@ class SizerRevisionTests(unittest.TestCase):
         sizer_section = script.split("prepare_sizer_runtime()", 1)[1].split("stage_sizer_runtime()", 1)[0]
         self.assertNotIn("branch=main", sizer_section)
         self.assertNotIn("/actions/workflows/", sizer_section)
+
+
+class ChipViewerPackagingTests(PackagingFixture):
+    def setUp(self):
+        super().setUp()
+        self.viewer = self.root / "prebuilt viewer"
+        self.target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native"
+        (self.root / "ecos/chip-viewer").mkdir(parents=True)
+        (self.root / "ecos/scripts").mkdir()
+        (self.root / "ecos/scripts/stage-ecos-agent.sh").write_text("exit 0\n")
+        ecosup = self.root / "ecosup"
+        ecosup.write_text('#!/bin/sh\ntest "$*" = "--version"\n')
+        ecosup.chmod(0o755)
+        cargo = self.root / "cargo"
+        cargo.write_text("""#!/bin/sh
+set -eu
+echo "$*" > cargo.log
+mkdir -p target/release
+echo compiled > target/release/chip-viewer-native
+chmod +x target/release/chip-viewer-native
+""")
+        cargo.chmod(0o755)
+        self.cargo_log = self.root / "ecos/chip-viewer/cargo.log"
+        self.env.pop("PREBUILT_CHIP_VIEWER_BIN", None)
+        self.env.update(ECOSUP_BIN=str(ecosup), CHIPCOMPILER_ECC_SIZER_ROOT=str(self.make_runtime()))
+
+    def stage(self, **overrides):
+        return subprocess.run(
+            ["bash", self.script], cwd=self.root, env={**self.env, **overrides},
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def test_prebuilt_viewer_skips_cargo_and_installs_executable(self):
+        self.viewer.write_text("prebuilt")
+        self.viewer.chmod(0o700)
+        result = self.stage(PREBUILT_CHIP_VIEWER_BIN=self.viewer.name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.cargo_log.exists())
+        self.assertEqual(self.target.read_bytes(), self.viewer.read_bytes())
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
+
+    def test_reuses_prebuilt_viewer_from_resources_before_cleanup(self):
+        payload = b"#!/bin/sh\necho existing-viewer\n"
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(payload)
+        self.target.chmod(0o700)
+        tmp = self.root / "tmp"
+        tmp.mkdir()
+        result = self.stage(PREBUILT_CHIP_VIEWER_BIN=str(self.target), TMPDIR=str(tmp))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.cargo_log.exists())
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_invalid_prebuilt_viewer_never_falls_back_to_cargo(self):
+        self.viewer.write_text("not executable")
+        for path in ("", "missing", self.root, self.viewer):
+            with self.subTest(path=path):
+                result = self.stage(PREBUILT_CHIP_VIEWER_BIN=str(path))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("PREBUILT_CHIP_VIEWER_BIN", result.stderr)
+                self.assertFalse(self.cargo_log.exists())
+                self.assertFalse(self.target.exists())
+
+    def test_unset_override_builds_from_source(self):
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.cargo_log.read_text().strip(), "build --release -p chip-viewer-native")
+        self.assertEqual(self.target.read_text(), "compiled\n")

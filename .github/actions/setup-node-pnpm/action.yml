@@ -10,6 +10,14 @@ inputs:
     description: pnpm version to install.
     required: false
     default: 11.0.9
+  cache:
+    description: Cache the pnpm store.
+    required: false
+    default: 'true'
+  cache-dependency-path:
+    description: Workspace lockfile used for the pnpm store cache key.
+    required: false
+    default: ecos/gui/pnpm-lock.yaml
 
 runs:
   using: composite
@@ -23,3 +31,20 @@ runs:
       uses: pnpm/action-setup@v4
       with:
         version: ${{ inputs.pnpm-version }}
+
+    - name: Locate pnpm Store
+      if: ${{ inputs.cache == 'true' }}
+      id: store
+      shell: bash
+      working-directory: ecos/gui
+      run: |
+        store="$(pnpm store path --silent | tr -d '\r')"
+        echo "path=$store" >> "$GITHUB_OUTPUT"
+
+    - name: Cache pnpm Store
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: ${{ runner.os }}-pnpm-store-${{ hashFiles(inputs.cache-dependency-path) }}
+        restore-keys: ${{ runner.os }}-pnpm-store-

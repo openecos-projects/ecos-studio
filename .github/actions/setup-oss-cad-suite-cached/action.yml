@@ -1,0 +1,40 @@
+name: Setup Cached OSS CAD Suite
+description: Restore or install the OSS CAD Suite release validated by ECC.
+
+inputs:
+  version:
+    description: Pinned OSS CAD Suite release.
+    required: true
+  github-token:
+    description: Token for downloading the release.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Cache OSS CAD Suite
+      id: suite
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/oss-cad-suite
+        key: oss-cad-suite-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
+
+    - name: Install OSS CAD Suite
+      if: ${{ steps.suite.outputs.cache-hit != 'true' }}
+      uses: YosysHQ/setup-oss-cad-suite@v4
+      with:
+        version: ${{ inputs.version }}
+        github-token: ${{ inputs.github-token }}
+
+    - name: Add Cached Tools to PATH
+      if: ${{ steps.suite.outputs.cache-hit == 'true' }}
+      shell: bash
+      run: echo "$RUNNER_TEMP/oss-cad-suite/bin" >> "$GITHUB_PATH"
+
+    - name: Verify OSS CAD Suite for ECC
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(command -v yosys)" = "$RUNNER_TEMP/oss-cad-suite/bin/yosys"
+        yosys -V
+        echo "CHIPCOMPILER_OSS_CAD_DIR=$RUNNER_TEMP/oss-cad-suite" >> "$GITHUB_ENV"
