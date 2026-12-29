@@ -527,6 +527,23 @@ fn limits(max_candidates: usize) -> QueryPrefixLimits {
     }
 }
 
+fn write_empty_flat_shapes(dir: &Path, next_shape_id: ShapeId) {
+    use GeometryFileKind::*;
+    write(
+        &dir.join("meta.bin"),
+        Meta,
+        &[GeometryMetaRecord {
+            next_shape_id,
+            ..Default::default()
+        }],
+    );
+    write::<ShapeRecord>(&dir.join("shapes.bin"), Shapes, &[]);
+    write::<OwnerRef>(&dir.join("owners.bin"), Owners, &[]);
+    write::<GeometrySidMapRecord>(&dir.join("sidmap.bin"), SidMap, &[]);
+    write::<u8>(&dir.join("names.bin"), Names, &[]);
+    write::<GeometryNameRecord>(&dir.join("name_index.bin"), NameIndex, &[]);
+}
+
 fn distributed_placements(run: impl FnOnce(&ChipViewDb)) {
     use GeometryFileKind::*;
     const N: u64 = 1005;
@@ -535,19 +552,7 @@ fn distributed_placements(run: impl FnOnce(&ChipViewDb)) {
         N,
         2,
         |dir| {
-            write(
-                &dir.join("meta.bin"),
-                Meta,
-                &[GeometryMetaRecord {
-                    next_shape_id: 3 * N + 2,
-                    ..Default::default()
-                }],
-            );
-            write::<ShapeRecord>(&dir.join("shapes.bin"), Shapes, &[]);
-            write::<OwnerRef>(&dir.join("owners.bin"), Owners, &[]);
-            write::<GeometrySidMapRecord>(&dir.join("sidmap.bin"), SidMap, &[]);
-            write::<u8>(&dir.join("names.bin"), Names, &[]);
-            write::<GeometryNameRecord>(&dir.join("name_index.bin"), NameIndex, &[]);
+            write_empty_flat_shapes(dir, 3 * N + 2);
             let local = rect(0, 0, 5, 5);
             let masters = [0, 1].map(|id| MasterGeomRecord {
                 master_id: id,
@@ -638,6 +643,81 @@ fn distributed_placements(run: impl FnOnce(&ChipViewDb)) {
 }
 
 #[test]
+fn one_part_previews_distribute_pins_and_obs_across_list_and_tree_masters() {
+    use GeometryFileKind::*;
+    // Stride five: using the placement index instead of its sample ordinal
+    // would still pick the first pin of every five-rectangle master.
+    const BUDGET: usize = 820;
+    const N: u64 = (BUDGET as u64 - 1) * 5 + 1;
+    const WIDTH: i32 = N as i32 * 10;
+    for rect_count in [5, 205] {
+        snapshot_fixture(
+            0,
+            N,
+            1,
+            |dir| {
+                write_empty_flat_shapes(dir, N + 2);
+                let master = MasterGeomRecord {
+                    width: 5,
+                    height: rect_count as i32,
+                    rect_count,
+                    pin_rect_count: 2,
+                    layer_mask_low: 2,
+                    ..Default::default()
+                };
+                let rects: Vec<_> = (0..master.height)
+                    .map(|y| MasterLocalRectRecord {
+                        layer_id: 1,
+                        kind: u8::from(y >= 2),
+                        local_rect: rect(0, y, 5, y + 1),
+                        ..Default::default()
+                    })
+                    .collect();
+                let instances: Vec<_> = (0..N)
+                    .map(|i| {
+                        let x = i as i32 * 10;
+                        InstanceRecord {
+                            shape_id: i + 2,
+                            x,
+                            y: 200,
+                            bbox: rect(x, 200, x + 5, 200 + master.height),
+                            ..Default::default()
+                        }
+                    })
+                    .collect();
+                write(&dir.join("masters.bin"), MasterGeomTable, &[master]);
+                write(&dir.join("rects.bin"), MasterGeomRects, &rects);
+                write(&dir.join("instances.bin"), Instances, &instances);
+                ""
+            },
+            |db| {
+                // Stay above the fixture's default via on M1.
+                let world = rect(0, 200, WIDTH, 200 + rect_count as i32);
+                for warm in [false, true] {
+                    if warm {
+                        db.prewarm_layer_spatial_index(1);
+                    }
+                    let hits = db.query_layer_primitives_sample(1, world, FullDetail, BUDGET);
+                    assert_eq!(db.is_layer_spatial_ready(1), warm);
+                    assert_eq!(hits.len(), BUDGET);
+                    for quarter in 0..4 {
+                        for kind in [OwnerType::InstancePinPortShape, OwnerType::Obs] {
+                            let found = hits.iter().any(|p| {
+                                p.owner_type == kind && p.bbox.lx / (WIDTH / 4) == quarter
+                            });
+                            assert!(
+                                found,
+                                "missing {kind:?} in quarter {quarter}, {rect_count} rows, warm={warm}"
+                            );
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[test]
 fn placement_preview_keeps_cold_layer_trees_lazy() {
     distributed_placements(|db| {
         let cell = rect(10000, 0, 10005, 5);
@@ -720,6 +800,12 @@ fn full_layer_preview_strides_across_warm_cells_and_all_route_sources() {
                 .collect();
             assert_eq!(xs.len(), count, "{kind:?}");
             assert_eq!((xs[0], xs[count - 1]), (0, 10040));
+        }
+        for part in 0..4 {
+            assert!(warm.iter().any(|p| matches!(
+                p.primitive,
+                PrimitiveRef::ViaPart { local_rect_idx, .. } if local_rect_idx == part
+            )));
         }
         for n in 0..=3 {
             assert_eq!(

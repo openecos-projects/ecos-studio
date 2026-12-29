@@ -81,7 +81,9 @@ impl<'a> PlacementQuery<'a> {
                 source.query(bbox, |i| index.instances.bounds(snapshot, i))
             })
             .flat_map(move |i| {
-                let (_, parts) = index.instances.parts(snapshot, layer, bbox, mode, i, true);
+                let (_, parts) = index
+                    .instances
+                    .parts(snapshot, layer, bbox, mode, (i, 0), true);
                 probes(parts)
             });
         let vias = vias
@@ -89,7 +91,7 @@ impl<'a> PlacementQuery<'a> {
             .flat_map(move |(source, _)| {
                 source.query(bbox, |i| ViaSpatialIndex::bounds(snapshot, i))
             })
-            .flat_map(move |i| index.vias.parts(snapshot, layer, i).1.map(Some));
+            .flat_map(move |i| index.vias.parts(snapshot, layer, (i, 0)).1.map(Some));
         wires
             .take(limit)
             .chain(instances.take(limit))
@@ -125,14 +127,14 @@ impl<'a> PlacementQuery<'a> {
             }
             _ => (cells, 0),
         };
-        let instances = sample(cells, bbox, cell_budget - halo_budget, move |i| {
+        let instances = sample(cells, bbox, cell_budget - halo_budget, move |placement| {
             index
                 .instances
-                .parts(snapshot, layer, bbox, mode, i, halo_budget == 0)
+                .parts(snapshot, layer, bbox, mode, placement, halo_budget == 0)
         });
         let halos = stride(halos.len(), halo_budget).map(|i| PrimitiveRef::InstanceHalo(halos[i]));
-        let vias = sample(vias, bbox, via_budget, move |i| {
-            index.vias.parts(snapshot, layer, i)
+        let vias = sample(vias, bbox, via_budget, move |placement| {
+            index.vias.parts(snapshot, layer, placement)
         });
         wires.chain(instances).chain(halos).chain(vias)
     }
@@ -142,7 +144,7 @@ fn sample<'a, I: Iterator<Item = PrimitiveRef> + 'a>(
     source: Option<(Source<'a>, usize)>,
     bbox: Rect32,
     budget: usize,
-    parts: impl Fn(usize) -> (usize, I) + 'a,
+    parts: impl Fn((usize, usize)) -> (usize, I) + 'a,
 ) -> impl Iterator<Item = PrimitiveRef> + 'a {
     source
         .map(move |(source, count)| {
@@ -154,7 +156,10 @@ fn sample<'a, I: Iterator<Item = PrimitiveRef> + 'a>(
             let len = source.len();
             let mut remainder = 0_u128;
             spatial_sample(tree, bbox, len, budget, move |i| source.index(i))
-                .map(parts)
+                // Rotate by sample ordinal, not the strided index: a one-part
+                // quota must not always select a template's leading pin.
+                .enumerate()
+                .map(move |(ordinal, i)| parts((i, ordinal)))
                 .flat_map(move |(n, refs)| {
                     // On a directory walk reserve one part per selected placement.
                     // Spread the rest over the extra parts, carrying fractional shares

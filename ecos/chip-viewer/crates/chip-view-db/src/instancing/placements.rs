@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use chipgeom_format::{transform_instance_rect, InstanceRecord, LayerId, MasterGeomRecord, Rect32};
 use chipgeom_reader::GeometrySnapshot;
+use rstar::Envelope;
 
 use super::{entry, master_rects, via_rects, Instancing, Tree};
 use crate::{
@@ -103,30 +104,43 @@ impl<'a> Source<'a> {
     }
 }
 
+fn rotated_rows(rows: &[u32], offset: usize) -> impl Iterator<Item = u32> + '_ {
+    let (head, tail) = rows.split_at(offset % rows.len().max(1));
+    tail.iter().chain(head).copied()
+}
+
 enum MasterLayerRects {
     List(Vec<u32>),
-    Tree(Tree),
+    Tree { tree: Tree, rows: Box<[u32]> },
 }
 
 impl MasterLayerRects {
     fn len(&self) -> usize {
         match self {
             Self::List(rows) => rows.len(),
-            Self::Tree(tree) => tree.size(),
+            Self::Tree { rows, .. } => rows.len(),
         }
     }
 
-    fn query(&self, local: impl FnOnce() -> Rect32) -> impl Iterator<Item = u32> + '_ {
+    fn query(
+        &self,
+        offset: usize,
+        local: impl FnOnce() -> Rect32,
+    ) -> impl Iterator<Item = u32> + '_ {
         let (rows, tree): (&[u32], _) = match self {
             Self::List(rows) => (rows, None),
-            Self::Tree(tree) => (
-                &[],
-                Some(tree.locate_in_envelope_intersecting(rect_envelope(local()))),
-            ),
+            Self::Tree { tree, rows } => {
+                let viewport = rect_envelope(local());
+                // Keep exact and clipped queries on the tree; a fully visible
+                // layer can start at any row without walking skipped hits.
+                if offset != 0 && viewport.contains_envelope(&tree.root().envelope()) {
+                    (rows, None)
+                } else {
+                    (&[], Some(tree.locate_in_envelope_intersecting(viewport)))
+                }
+            }
         };
-        rows.iter()
-            .copied()
-            .chain(tree.into_iter().flatten().map(|hit| hit.index as u32))
+        rotated_rows(rows, offset).chain(tree.into_iter().flatten().map(|hit| hit.index as u32))
     }
 }
 
@@ -151,11 +165,15 @@ impl MasterIndexEntry {
                 let group = if rows.len() <= LINEAR_RECT_LIMIT {
                     MasterLayerRects::List(rows)
                 } else {
-                    MasterLayerRects::Tree(Tree::bulk_load(
-                        rows.into_iter()
-                            .map(|i| entry(i as usize, rects[i as usize].local_rect))
+                    let tree = Tree::bulk_load(
+                        rows.iter()
+                            .map(|&i| entry(i as usize, rects[i as usize].local_rect))
                             .collect(),
-                    ))
+                    );
+                    MasterLayerRects::Tree {
+                        tree,
+                        rows: rows.into_boxed_slice(),
+                    }
                 };
                 (layer, group)
             })
@@ -290,7 +308,7 @@ impl InstanceSpatialIndex {
         layer: LayerId,
         bbox: Rect32,
         mode: PrimitiveDetailMode,
-        i: usize,
+        (i, offset): (usize, usize),
         include_halo: bool,
     ) -> (usize, impl Iterator<Item = PrimitiveRef> + 'a) {
         let inst = &s.instances()[i];
@@ -309,7 +327,9 @@ impl InstanceSpatialIndex {
         let details = rows
             .into_iter()
             .flat_map(move |rows| {
-                rows.query(move || local_viewport(bbox, inst, &s.master_geometries()[id]))
+                rows.query(offset, move || {
+                    local_viewport(bbox, inst, &s.master_geometries()[id])
+                })
             })
             .map(move |local_rect_idx| PrimitiveRef::InstanceDetail {
                 inst_idx,
@@ -362,7 +382,9 @@ impl Instancing {
             for rows in m.by_layer.values() {
                 bytes += match rows {
                     MasterLayerRects::List(v) => v.capacity() * size_of::<u32>(),
-                    MasterLayerRects::Tree(tree) => tree_storage_bytes(tree.root()),
+                    MasterLayerRects::Tree { tree, rows } => {
+                        tree_storage_bytes(tree.root()) + size_of_val(rows.as_ref())
+                    }
                 };
             }
         }
@@ -422,16 +444,14 @@ impl ViaSpatialIndex {
         &self,
         s: &GeometrySnapshot,
         layer: LayerId,
-        i: usize,
+        (i, offset): (usize, usize),
     ) -> (usize, impl Iterator<Item = PrimitiveRef> + '_) {
         let id = s.via_instances()[i].via_master_id as usize;
         let rows = &self.masters[id][&layer];
-        let parts = rows
-            .iter()
-            .map(move |&local_rect_idx| PrimitiveRef::ViaPart {
-                via_idx: i as u32,
-                local_rect_idx,
-            });
+        let parts = rotated_rows(rows, offset).map(move |local_rect_idx| PrimitiveRef::ViaPart {
+            via_idx: i as u32,
+            local_rect_idx,
+        });
         (rows.len(), parts)
     }
 }
