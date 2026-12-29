@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { CliInstallState, VersionInfo } from '@ecos-studio/shared'
+import {
+  EXPECTED_ECC_BUNDLE_VERSION,
+  type CliInstallState,
+  type VersionInfo,
+} from '@ecos-studio/shared'
 import { aboutVersionRows, buildAboutVersionText } from './aboutDialogVersions'
 
 const versions: VersionInfo = {
@@ -66,7 +70,9 @@ describe('aboutDialogVersions', () => {
   it('uses the bundled expected version when installer status is unavailable', () => {
     const rows = aboutVersionRows({ versions })
 
-    expect(rows.find((row) => row.key === 'expectedEcc')?.version).toBe('0.1.0-alpha.12')
+    expect(rows.find((row) => row.key === 'expectedEcc')?.version).toBe(
+      EXPECTED_ECC_BUNDLE_VERSION,
+    )
   })
 
   it('copies the same rows shown in the dialog', () => {

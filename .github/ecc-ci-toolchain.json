@@ -4,29 +4,28 @@
   "kepler_sha": "92759a6cbf58aafb4905de099c862698b2d686fc",
   "kepler_archive": "kepler-formal-0.5.0-nightly.20260929-linux-x86_64.tar.gz",
   "kepler_sha256": "1e8ed98e1a635bc21497b63a89cf96410a7a5489d016ea29e7da69c96d9673ae",
-  "designs_sha": "21c13c2c9912a3776c1768344a69e9b9009de10b",
-  "ecc_sha": "10417ea960368e86b74cf16ac10ab309541d117e",
-  "ecc_run_head_sha": "c96c2c8bf90158909fbf45f1c38e476528d8e7dc",
-  "ecc_run_id": "50263084993",
-  "ecc_job_id": 155042305841,
+  "designs_sha": "025e517955cbfa40f339fd30f65d180085cbfaf5",
+  "ecc_sha": "24aae673ba443f06845b69a9728f321d5b592719",
+  "ecc_run_id": "52429161133",
+  "ecc_job_id": 162188894411,
   "artifacts": {
     "ecc-cli-linux-x86_64": {
-      "id": 17213094258,
+      "id": 18106800867,
       "name": "ecc-cli-linux-x86_64",
-      "digest": "sha256:be69bfe2a2e809cbae19b99647f50c28092a33c255578d94e1989a57a25550ae",
-      "size_in_bytes": 525800055
+      "digest": "sha256:80cc3fb0ae1be3e17d0ca1c8d4b3f61b4f60296934577a15b93c94f013a8d632",
+      "size_in_bytes": 530710614
     },
     "icsprout55-pdk": {
-      "id": 17213122393,
+      "id": 18106861539,
       "name": "icsprout55-pdk",
-      "digest": "sha256:71889c1520193e0bb68dad84b13d2c35c38a2b5e176342f54de6f0b3a154d139",
-      "size_in_bytes": 571975687
+      "digest": "sha256:04ca9a1b71f48f4147f36f6941669d8569dc3fe4f708c64c8d4403f2ecdcae1b",
+      "size_in_bytes": 606511556
     },
     "ecc-sizer": {
-      "id": 17212392764,
+      "id": 18106995071,
       "name": "ecc-sizer",
-      "digest": "sha256:e3de7161c8b913a838d2eee6818cf30b4df4d79adca5f9c1e5314d3bdcef143e",
-      "size_in_bytes": 85419316
+      "digest": "sha256:b33454cf01f067cc17164a7fa7d6cd7c860b5a6dee002c86f8b2ac8f252c5f66",
+      "size_in_bytes": 85454364
     }
   },
   "kepler_asset": {

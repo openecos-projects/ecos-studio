@@ -256,7 +256,7 @@ async function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line).result)
-  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.1.0' })
+  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.2.0-alpha.1' })
   expect(list.tools).toContainEqual(
     expect.objectContaining({ name: 'ecc_waveform_inspect' }),
   )
@@ -270,7 +270,7 @@ it('discovers the pinned submodule and completes a real MCP handshake without EC
     env: noBackend,
   }).getStatus()
   expect(status).toMatchObject({
-    agentVersion: '0.1.0',
+    agentVersion: '0.2.0-alpha.1',
     contractMajor: 1,
     backendAvailable: false,
     cloudProxyAvailable: false,
