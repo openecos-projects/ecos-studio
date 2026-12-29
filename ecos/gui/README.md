@@ -304,8 +304,9 @@ pnpm --filter @ecos-studio/desktop-electron exec vitest run \
   --config vitest.e2e.config.ts e2e/rtl2gds.e2e.ts
 ```
 
-CI runs three independent GCD journeys: `rtl2gds`, `cli-flow`, and
-`flow-concurrency`. **Product E2E** requires all three to pass. ECC owns the
+[CI selection](../../CONTRIBUTING.md#ci-selection) chooses GCD and ECC-FE
+journeys from the changed paths. Nightly, manual and release runs include every
+journey. **Product E2E** requires all selected journeys to pass. ECC owns the
 broader design matrix; Studio verifies its product integration against the
 pinned ECC artifacts and toolchain lock. See [GUI validation instructions](AGENTS.md#validation-by-scope)
 for the current prerequisites and CI-specific settings.

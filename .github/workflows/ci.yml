@@ -9,101 +9,55 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   schedule:
-    - cron: "43 19 * * *"
+    # 03:00 Asia/Shanghai on the default branch (main).
+    - cron: "0 19 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # PRs compare the whole branch. Each main push covers only its own delta.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Detect Changes
     runs-on: ubuntu-22.04
     timeout-minutes: 10
-    permissions:
-      pull-requests: read
     outputs:
-      version: ${{ steps.filter.outputs.version }}
-      gui: ${{ steps.filter.outputs.gui }}
-      chip_viewer: ${{ steps.filter.outputs.chip_viewer }}
-      build: ${{ steps.filter.outputs.build }}
-      ci: ${{ steps.filter.outputs.ci }}
-      e2e: ${{ steps.filter.outputs.e2e }}
-      docs_only: ${{ steps.filter.outputs.docs_only }}
+      version: ${{ steps.plan.outputs.version }}
+      gui: ${{ steps.plan.outputs.gui }}
+      rust: ${{ steps.plan.outputs.rust }}
+      linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
+      windows: ${{ steps.plan.outputs.windows }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      journeys: ${{ steps.plan.outputs.journeys }}
+      quick: ${{ steps.plan.outputs.quick }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Classify Changed Files
-        id: filter
-        uses: dorny/paths-filter@v3
+      - uses: actions/checkout@v4
         with:
-          filters: |
-            version:
-              - 'ecos/gui/default.nix'
-              - 'ecos/gui/package.json'
-              - 'ecos/gui/apps/*/package.json'
-              - 'ecos/gui/packages/*/package.json'
-              - 'ecc'
-            gui:
-              - 'ecos-agent'
-              - 'ecos/gui/scripts/**'
-              - 'ecos/gui/apps/**'
-              - 'ecos/gui/packages/**'
-              - 'ecos/gui/.oxfmtrc.json'
-              - 'ecos/gui/.oxlintrc.json'
-              - 'ecos/gui/package.json'
-              - 'ecos/gui/pnpm-lock.yaml'
-              - 'ecos/gui/pnpm-workspace.yaml'
-              - 'ecos/gui/tailwind.config.ts'
-            chip_viewer:
-              - 'ecos/chip-viewer/**'
-            build:
-              - 'ecos-agent'
-              - 'flake.nix'
-              - 'ecos/gui/default.nix'
-              - 'Makefile'
-              - 'ecos/scripts/**'
-              - '.github/scripts/**'
-            ci:
-              - '.github/actions/**'
-              - '.github/scripts/**'
-              - '.github/workflows/**'
-              - '.github/ecc-ci-toolchain.json'
-            e2e:
-              - 'ecos-agent'
-              - 'ecos/gui/apps/desktop-electron/e2e/**'
-              - 'ecos/gui/apps/desktop-electron/vitest.e2e.config.ts'
-            docs_only:
-              - 'README.md'
-              - 'docs/**'
-              - 'ecos/README.md'
-              - 'ecos/docs/**'
+          # Compare both sides locally, including deletions and cross-domain moves.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test path selection
+        run: python3 -B -m unittest discover -s .github/scripts/tests -p 'test_select_ci.py'
+      - name: Select Studio checks
+        id: plan
+        run: python3 -B .github/scripts/select_ci.py --event
 
   check-version:
     name: Check Version Consistency
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     needs: changes
-    if: >-
-      ${{
-        (startsWith(github.ref, 'refs/heads/release/v') ||
-        startsWith(github.base_ref, 'release/v') ||
-        needs.changes.outputs.gui == 'true' ||
-        needs.changes.outputs.version == 'true' ||
-        needs.changes.outputs.build == 'true' ||
-        needs.changes.outputs.ci == 'true')
-      }}
+    if: needs.changes.outputs.version == 'true'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          # The version gate compares EXPECTED_ECC_BUNDLE_VERSION against the
-          # pinned ecc submodule, so its content must be present.
-          submodules: recursive
+      - name: Checkout pinned ECC for version metadata
+        run: git submodule update --init ecc
 
       - name: Check Version
         uses: ./.github/actions/check-version
@@ -115,7 +69,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     needs: changes
-    if: ${{ needs.changes.outputs.gui == 'true' || needs.changes.outputs.build == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: needs.changes.outputs.gui == 'true'
     defaults:
       run:
         working-directory: ecos/gui
@@ -175,7 +129,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     needs: changes
-    if: ${{ needs.changes.outputs.chip_viewer == 'true' || needs.changes.outputs.ci == 'true' }}
+    if: needs.changes.outputs.rust == 'true'
     defaults:
       run:
         working-directory: ecos/chip-viewer
@@ -197,16 +151,7 @@ jobs:
   ecc-runtime:
     name: Wait for Pinned ECC Runtime
     needs: changes
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        github.event_name == 'schedule' ||
-        (needs.changes.outputs.gui == 'true' ||
-          needs.changes.outputs.chip_viewer == 'true' ||
-          needs.changes.outputs.version == 'true' ||
-          needs.changes.outputs.e2e == 'true' ||
-          needs.changes.outputs.ci == 'true')
-      }}
+    if: needs.changes.outputs.journeys != '[]'
     runs-on: ubuntu-22.04
     timeout-minutes: 65
     outputs:
@@ -256,22 +201,14 @@ jobs:
   e2e-desktop-flow:
     name: E2E Desktop Flow (gcd, ${{ matrix.journey }})
     needs: [changes, ecc-runtime]
-    if: >-
-      ${{
-        github.event_name == 'workflow_dispatch' ||
-        github.event_name == 'schedule' ||
-        (needs.changes.outputs.gui == 'true' ||
-          needs.changes.outputs.chip_viewer == 'true' ||
-          needs.changes.outputs.version == 'true' ||
-          needs.changes.outputs.e2e == 'true' ||
-          needs.changes.outputs.ci == 'true')
-      }}
+    if: needs.changes.outputs.journeys != '[]'
     # Pinned like every other Linux job: ubuntu-latest now resolves to the
     # ubuntu-26.04 image, where apt cannot reach the Ubuntu archive and
     # "Install Linux GUI Dependencies" cannot resolve its packages.
     runs-on: ubuntu-22.04
     env:
       ECOS_E2E_CONCURRENCY_START_AFTER_STEP: sta
+      ECOS_E2E_QUICK_CONCURRENCY: ${{ needs.changes.outputs.quick == 'true' && '1' || '0' }}
       MALLOC_ARENA_MAX: '2'
       MALLOC_TRIM_THRESHOLD_: '131072'
       MALLOC_MMAP_THRESHOLD_: '131072'
@@ -280,7 +217,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [rtl2gds, cli-flow, flow-concurrency, gui-p0, native-editing]
+        journey: ${{ fromJSON(needs.changes.outputs.journeys) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -447,28 +384,90 @@ jobs:
             !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.meta.json
             !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.sock
 
+  frontend-e2e:
+    name: ECC-FE Desktop Flow
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout runtime and GCD fixture
+        run: git submodule update --init ecc ecc-fe ecos-agent
+      - uses: ./.github/actions/install-gui-linux-deps
+        with:
+          extra-packages: xvfb g++ make bsdextrautils
+      - uses: ./.github/actions/setup-node-pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: 0.11.12
+          enable-cache: true
+      - name: Install ECC-FE tools from the pinned runtime's acceptance suite
+        working-directory: ecc-fe
+        run: |
+          uv sync --frozen --python 3.11
+          .venv/bin/ecc-fe resource install slang --version 11.0
+          .venv/bin/ecc-fe resource install verilator --version 5.050
+          .venv/bin/ecc-fe resource install yosys --version 20260827
+      - name: Build and run frontend journeys
+        working-directory: ecos/gui
+        env:
+          ECOS_E2E_FRONTEND_RUNTIME: '1'
+          ECOS_FE_DEV_ROOT: ${{ github.workspace }}/ecc-fe
+          ECOS_FE_PYTHON: ${{ github.workspace }}/ecc-fe/.venv/bin/python
+          ECOS_E2E_WORKERS: '1'
+          ECOS_E2E_OUT: ${{ runner.temp }}/frontend-e2e
+        run: |
+          # Electron launches with an isolated HOME and XDG profile.
+          tools="${XDG_DATA_HOME:-$HOME/.local/share}/ecos-studio/tools"
+          export PATH="$tools/slang/11.0/bin:$tools/verilator/5.050/bin:$tools/yosys/20260827/bin:$PATH"
+          test "$(command -v slang)" = "$tools/slang/11.0/bin/slang"
+          test "$(command -v verilator)" = "$tools/verilator/5.050/bin/verilator"
+          test "$(command -v yosys)" = "$tools/yosys/20260827/bin/yosys"
+          slang --version
+          verilator --version
+          yosys -V
+          pnpm install --frozen-lockfile
+          pnpm run desktop:build
+          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron run e2e:frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-e2e-screenshots
+          path: ${{ runner.temp }}/frontend-e2e/**/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
   e2e-desktop-flow-summary:
     name: Product E2E
-    needs: [changes, e2e-desktop-flow]
-    if: >-
-      ${{
-        always() &&
-        (github.event_name == 'workflow_dispatch' ||
-         github.event_name == 'schedule' ||
-         (needs.changes.outputs.gui == 'true' ||
-           needs.changes.outputs.chip_viewer == 'true' ||
-           needs.changes.outputs.version == 'true' ||
-           needs.changes.outputs.e2e == 'true' ||
-           needs.changes.outputs.ci == 'true'))
-      }}
+    needs: [changes, ecc-runtime, e2e-desktop-flow, frontend-e2e]
+    if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - name: Check Product E2E Result
+      - name: Check selected journeys
+        env:
+          PLAN: ${{ needs.changes.result }}
+          JOURNEYS: ${{ needs.changes.outputs.journeys }}
+          FRONTEND: ${{ needs.changes.outputs.frontend }}
+          RUNTIME: ${{ needs.ecc-runtime.result }}
+          GCD: ${{ needs.e2e-desktop-flow.result }}
+          FE: ${{ needs.frontend-e2e.result }}
         run: |
-          result="${{ needs.e2e-desktop-flow.result }}"
-          echo "GCD product E2E result: ${result}"
-          [ "${result}" = "success" ]
+          test "$PLAN" = success
+          test -n "$JOURNEYS"
+          test -n "$FRONTEND"
+          echo "GCD $JOURNEYS ($RUNTIME, $GCD), frontend $FRONTEND ($FE)"
+          if [ "$JOURNEYS" != '[]' ]; then
+            test "$RUNTIME" = success
+            test "$GCD" = success
+          fi
+          if [ "$FRONTEND" = true ]; then
+            test "$FE" = success
+          fi
 
   build-appimage:
     name: Build Linux AppImage
@@ -476,11 +475,8 @@ jobs:
     if: >-
       ${{
         !cancelled() &&
-        (needs.changes.outputs.gui == 'true' ||
-         needs.changes.outputs.chip_viewer == 'true' ||
-         needs.changes.outputs.version == 'true' ||
-         needs.changes.outputs.build == 'true' ||
-         needs.changes.outputs.ci == 'true') &&
+        needs.changes.result == 'success' &&
+        needs.changes.outputs.linux == 'true' &&
         needs.check-version.result != 'failure' &&
         needs.gui-checks.result != 'failure' &&
         needs.chip-viewer-rust.result != 'failure'
@@ -562,11 +558,8 @@ jobs:
     if: >-
       ${{
         !cancelled() &&
-        (needs.changes.outputs.gui == 'true' ||
-         needs.changes.outputs.chip_viewer == 'true' ||
-         needs.changes.outputs.version == 'true' ||
-         needs.changes.outputs.build == 'true' ||
-         needs.changes.outputs.ci == 'true') &&
+        needs.changes.result == 'success' &&
+        needs.changes.outputs.macos == 'true' &&
         needs.check-version.result != 'failure' &&
         needs.gui-checks.result != 'failure' &&
         needs.chip-viewer-rust.result != 'failure'
@@ -637,11 +630,8 @@ jobs:
     if: >-
       ${{
         !cancelled() &&
-        (needs.changes.outputs.gui == 'true' ||
-         needs.changes.outputs.chip_viewer == 'true' ||
-         needs.changes.outputs.version == 'true' ||
-         needs.changes.outputs.build == 'true' ||
-         needs.changes.outputs.ci == 'true') &&
+        needs.changes.result == 'success' &&
+        needs.changes.outputs.windows == 'true' &&
         needs.check-version.result != 'failure' &&
         needs.gui-checks.result != 'failure' &&
         needs.chip-viewer-rust.result != 'failure'

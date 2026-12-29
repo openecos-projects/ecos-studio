@@ -206,6 +206,68 @@ blast radius is larger.
 
 If you skip a relevant check, say why in the PR and describe the residual risk.
 
+### CI selection
+
+From the repository root, preview a change, list every tracked file and its
+checks, or run the routing tests without installing the desktop toolchain.
+
+```bash
+python3 .github/scripts/select_ci.py ecos/gui/apps/renderer/src/views/FEView.vue
+python3 .github/scripts/select_ci.py --inventory > /tmp/studio-ci.tsv
+python3 -B -m unittest discover -s .github/scripts/tests -p 'test_select_ci.py'
+```
+
+[The selector](.github/scripts/select_ci.py) combines all changed paths. PRs
+compare the head against its merge base with the target. Main pushes compare
+the before and after commits. A move checks both paths. A missing comparison
+or an unknown domain requests all checks. The **Detect Changes** summary
+records the selected checks and the number of paths per domain. PR metadata
+runs separately.
+
+| Change | Typical checks |
+| --- | --- |
+| Documentation | Selection and PR metadata. The embedded user guide also runs GUI validation and GUI journeys. |
+| GUI unit test | GUI checks, including typecheck, lint, formatting, unit tests, build and smoke |
+| E2E spec | GUI checks and its owning journey |
+| ECC-FE view, service or pin | GUI checks and frontend journeys |
+| Terminal integration | GUI checks, GUI and CLI journeys and all desktop packages |
+| Chip Viewer Rust | Rust checks, version, native editing and all desktop packages |
+| Operation indicators | GUI checks, GUI journeys and quick concurrency |
+| Shared UI shell | All desktop journeys with quick concurrency |
+| Workspace lifecycle and IPC | All desktop journeys, including full concurrency. System integrations also build all packages. |
+| Package manifests | Version, GUI checks, all packages and all journeys with quick concurrency |
+| Workflow, selection or release policy | Full suite |
+
+Full concurrency includes two overlapping flows that both finish. Quick
+concurrency runs simultaneous start and independent cancellation. Full wins
+when several paths select different modes. Assign new desktop E2E files to a
+pnpm group in `apps/desktop-electron/package.json` under `ecos/gui`, or give
+them a dedicated matrix job. The selection tests reject unassigned specs.
+
+At 03:00 Asia/Shanghai (19:00 UTC) every day, [CI](.github/workflows/ci.yml)
+tests the scheduled commit of the default branch (`main`), even when the SHA
+has not changed. Each main push has its own concurrency group so its
+checks can finish. A new PR commit supersedes the previous run for that PR.
+Manual CI runs, release branch pushes and PRs targeting release branches also
+select the full suite. This includes both native and frontend tests, full concurrency, Rust,
+version and GUI checks, and Linux, macOS and Windows builds. Platform releases
+and ECC's external signoff suite retain their own workflows and prerequisites.
+
+To run the frontend journeys locally, initialize `ecc`, `ecc-fe` and
+`ecos-agent` and put Slang, Verilator, Yosys and a C++ toolchain on PATH.
+Use the versions in [CI](.github/workflows/ci.yml). With a desktop session
+and the [GUI prerequisites](ecos/gui/AGENTS.md#validation-by-scope) installed,
+run from the root.
+
+```bash
+(cd ecc-fe && uv sync --frozen --python 3.11)
+export ECOS_FE_DEV_ROOT="$PWD/ecc-fe" ECOS_FE_PYTHON="$PWD/ecc-fe/.venv/bin/python"
+cd ecos/gui
+pnpm install --frozen-lockfile
+pnpm run desktop:build
+ECOS_E2E_FRONTEND_RUNTIME=1 ECOS_E2E_WORKERS=1 pnpm --filter @ecos-studio/desktop-electron run e2e:frontend
+```
+
 ## Commit Messages
 
 Use Conventional Commit-style subjects. This repository's release notes are

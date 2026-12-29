@@ -88,7 +88,7 @@ describe('product e2e: concurrent workspace flows', () => {
     await launched?.close()
   })
 
-  it.each([
+  const scenarios = [
     {
       scenario: 'finish-both',
       description:
@@ -102,7 +102,12 @@ describe('product e2e: concurrent workspace flows', () => {
       scenario: 'cancel-first',
       description: 'cancels one flow without stopping the other',
     },
-  ] as const)(
+  ] as const
+  const quick = process.env.ECOS_E2E_QUICK_CONCURRENCY === '1'
+  const selected = quick
+    ? scenarios.filter((item) => item.scenario !== 'finish-both')
+    : scenarios
+  it.each(selected)(
     '$description',
     async ({ scenario }) => {
       const { page } = launched!

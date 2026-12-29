@@ -66,7 +66,10 @@ describe.skipIf(!FRONTEND_E2E_ENABLED)(
         await page.evaluate(() => {
           window.location.hash = '#/fe'
         })
-        const recent = page.locator('.group').filter({ hasText: workspaceDir })
+        const recent = page
+          .getByRole('list', { name: 'Recent frontend workspaces' })
+          .getByRole('button')
+          .filter({ hasText: workspaceDir })
         await recent.waitFor({ state: 'visible', timeout: 60_000 })
         await recent.click()
         await page.waitForFunction(
@@ -75,7 +78,7 @@ describe.skipIf(!FRONTEND_E2E_ENABLED)(
           { timeout: 60_000 },
         )
         await page
-          .getByRole('heading', { name: 'Frontend Workspace', exact: true })
+          .getByRole('navigation', { name: 'Frontend flow navigation' })
           .waitFor({ state: 'visible', timeout: 60_000 })
 
         await page.locator('.menu-btn').filter({ hasText: 'View' }).click()

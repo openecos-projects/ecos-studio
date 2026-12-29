@@ -80,25 +80,24 @@ style project used by the journey; defaults to the gcd example),
 `ECOS_E2E_PDK_ROOT`, `ECOS_E2E_ECC_BIN_DIR` (external ECC bundle instead of
 the repo dev runtime).
 
-In CI the `e2e-desktop-flow` job runs only the GCD example on PRs, main pushes,
-nightly schedules, and manual runs. Three independent runners select
-`rtl2gds`, `cli-flow`, and `flow-concurrency` from the E2E suite so the GUI,
-terminal, and concurrency journeys can run in parallel. They cover the GUI run button, built-in
-terminal, persisted flow/checklist projections, cancellation, and concurrent
-workspace isolation against the pinned ECC runtime. ECC owns the full
+In CI, `e2e-desktop-flow` runs the selected GCD journeys on separate runners.
+The full matrix covers `rtl2gds`, `cli-flow`, `flow-concurrency`, `gui-p0` and
+`native-editing`. The separate `frontend-e2e` job uses ECC-FE and the
+`e2e:frontend` script. See [CI selection](../../CONTRIBUTING.md#ci-selection)
+for triggers and local commands. ECC owns the full
 design matrix, PPA, and physical-signoff regression tests. Studio does not
 repeat that matrix. The optional signoff-lit test is explicitly skipped when
 `ECOS_E2E_LIT_SUITE` is unset; local custom-design runs can still enable it.
 
-Desktop E2E uses ECC CI's `ubuntu-latest` runner and the OSS CAD Suite release
-and Kepler artifact recorded in `.github/ecc-ci-toolchain.json`. The ECC
+GCD E2E uses Ubuntu 22.04 and the OSS CAD Suite release and Kepler release
+archive recorded in `.github/ecc-ci-toolchain.json`. The ECC
 bundle, PDK, and Sizer all come from the same workflow run for the exact
 pinned ECC commit. Designs without an EMIR technology file use ECC's
 synthetic ICS55 fixture for flow testing; it is not foundry signoff data.
 The GUI journey also verifies reproducible CLI export against its completed
 GCD workspace. Each journey uploads `e2e-flow-workspace-gcd-<journey>`.
-The `Product E2E` summary requires all three journeys to succeed and keeps the stable check name
-used by branch rulesets.
+The `Product E2E` summary requires all selected journeys to succeed and keeps
+the stable check name used by branch rulesets.
 
 Linux CI sets `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and
 `MALLOC_MMAP_THRESHOLD_=131072` to reduce native heap retention between EDA
@@ -114,6 +113,8 @@ the two routing memory peaks apart on the hosted runner. Both flows must
 actually overlap and finish successfully. The separate simultaneous-start
 and cancellation-isolation scenarios still start both flows immediately.
 Without this override, local finish-both runs also start immediately.
+`ECOS_E2E_QUICK_CONCURRENCY=1` selects the simultaneous-start and cancellation
+cases. The default and full runs include all three cases.
 
 The rtl2gds journey starts execution with the visible Flow run button and
 observes the resulting ECC operation. The terminal journey initializes the

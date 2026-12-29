@@ -39,14 +39,13 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - Treat `.github/workflows/ci.yml` as the source of truth for product CI jobs
   and `.github/workflows/pr-metadata.yml` for commit and PR-title checks.
-  The `e2e-desktop-flow` job runs the product e2e suite
-  (`ecos/gui/apps/desktop-electron/e2e/`, invoked via `pnpm run desktop:e2e`)
-  with the GCD example against the pinned ECC runtime artifacts on PRs,
-  main pushes, nightly schedules, and manual runs. ECC owns the full design
-  matrix and physical-signoff regression coverage; see `ecos/gui/AGENTS.md`
-  for the local environment requirements. GUI, terminal, and concurrency
-  journeys run on separate runners; `Product E2E` requires all three to pass
-  and matches the required main-branch check. PR title or description edits only run PR Metadata and
+  [CI selection](CONTRIBUTING.md#ci-selection) maps PR and main-push paths to
+  product checks. Use `python3 .github/scripts/select_ci.py --inventory` from
+  the root to inspect each file. `Product E2E` requires successful selection and
+  all selected GCD and ECC-FE journeys. Nightly, manual and release runs use
+  the full suite. ECC owns the broader design matrix and physical signoff.
+  See `ecos/gui/AGENTS.md` for the local environment requirements.
+  PR title or description edits only run PR Metadata and
   do not replace or cancel product CI results. GUI integration tests exercise
   the pinned `ecos-agent/` submodule. Its Python test suite runs upstream.
 - Resolve third-party E2E inputs from a successful packaged-design job in the
