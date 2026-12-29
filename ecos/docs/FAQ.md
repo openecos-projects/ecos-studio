@@ -107,7 +107,12 @@ older timeout issue.
 
 **Q: DreamPlace placement fails with "overflow is significant" or HPWL is infinity/nan**
 
-The core utilization or target density is too high for the placer to converge. Try reducing Core Utilization and Target Density, increasing Cell Padding, or enabling routability optimization in **Edit → Config → Place**. See [#50](https://github.com/openecos-projects/ecos-studio/issues/50) for details.
+High core utilization or target density can prevent placement from converging.
+Open [Parameters & Recipes](user-guide.md#configuring-the-flow) in the backend
+workspace. Under **Floorplan**, try lowering Core Utilization. Under **Placement**,
+try lowering Target Density, increasing Cell Padding, or enabling routability
+optimization. Save the changes and rerun the affected steps. See
+[#50](https://github.com/openecos-projects/ecos-studio/issues/50) for details.
 
 **Q: How do I enable Electron host diagnostic logs?**
 

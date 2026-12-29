@@ -323,23 +323,24 @@ which files changed.
 - **Electron 41** — desktop shell and native integration
 - **electron-vite 5** — Electron build and dev pipeline
 - **Vue 3** — Composition API
-- **Canvas 2D** — step layout preview and tech-library geometry rendering (no WebGL)
+- **Canvas 2D** — tech-library geometry previews. Flow cards and the step inspector
+  display saved images; the native Chip Viewer renders interactive layouts.
 - **PrimeVue 4** — UI components (Aura theme)
 - **Tailwind CSS v4** — styling
 - **Vite 7** — dev and build
 
 ## Source layout (overview)
 
-| Path                                     | Description                                                                       |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| `apps/desktop-electron/`                 | Electron main/preload process code, package config, and release metadata          |
-| `apps/renderer/src/applications/editor/` | Canvas editor core, layout rendering, plugins, tile logic                         |
-| `apps/renderer/src/components/`          | Reusable UI (toolbar, sidebars, panels, etc.)                                     |
-| `apps/renderer/src/views/`               | Routed pages                                                                      |
-| `apps/renderer/src/composables/`         | Composables (workspace state, menus, desktop integration wrappers, etc.)          |
-| `apps/renderer/src/stores/`              | Pinia state                                                                       |
-| `apps/renderer/src/api/`                 | Desktop runtime bridge wrappers and event-stream helpers                          |
-| `packages/`                              | Shared internal workspace packages (desktop bridge, contracts, and AI/error kits) |
+| Path                                     | Description                                                                        |
+| ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| `apps/desktop-electron/`                 | Electron main/preload process code, package config, and release metadata           |
+| `apps/renderer/src/applications/editor/` | Coordinate and theme helpers, tech-library loading, geometry and preview rendering |
+| `apps/renderer/src/components/`          | Reusable UI (toolbar, sidebars, panels, etc.)                                      |
+| `apps/renderer/src/views/`               | Routed pages                                                                       |
+| `apps/renderer/src/composables/`         | Composables (workspace state, menus, desktop integration wrappers, etc.)           |
+| `apps/renderer/src/stores/`              | Pinia state                                                                        |
+| `apps/renderer/src/api/`                 | Desktop runtime bridge wrappers and event-stream helpers                           |
+| [`packages/`](packages/README.md)        | Shared desktop contracts (`shared/`) and mirrored AI and error kits (core and UI)  |
 
 ## Related docs
 

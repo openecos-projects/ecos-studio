@@ -5,8 +5,15 @@ ECOS Studio releases are branch-verified and tag-published.
 Use a `release/v<version>` branch to prepare and validate the exact commit that
 will be released. After the release branch CI is green, create the `v<version>`
 tag from the remote release branch tip. The tag push triggers
-`.github/workflows/release.yml`, which builds the Linux .deb and AppImage and creates the
-GitHub Release.
+`.github/workflows/release.yml`, which builds and publishes these GitHub Release
+assets:
+
+- Linux x86_64: `.deb` and `.AppImage`.
+- macOS: `.dmg` disk image.
+- Windows: `.exe` installer (NSIS).
+
+All three platforms ship the GUI, native Chip Viewer, and ECOS Agent. Only
+Linux supports local EDA flows and includes `ecosup` and the Sizer seed.
 
 Do not tag an older commit with a new version if that commit still contains old
 version metadata. The release workflow checks that the tag and ECOS Studio
@@ -14,13 +21,17 @@ version files agree.
 
 ## Version Files
 
-The release version is defined by `ecos/gui/package.json`. The version check
-requires these files to match:
+`ecos/gui/package.json` defines the Studio release version.
+`.github/scripts/check-version.py` scans both `ecos/gui/apps/*/package.json`
+and `ecos/gui/packages/*/package.json`. It compares the versions of the
+non-mirrored workspaces (currently both apps and `packages/shared`) and
+`ecos/gui/default.nix` with the Studio version.
 
-- `ecos/gui/package.json`
-- `ecos/gui/apps/*/package.json`
-- `ecos/gui/packages/*/package.json`
-- `ecos/gui/default.nix`
+The four mirrored packages have independent kit versions. The script checks
+`ai-core` and `ai-ui` against `aiKitVersion` in `ecos/gui/packages/.ai-kit-sync.json`
+and `error-core` and `error-ui` against `errorCoreVersion` in
+`ecos/gui/packages/.error-kit-sync.json`. It excludes those manifests from the
+Studio version comparison. Do not bump them for a Studio release.
 
 ## ECC compatibility and Linux artifacts
 
@@ -105,7 +116,7 @@ git push -u origin "${RELEASE_BRANCH}"
 
 Wait for the `release/v*` branch CI to pass. CI checks the branch name against
 the source version, so a branch named `release/v0.1.0-alpha.6` must contain
-version `0.1.0-alpha.6` in all version files.
+version `0.1.0-alpha.6` in all Studio version files.
 
 After CI is green, create the annotated tag from the remote release branch tip:
 
@@ -116,8 +127,9 @@ git push origin "${TAG}"
 ```
 
 The tag push starts `.github/workflows/release.yml`. That workflow checks out
-the tagged commit, verifies the tag/version match, builds the Electron release
-bundle, verifies and uploads both Linux packages, and creates the GitHub Release.
+the tagged commit, verifies the tag/version match, and builds each platform's
+packages. It verifies both Linux packages and merges the artifacts from all
+three jobs into one GitHub Release.
 
 ## Hotfix Releases
 
