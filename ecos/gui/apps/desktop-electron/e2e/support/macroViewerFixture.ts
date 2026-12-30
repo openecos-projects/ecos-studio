@@ -239,7 +239,9 @@ export async function closeNativeWindow(pid: number) {
       $sent++;
     }
     if ($sent > 0) {
-      $x->flush;
+      # Wait for Xvfb to process SendEvent before disconnecting. A flush
+      # alone can leave the close request unread when this client exits.
+      $x->GetInputFocus;
       exit 0;
     }
     die "No viewable WM_DELETE_WINDOW window for PID $ARGV[0]";
