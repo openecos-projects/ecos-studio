@@ -51,6 +51,42 @@ jobs:
            steps.filter.outputs.e2e == 'true' ||
            steps.filter.outputs.ci == 'true')
         }}
+      run_flow_e2e: >-
+        ${{
+          !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
+          (github.event_name == 'workflow_dispatch' ||
+           github.event_name == 'schedule' ||
+           steps.filter.outputs.gui == 'true' ||
+           steps.filter.outputs.version == 'true' ||
+           steps.filter.outputs.e2e == 'true' ||
+           steps.filter.outputs.ci == 'true')
+        }}
+      run_native_e2e: >-
+        ${{
+          !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
+          (github.event_name == 'workflow_dispatch' ||
+           github.event_name == 'schedule' ||
+           steps.filter.outputs.gui == 'true' ||
+           steps.filter.outputs.chip_viewer == 'true' ||
+           steps.filter.outputs.version == 'true' ||
+           steps.filter.outputs.e2e == 'true' ||
+           steps.filter.outputs.ci == 'true')
+        }}
+      run_electron_bundle: >-
+        ${{
+          github.event_name == 'workflow_dispatch' ||
+          github.event_name == 'schedule' ||
+          steps.filter.outputs.gui == 'true' ||
+          steps.filter.outputs.chip_viewer == 'true' ||
+          steps.filter.outputs.version == 'true' ||
+          steps.filter.outputs.build == 'true' ||
+          steps.filter.outputs.ci == 'true' ||
+          steps.filter.outputs.e2e == 'true' ||
+          (github.event_name == 'pull_request' &&
+           (startsWith(github.base_ref, 'release/v') ||
+            steps.filter.outputs.packaging == 'true' ||
+            contains(github.event.pull_request.labels.*.name, 'build-cross-platform')))
+        }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
       - name: Checkout
@@ -69,6 +105,8 @@ jobs:
               - 'ecc'
             gui:
               - 'ecos-agent'
+              - 'ecos/docs/user-guide.md'
+              - 'ecos/docs/asset/**'
               - 'ecos/gui/scripts/**'
               - 'ecos/gui/apps/**'
               - 'ecos/gui/packages/**'
@@ -164,6 +202,7 @@ jobs:
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
         with:
+          mode: runtime
           extra-packages: xvfb libasound2
 
       - name: Set Up Node.js
@@ -182,20 +221,26 @@ jobs:
         # world-writable (0777), which agentDiscovery rejects as an untrusted PATH entry.
         run: chmod o-w "$pythonLocation/bin" "$pythonLocation/bin"/python*
 
-      - name: Run GUI Typecheck
-        run: pnpm run typecheck
+      - name: Run GUI Static Checks and Build
+        run: |
+          logs="$RUNNER_TEMP/gui-checks"
+          mkdir -p "$logs"
+          pnpm run typecheck > "$logs/typecheck.log" 2>&1 &
+          typecheck_pid=$!
+          # Keep electron-vite's temporary config out of lint and formatting scans.
+          (
+            pnpm run lint && pnpm run fmt:check && pnpm run desktop:build
+          ) > "$logs/build.log" 2>&1 &
+          build_pid=$!
 
-      - name: Run GUI Lint
-        run: pnpm run lint
-
-      - name: Check GUI Formatting
-        run: pnpm run fmt:check
+          status=0
+          wait "$typecheck_pid" || status=$?
+          wait "$build_pid" || status=$?
+          cat "$logs/typecheck.log" "$logs/build.log"
+          exit "$status"
 
       - name: Run GUI Tests
         run: pnpm run test
-
-      - name: Build Electron Bundles
-        run: pnpm run desktop:build
 
       - name: Run Electron Smoke
         env:
@@ -227,6 +272,74 @@ jobs:
       - name: Run Rust Tests
         run: cargo test --workspace
 
+  build-electron-bundles:
+    name: Build Electron Bundles
+    needs: changes
+    if: ${{ needs.changes.outputs.run_electron_bundle == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Electron Bundle Inputs
+        id: meta
+        run: |
+          gui_sha="$(git rev-parse HEAD:ecos/gui)"
+          docs_sha="$(git rev-parse HEAD:ecos/docs)"
+          if [[ ! "$gui_sha" =~ ^[0-9a-fA-F]{40}$ || ! "$docs_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo '::error::Invalid GUI or docs tree SHA' >&2
+            exit 1
+          fi
+          {
+            echo "gui_sha=$gui_sha"
+            echo "docs_sha=$docs_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore Electron Bundles Cache
+        id: dist_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ecos/gui/apps/desktop-electron/dist
+          key: electron-dist-v1-${{ hashFiles('ecos/gui/.nvmrc', '.github/actions/setup-node-pnpm/action.yml') }}-${{ steps.meta.outputs.gui_sha }}-${{ steps.meta.outputs.docs_sha }}
+
+      - name: Set Up Node.js
+        if: ${{ steps.dist_cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Install Dependencies
+        if: ${{ steps.dist_cache.outputs.cache-hit != 'true' }}
+        working-directory: ecos/gui
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Electron Bundles
+        if: ${{ steps.dist_cache.outputs.cache-hit != 'true' }}
+        working-directory: ecos/gui
+        run: pnpm run desktop:build
+
+      - name: Verify Electron Bundles
+        working-directory: ecos/gui/apps/desktop-electron
+        run: |
+          test -s dist/main/index.js
+          test -s dist/main/runnerEntry.js
+          test -s dist/preload/index.cjs
+          test -s dist/renderer/index.html
+
+      - name: Save Electron Bundles Cache
+        if: ${{ steps.dist_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ecos/gui/apps/desktop-electron/dist
+          key: ${{ steps.dist_cache.outputs.cache-primary-key }}
+
+      - name: Upload Electron Bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
+          if-no-files-found: error
+          retention-days: 1
+
   build-chip-viewer-linux:
     name: Build Linux Chip Viewer
     needs: changes
@@ -245,13 +358,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set Up Rust
-        uses: ./.github/actions/setup-rust-cache
-        with:
-          workspaces: ecos/chip-viewer
-
       - name: Build Native Chip Viewer
-        run: cargo build --release --manifest-path ecos/chip-viewer/Cargo.toml -p chip-viewer-native
+        uses: ./.github/actions/build-chip-viewer-cached
+        with:
+          binary-name: chip-viewer-native
+          ci-fast-release: 'true'
 
       - name: Upload Native Chip Viewer
         uses: actions/upload-artifact@v4
@@ -313,13 +424,19 @@ jobs:
 
   e2e-desktop-flow:
     name: E2E Desktop Flow (gcd, ${{ matrix.journey }})
-    needs: [changes, ecc-runtime]
-    if: ${{ needs.changes.outputs.run_e2e == 'true' }}
+    needs: [changes, ecc-runtime, build-electron-bundles]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.changes.outputs.run_flow_e2e == 'true' &&
+        needs.ecc-runtime.result == 'success'
+      }}
     # Pinned like every other Linux job: ubuntu-latest now resolves to the
     # ubuntu-26.04 image, where apt cannot reach the Ubuntu archive and
     # "Install Linux GUI Dependencies" cannot resolve its packages.
     runs-on: ubuntu-22.04
     env:
+      ECOS_E2E_CLI_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'diff_sizing' || '' }}
       ECOS_E2E_CONCURRENCY_THROUGH_STEP: ${{ github.event_name == 'pull_request' && 'diff_sizing' || '' }}
       ECOS_E2E_CONCURRENCY_START_AFTER_STEP: ${{ github.event_name == 'pull_request' && 'preplace' || 'filler' }}
       MALLOC_ARENA_MAX: '2'
@@ -332,6 +449,9 @@ jobs:
       matrix:
         journey: [rtl2gds, cli-flow, flow-concurrency, gui-p0]
     steps:
+      - name: Require Electron Bundles
+        run: test "${{ needs.build-electron-bundles.result }}" = success
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -344,6 +464,7 @@ jobs:
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
         with:
+          mode: runtime
           extra-packages: xvfb jq lbzip2
 
       - name: Set Up Node.js
@@ -353,9 +474,11 @@ jobs:
         working-directory: ecos/gui
         run: pnpm install --frozen-lockfile
 
-      - name: Build Electron Bundles
-        working-directory: ecos/gui
-        run: pnpm run desktop:build
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
 
       - name: Set Up E2E Runtime
         uses: ./.github/actions/setup-e2e-runtime
@@ -410,16 +533,20 @@ jobs:
             !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.sock
 
   e2e-native-editing:
-    name: E2E Desktop Flow (gcd, native-editing)
-    needs: [changes, ecc-runtime, build-chip-viewer-linux]
+    name: E2E Desktop Flow (gcd, native-editing, ${{ matrix.slice }})
+    needs: [changes, ecc-runtime, build-chip-viewer-linux, build-electron-bundles]
     if: >-
       ${{
         !cancelled() &&
-        needs.changes.outputs.run_e2e == 'true' &&
+        needs.changes.outputs.run_native_e2e == 'true' &&
         needs.ecc-runtime.result == 'success'
       }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [wire-pdn, macro-ipc]
     env:
       MALLOC_ARENA_MAX: '2'
       MALLOC_TRIM_THRESHOLD_: '131072'
@@ -427,6 +554,9 @@ jobs:
     steps:
       - name: Require Linux Chip Viewer
         run: test "${{ needs.build-chip-viewer-linux.result }}" = success
+
+      - name: Require Electron Bundles
+        run: test "${{ needs.build-electron-bundles.result }}" = success
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -440,8 +570,10 @@ jobs:
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
         with:
+          mode: runtime
           extra-packages: >-
-            xvfb jq lbzip2 at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl libgl1-mesa-dri
+            xvfb jq lbzip2 at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl
+            libgl1-mesa-dri libgl1 libegl1 libegl-mesa0 libglib2.0-bin libxkbcommon-x11-0
 
       - name: Download Native Chip Viewer
         uses: actions/download-artifact@v4
@@ -461,9 +593,11 @@ jobs:
         working-directory: ecos/gui
         run: pnpm install --frozen-lockfile
 
-      - name: Build Electron Bundles
-        working-directory: ecos/gui
-        run: pnpm run desktop:build
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
 
       - name: Set Up E2E Runtime
         uses: ./.github/actions/setup-e2e-runtime
@@ -489,13 +623,21 @@ jobs:
           ECOS_ELECTRON_DISABLE_GPU: '1'
           ECOS_E2E_WORKERS: '1'
           UV_NO_SYNC: '1'
-        run: xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron run e2e:native-editing
+          SLICE: ${{ matrix.slice }}
+        run: |
+          case "$SLICE" in
+            wire-pdn) files=(e2e/wire-pdn-editing.e2e.ts) ;;
+            macro-ipc) files=(e2e/manual-macro-placement.e2e.ts e2e/chip-viewer-native-ipc.e2e.ts) ;;
+            *) echo "::error::Unknown native editing slice: $SLICE" >&2; exit 1 ;;
+          esac
+          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron \
+            exec vitest run --config vitest.e2e.config.ts "${files[@]}"
 
       - name: Upload E2E Evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-flow-workspace-gcd-native-editing
+          name: e2e-flow-workspace-gcd-native-editing-${{ matrix.slice }}
           if-no-files-found: ignore
           retention-days: 14
           path: |
@@ -506,35 +648,63 @@ jobs:
 
   e2e-desktop-flow-summary:
     name: Product E2E
-    needs: [changes, ecc-runtime, e2e-desktop-flow, e2e-native-editing, build-chip-viewer-linux]
+    needs: [changes, ecc-runtime, e2e-desktop-flow, e2e-native-editing, build-chip-viewer-linux, build-electron-bundles]
     # Only an explicit opt-out after successful change detection can skip this gate.
     if: >-
       ${{
         always() &&
         (needs.changes.result != 'success' ||
          needs.changes.outputs.run_e2e != 'false' ||
+         needs.changes.outputs.run_flow_e2e != 'false' ||
+         needs.changes.outputs.run_native_e2e != 'false' ||
          needs.build-chip-viewer-linux.result == 'failure' ||
-         needs.build-chip-viewer-linux.result == 'cancelled')
+         needs.build-chip-viewer-linux.result == 'cancelled' ||
+         needs.build-electron-bundles.result == 'failure' ||
+         needs.build-electron-bundles.result == 'cancelled' ||
+         (needs.changes.outputs.run_electron_bundle == 'true' && needs.build-electron-bundles.result == 'skipped'))
       }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - name: Check Product E2E Result
+        env:
+          RUN_E2E: ${{ needs.changes.outputs.run_e2e }}
+          RUN_FLOW_E2E: ${{ needs.changes.outputs.run_flow_e2e }}
+          RUN_NATIVE_E2E: ${{ needs.changes.outputs.run_native_e2e }}
         run: |
           test "${{ needs.changes.result }}" = success
-          test "${{ needs.changes.outputs.run_e2e }}" = true
-          test "${{ needs.build-chip-viewer-linux.result }}" = success
+          for decision in "$RUN_E2E" "$RUN_FLOW_E2E" "$RUN_NATIVE_E2E"; do
+            case "$decision" in
+              true|false) ;;
+              *) echo '::error::Missing or invalid E2E decision' >&2; exit 1 ;;
+            esac
+          done
+          expected=false
+          if [[ "$RUN_FLOW_E2E" == true || "$RUN_NATIVE_E2E" == true ]]; then
+            expected=true
+          fi
+          test "$RUN_E2E" = "$expected"
+          test "$RUN_E2E" = true
           test "${{ needs.ecc-runtime.result }}" = success
-          test "${{ needs.e2e-desktop-flow.result }}" = success
-          test "${{ needs.e2e-native-editing.result }}" = success
+          test "${{ needs.build-electron-bundles.result }}" = success
+
+          check_result() {
+            [[ "$2" == success || ( "$1" == false && "$2" == skipped ) ]]
+          }
+          check_result "$RUN_FLOW_E2E" "${{ needs.e2e-desktop-flow.result }}"
+          check_result "$RUN_NATIVE_E2E" "${{ needs.build-chip-viewer-linux.result }}"
+          check_result "$RUN_NATIVE_E2E" "${{ needs.e2e-native-editing.result }}"
 
   build-appimage:
     name: Build Linux AppImage
-    needs: [changes, check-version, build-chip-viewer-linux]
+    needs: [changes, check-version, build-chip-viewer-linux, build-electron-bundles]
     if: >-
       ${{
         needs.build-chip-viewer-linux.result == 'failure' ||
         needs.build-chip-viewer-linux.result == 'cancelled' ||
+        needs.build-electron-bundles.result == 'failure' ||
+        needs.build-electron-bundles.result == 'cancelled' ||
+        (needs.changes.outputs.run_electron_bundle == 'true' && needs.build-electron-bundles.result == 'skipped') ||
         (needs.changes.outputs.run_version == 'true' &&
          (needs.check-version.result == 'failure' || needs.check-version.result == 'cancelled')) ||
         (!cancelled() &&
@@ -549,6 +719,9 @@ jobs:
     steps:
       - name: Require Linux Chip Viewer
         run: test "${{ needs.build-chip-viewer-linux.result }}" = success
+
+      - name: Require Electron Bundles
+        run: test "${{ needs.build-electron-bundles.result }}" = success
 
       - name: Check Version Gate
         run: |
@@ -568,6 +741,7 @@ jobs:
       - name: Install Linux GUI Dependencies
         uses: ./.github/actions/install-gui-linux-deps
         with:
+          mode: runtime
           extra-packages: jq
 
       - name: Download Native Chip Viewer
@@ -598,9 +772,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/build-binaries.sh
 
-      - name: Build Electron Bundles
-        working-directory: ecos/gui
-        run: pnpm --filter @ecos-studio/desktop-electron run build
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
 
       - name: Package Linux AppImage
         env:
@@ -644,13 +820,14 @@ jobs:
 
   build-macos:
     name: Build macOS App
-    needs: [changes, check-version]
+    needs: [changes, check-version, build-electron-bundles]
     # build-cross-platform is checked on opened, synchronize, reopened and ready_for_review.
     # After labeling an open PR, push again, reopen it or use workflow_dispatch.
     if: >-
       ${{
         !cancelled() &&
         needs.changes.result == 'success' &&
+        needs.build-electron-bundles.result == 'success' &&
         ((needs.changes.outputs.run_version == 'true' && needs.check-version.result == 'success') ||
          (needs.changes.outputs.run_version == 'false' &&
           (needs.check-version.result == 'skipped' || needs.check-version.result == 'success'))) &&
@@ -679,11 +856,6 @@ jobs:
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
 
-      - name: Set Up Rust
-        uses: ./.github/actions/setup-rust-cache
-        with:
-          workspaces: ecos/chip-viewer
-
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:
@@ -697,9 +869,11 @@ jobs:
           git submodule update --init ecos-agent
           bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
+      - name: Build Native Chip Viewer
+        uses: ./.github/actions/build-chip-viewer-cached
+        with:
+          binary-name: chip-viewer-native
+          ci-fast-release: 'true'
 
       - name: Stage Resources
         run: |
@@ -711,9 +885,11 @@ jobs:
         working-directory: ecos/gui
         run: pnpm install --frozen-lockfile
 
-      - name: Build Renderer
-        working-directory: ecos/gui
-        run: pnpm --filter @ecos-studio/desktop-electron run build
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
 
       - name: Package macOS App
         working-directory: ecos/gui/apps/desktop-electron
@@ -732,13 +908,14 @@ jobs:
 
   build-windows:
     name: Build Windows App
-    needs: [changes, check-version]
+    needs: [changes, check-version, build-electron-bundles]
     # build-cross-platform is checked on opened, synchronize, reopened and ready_for_review.
     # After labeling an open PR, push again, reopen it or use workflow_dispatch.
     if: >-
       ${{
         !cancelled() &&
         needs.changes.result == 'success' &&
+        needs.build-electron-bundles.result == 'success' &&
         ((needs.changes.outputs.run_version == 'true' && needs.check-version.result == 'success') ||
          (needs.changes.outputs.run_version == 'false' &&
           (needs.check-version.result == 'skipped' || needs.check-version.result == 'success'))) &&
@@ -767,11 +944,6 @@ jobs:
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
 
-      - name: Set Up Rust
-        uses: ./.github/actions/setup-rust-cache
-        with:
-          workspaces: ecos/chip-viewer
-
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:
@@ -785,9 +957,11 @@ jobs:
           git submodule update --init ecos-agent
           bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
+      - name: Build Native Chip Viewer
+        uses: ./.github/actions/build-chip-viewer-cached
+        with:
+          binary-name: chip-viewer-native.exe
+          ci-fast-release: 'true'
 
       - name: Stage Resources
         shell: bash
@@ -800,9 +974,24 @@ jobs:
         working-directory: ecos/gui
         run: pnpm install --frozen-lockfile
 
-      - name: Build Renderer
-        working-directory: ecos/gui
-        run: pnpm --filter @ecos-studio/desktop-electron run build
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
+
+      - name: Resolve Electron Builder Cache Path
+        id: builder_cache
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:LOCALAPPDATA 'electron-builder\Cache'
+          "path=$cache" >> $env:GITHUB_OUTPUT
+
+      - name: Cache Electron Builder Tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.builder_cache.outputs.path }}
+          key: electron-builder-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ecos/gui/pnpm-lock.yaml', 'ecos/gui/apps/desktop-electron/electron-builder.yml') }}
 
       - name: Package Windows App
         working-directory: ecos/gui/apps/desktop-electron

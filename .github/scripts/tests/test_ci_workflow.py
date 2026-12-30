@@ -1,6 +1,7 @@
 """Workflow contracts checked by the bare Python ECC runtime job."""
 
 import ast
+from itertools import product
 from pathlib import Path
 import re
 import subprocess
@@ -10,7 +11,10 @@ import unittest
 
 
 WORKFLOWS = Path(__file__).parents[2] / "workflows"
+ACTIONS = WORKFLOWS.parent / "actions"
 CI = (WORKFLOWS / "ci.yml").read_text()
+RELEASE = WORKFLOWS / "release.yml"
+DIST = "ecos/gui/apps/desktop-electron/dist"
 
 
 def job(name, workflow=CI):
@@ -23,6 +27,7 @@ def job(name, workflow=CI):
 
 
 SUMMARY = "e2e-desktop-flow-summary"
+BUNDLES = "build-electron-bundles"
 VIEWER = "build-chip-viewer-linux"
 RUNTIME = "ecc-runtime"
 MATRIX = "e2e-desktop-flow"
@@ -30,6 +35,12 @@ NATIVE = "e2e-native-editing"
 LINUX = "build-appimage"
 CROSS = ("build-macos", "build-windows")
 FILTERS = ("version", "gui", "packaging", "chip_viewer", "build", "ci", "e2e")
+DECISIONS = ("run_e2e", "run_flow_e2e", "run_native_e2e")
+DEPENDENCIES = (VIEWER, BUNDLES, RUNTIME, MATRIX, NATIVE)
+
+
+def step(name, title):
+    return job(name).split(f"      - name: {title}\n", 1)[1].split("      - name:", 1)[0]
 
 
 def expression(text, key):
@@ -43,7 +54,7 @@ def expression(text, key):
 
 def evaluate(source, context, cancelled=False):
     """Interpret only the operators and functions used in CI gates, without eval."""
-    source = re.sub(r"\b(?:github|needs|steps)\.[\w.*-]+", r"ref('\g<0>')", source)
+    source = re.sub(r"\b(?:github|needs|steps|matrix)\.[\w.*-]+", r"ref('\g<0>')", source)
     source = source.replace("&&", " and ").replace("||", " or ")
     source = re.sub(r"!(?!=)", " not ", source).strip()
 
@@ -78,19 +89,21 @@ def evaluate(source, context, cancelled=False):
     return visit(ast.parse(source, mode="eval").body)
 
 
-def validate_classification(context):
-    """Run the workflow's Bash validator with its actual raw output bindings."""
-    step = job("changes").split("      - name: Validate Change Classification\n", 1)[1]
-    bindings, script = step.split("      - name:", 1)[0].split("        run: |\n", 1)
-    env = {
+def run_step(text, context, *, prelude="", env=None):
+    """Run a workflow Bash step with its actual env bindings and needs references."""
+    bindings, script = text.split("        run: ", 1)
+    variables = {
         key: evaluate(expression(bindings, key), context)
-        for key in re.findall(r"^          (\w+):", bindings, re.MULTILINE)
+        for key in re.findall(r"^          (\w+): \$\{\{", bindings, re.MULTILINE)
     }
-    result = subprocess.run(["bash", "-e", "-c", dedent(script)], env=env, capture_output=True)
-    return "failure" if result.returncode else "success"
+    variables.update(env or {})
+    script = dedent(script.removeprefix("|\n"))
+    script = re.sub(r"\$\{\{ (needs\.[\w.-]+) \}\}", lambda m: context.get(m[1], ""), script)
+    return subprocess.run(["bash", "-e", "-c", prelude + "\n" + script], env=variables,
+                          capture_output=True, text=True)
 
 
-def context_for(event="pull_request", branch="main", filters=(), labels=(), *, raw_overrides=None):
+def change_outputs(event, branch, filters, labels, raw_overrides=None):
     context = {
         "github.event_name": event,
         "github.ref": "refs/pull/1/merge" if event == "pull_request" else f"refs/heads/{branch}",
@@ -102,11 +115,19 @@ def context_for(event="pull_request", branch="main", filters=(), labels=(), *, r
     for key, value in raw.items():
         if value is not None:
             context[f"steps.filter.outputs.{key}"] = value
-    context["needs.changes.result"] = validate_classification(context)
     outputs = job("changes").split("    steps:", 1)[0]
-    for key in re.findall(r"^      (\w+):", outputs, re.MULTILINE):
-        value = evaluate(expression(outputs, key), context)
+    # Sibling job outputs are not available while Actions evaluates this mapping.
+    values = {key: evaluate(expression(outputs, key), context)
+              for key in re.findall(r"^      (\w+):", outputs, re.MULTILINE)}
+    for key, value in values.items():
         context[f"needs.changes.outputs.{key}"] = str(value).lower()
+    return context
+
+
+def context_for(event="pull_request", branch="main", filters=(), labels=(), *, raw_overrides=None):
+    context = change_outputs(event, branch, filters, labels, raw_overrides)
+    validation = run_step(step("changes", "Validate Change Classification"), context)
+    context["needs.changes.result"] = "failure" if validation.returncode else "success"
     return context
 
 
@@ -123,34 +144,60 @@ def gate(name, context, *, cancelled=False):
             return "skipped"
     if not evaluate(condition, context, cancelled):
         return "skipped"
-    if name in (SUMMARY, LINUX, NATIVE):
-        checks = steps.split("      - name: Checkout", 1)[0]
-        for step in checks.split("      - name: ")[1:]:
-            script = step.split("        run: ", 1)[1]
-            if script.startswith(">-\n"):
-                script = " ".join(script.splitlines()[1:])
-            else:
-                script = dedent(script.removeprefix("|\n"))
-            script = re.sub(r"\$\{\{ (needs\.[\w.-]+) \}\}",
-                            lambda m: context.get(m[1], ""), script)
-            result = subprocess.run(["bash", "-e", "-c", script], capture_output=True)
-            if result.returncode:
-                return "failure"
+    checks = steps.split("      - name: Checkout", 1)[0]
+    for check in checks.split("      - name: ")[1:]:
+        if run_step(check, context).returncode:
+            return "failure"
     return "success"
 
 
 class GateTests(unittest.TestCase):
+    def test_decisions_for_every_filter_combination(self):
+        events = [
+            ("pull_request", "main", ()),
+            ("pull_request", "main", ("unrelated",)),
+            ("pull_request", "main", ("build-cross-platform",)),
+            ("pull_request", "release/v1", ()),
+            ("push", "main", ()),
+            ("push", "release/v1", ()),
+            ("workflow_dispatch", "main", ()),
+            ("schedule", "main", ()),
+        ]
+        for flags in product((False, True), repeat=len(FILTERS)):
+            paths = {key for key, enabled in zip(FILTERS, flags) if enabled}
+            for event, branch, labels in events:
+                with self.subTest(event=event, branch=branch, labels=labels, paths=paths):
+                    context = change_outputs(event, branch, paths, labels)
+                    auto = event in ("schedule", "workflow_dispatch")
+                    eligible = (event, branch) != ("push", "main")
+                    flow = eligible and (auto or bool(paths & {"gui", "version", "e2e", "ci"}))
+                    native = flow or (eligible and "chip_viewer" in paths)
+                    bundle = auto or bool(paths - {"packaging"}) or (
+                        event == "pull_request" and
+                        (branch.startswith("release/v") or "packaging" in paths or "build-cross-platform" in labels)
+                    )
+                    for key, expected in zip((*DECISIONS, "run_electron_bundle"),
+                                             (flow or native, flow, native, bundle)):
+                        self.assertEqual(context[f"needs.changes.outputs.{key}"], str(expected).lower(), key)
+
     def test_events_and_paths(self):
-        e2e = {VIEWER, RUNTIME, MATRIX, NATIVE, SUMMARY}
-        gui = {"check-version", "gui-checks", VIEWER, LINUX}
+        e2e = set(DEPENDENCIES) | {SUMMARY}
+        gui = {"check-version", "gui-checks", VIEWER, BUNDLES, LINUX}
         cross = set(CROSS)
         for event, branch, filters, labels, expected in [
             ("pull_request", "main", [], [], set()),
             ("pull_request", "main", ["e2e"], [], e2e),
             ("pull_request", "main", ["gui"], [], gui | e2e),
             ("pull_request", "main", ["gui"], ["build-cross-platform"], gui | e2e | cross),
+            ("pull_request", "main", [], ["build-cross-platform"], cross | {BUNDLES}),
+            ("pull_request", "release/v1", [], [], cross | {BUNDLES, "check-version"}),
+            ("pull_request", "main", ["packaging"], [], cross | {BUNDLES}),
             ("pull_request", "main", ["build"], [], gui | cross),
-            ("pull_request", "main", ["chip_viewer"], [], e2e | cross | {"chip-viewer-rust", LINUX}),
+            ("pull_request", "main", ["version"], [], (gui - {"gui-checks"}) | e2e | cross),
+            ("pull_request", "main", ["ci"], [], gui | e2e | cross | {"chip-viewer-rust"}),
+            ("pull_request", "main", ["chip_viewer"], [], (e2e - {MATRIX}) | cross | {"chip-viewer-rust", LINUX}),
+            ("pull_request", "main", ["gui", "chip_viewer"], [], gui | e2e | cross | {"chip-viewer-rust"}),
+            ("push", "main", ["chip_viewer"], [], cross | {VIEWER, BUNDLES, LINUX, "chip-viewer-rust"}),
             ("push", "main", ["gui"], [], gui | cross),
             ("push", "release/v1", ["gui"], [], gui | e2e | cross),
             ("schedule", "main", [], [], e2e),
@@ -158,13 +205,15 @@ class GateTests(unittest.TestCase):
         ]:
             with self.subTest(event=event, branch=branch, filters=filters, labels=labels):
                 context = context_for(event, branch, filters, labels)
-                for name in ("check-version", "gui-checks", "chip-viewer-rust", VIEWER,
-                             RUNTIME, MATRIX, NATIVE, SUMMARY, LINUX, *CROSS):
+                for name in ("check-version", "gui-checks", "chip-viewer-rust",
+                             *DEPENDENCIES, SUMMARY, LINUX, *CROSS):
                     result = gate(name, context)
                     self.assertEqual(result, "success" if name in expected else "skipped", name)
                     context[f"needs.{name}.result"] = result
                 pr = event == "pull_request"
                 self.assertEqual(evaluate(expression(CI, "cancel-in-progress"), context), pr)
+                self.assertEqual(evaluate(expression(job(MATRIX), "ECOS_E2E_CLI_THROUGH_STEP"), context),
+                                 "diff_sizing" if pr else "")
                 for key, value in (("START_AFTER_STEP", "preplace" if pr else "filler"),
                                    ("THROUGH_STEP", "diff_sizing" if pr else "")):
                     setting = expression(job(MATRIX), "ECOS_E2E_CONCURRENCY_" + key)
@@ -191,66 +240,97 @@ class GateTests(unittest.TestCase):
                         context = context_for(event, filters=filters, raw_overrides={key: value})
                         self.assertEqual(context["needs.changes.result"], "failure")
                         self.assertEqual(gate(SUMMARY, context), "failure")
-                        context["needs.check-version.result"] = gate("check-version", context)
+                        for name in ("check-version", BUNDLES):
+                            context[f"needs.{name}.result"] = gate(name, context)
                         for name in CROSS:
                             with self.subTest(job=name):
                                 self.assertEqual(gate(name, context), "skipped")
 
     def test_failed_classification_blocks_appimage_when_viewer_was_requested(self):
         context = context_for(filters=["chip_viewer"], raw_overrides={"gui": None})
-        for name in ("check-version", VIEWER):
+        for name in ("check-version", VIEWER, BUNDLES):
             context[f"needs.{name}.result"] = gate(name, context)
             self.assertEqual(context[f"needs.{name}.result"], "skipped")
         self.assertEqual(gate(LINUX, context), "failure")
         self.assertEqual(gate(SUMMARY, context), "failure")
 
     def test_change_detection_must_succeed_and_make_an_explicit_decision(self):
-        for changes, output in [
-            ("failure", None), ("cancelled", None), ("failure", "false"),
-            ("cancelled", "true"), ("success", None), ("success", ""), ("success", "invalid"),
-        ]:
-            with self.subTest(changes=changes, output=output):
-                context = {"needs.changes.result": changes}
-                if output is not None:
-                    context["needs.changes.outputs.run_e2e"] = output
-                # Even successful downstream results must not mask a bad decision.
-                for name in (VIEWER, RUNTIME, MATRIX, NATIVE):
-                    context[f"needs.{name}.result"] = "success"
-                self.assertEqual(gate(SUMMARY, context, cancelled=changes == "cancelled"), "failure")
+        for filters in ([], ["gui"], ["chip_viewer"]):
+            context = context_for(filters=filters)
+            for name in DEPENDENCIES:
+                context[f"needs.{name}.result"] = "success"
+            for changes in ("failure", "cancelled", "skipped"):
+                with self.subTest(filters=filters, changes=changes):
+                    bad = {**context, "needs.changes.result": changes}
+                    self.assertEqual(gate(SUMMARY, bad, cancelled=changes == "cancelled"), "failure")
+            for key in DECISIONS:
+                for value in (None, "", "invalid", "TRUE", "false "):
+                    with self.subTest(filters=filters, key=key, value=value):
+                        bad = context.copy()
+                        output = f"needs.changes.outputs.{key}"
+                        if value is None:
+                            del bad[output]
+                        else:
+                            bad[output] = value
+                        self.assertEqual(gate(SUMMARY, bad), "failure")
+
+    def test_product_decisions_must_agree_and_unused_jobs_may_only_skip_or_succeed(self):
+        context = context_for()
+        for name in DEPENDENCIES:
+            context[f"needs.{name}.result"] = "success"
+        for overall, flow, native in product((False, True), repeat=3):
+            with self.subTest(overall=overall, flow=flow, native=native):
+                for key, value in zip(DECISIONS, (overall, flow, native)):
+                    context[f"needs.changes.outputs.{key}"] = str(value).lower()
+                if overall != (flow or native):
+                    self.assertEqual(gate(SUMMARY, context), "failure")
+                elif not overall:
+                    self.assertEqual(gate(SUMMARY, context), "skipped")
+                else:
+                    self.assertEqual(gate(SUMMARY, context), "success")
+                    for name, required in ((MATRIX, flow), (NATIVE, native), (VIEWER, native)):
+                        for result in ("skipped", "failure", "cancelled", ""):
+                            changed = {**context, f"needs.{name}.result": result}
+                            allowed = not required and result == "skipped"
+                            self.assertEqual(gate(SUMMARY, changed), "success" if allowed else "failure", name)
 
     def test_product_requires_every_dependency(self):
-        for dependency in (VIEWER, RUNTIME, MATRIX, NATIVE):
+        for dependency in DEPENDENCIES:
             for result in ("failure", "cancelled", "skipped"):
                 with self.subTest(dependency=dependency, result=result):
                     context = context_for(filters=["gui"])
-                    for name in (VIEWER, RUNTIME, MATRIX, NATIVE):
+                    for name in DEPENDENCIES:
                         context[f"needs.{name}.result"] = result if name == dependency else "success"
                     self.assertEqual(gate(SUMMARY, context), "failure")
+                    if dependency == RUNTIME:
+                        for name in (NATIVE, MATRIX):
+                            self.assertEqual(gate(name, context), "skipped")
 
-    def test_skipped_viewer_is_only_valid_for_jobs_that_do_not_use_it(self):
-        for path in ("build", "gui"):
-            with self.subTest(path=path):
-                context = context_for(filters=[path])
-                context[f"needs.{VIEWER}.result"] = "skipped"
+    def test_artifact_gates(self):
+        for path, dependency, result in product(
+            ("gui", "build", "chip_viewer", "docs"), (VIEWER, BUNDLES), ("failure", "cancelled", "skipped")
+        ):
+            with self.subTest(path=path, dependency=dependency, result=result):
+                # Unrelated docs plus a cross-platform label need bundles but not E2E or AppImage.
+                context = context_for(filters=[path], labels=["build-cross-platform"])
                 context["needs.check-version.result"] = "success"
-                context[f"needs.{RUNTIME}.result"] = "success" if path == "gui" else "skipped"
-                self.assertEqual(gate(LINUX, context), "failure")
-                for name in (NATIVE, SUMMARY):
-                    self.assertEqual(gate(name, context), "failure" if path == "gui" else "skipped")
-
-    def test_viewer_failure_blocks_both_required_checks(self):
-        for filters in (["gui"], ["build"], []):
-            for result in ("failure", "cancelled"):
-                with self.subTest(filters=filters, result=result):
-                    context = context_for(filters=filters)
-                    context[f"needs.{VIEWER}.result"] = result
-                    context["needs.check-version.result"] = "success"
-                    context[f"needs.{RUNTIME}.result"] = "success"
+                for name in DEPENDENCIES:
+                    context[f"needs.{name}.result"] = result if name == dependency else "success"
+                e2e = path in ("gui", "chip_viewer")
+                for name in (MATRIX, NATIVE):
+                    expected = "success" if name == MATRIX and dependency == VIEWER else "failure"
+                    if not e2e or (name == MATRIX and path == "chip_viewer"):
+                        expected = "skipped"
+                    self.assertEqual(gate(name, context), expected, name)
+                for name in CROSS:
+                    self.assertEqual(gate(name, context), "skipped" if dependency == BUNDLES else "success", name)
+                summary_skips = not e2e and dependency == VIEWER and result == "skipped"
+                linux_skips = path == "docs" and dependency == VIEWER and result == "skipped"
+                self.assertEqual(gate(SUMMARY, context), "skipped" if summary_skips else "failure")
+                self.assertEqual(gate(LINUX, context), "skipped" if linux_skips else "failure")
+                if result == "cancelled":
                     for name in (SUMMARY, LINUX):
-                        self.assertEqual(gate(name, context, cancelled=result == "cancelled"),
-                                         "failure", name)
-                    if "gui" in filters:
-                        self.assertEqual(gate(NATIVE, context), "failure")
+                        self.assertEqual(gate(name, context, cancelled=True), "failure", name)
 
     def test_packaging_version_gate(self):
         for event, branch, path, required in [
@@ -269,6 +349,7 @@ class GateTests(unittest.TestCase):
                 self.assertEqual(context["needs.changes.outputs.run_version"], str(required).lower())
                 self.assertEqual(gate("check-version", context), "success" if required else "skipped")
                 context[f"needs.{VIEWER}.result"] = "success"
+                context[f"needs.{BUNDLES}.result"] = "success"
                 for result in ("success", "skipped", "failure", "cancelled"):
                     with self.subTest(version=result):
                         context["needs.check-version.result"] = result
@@ -288,6 +369,7 @@ class GateTests(unittest.TestCase):
                     else:
                         context[key] = decision
                     context[f"needs.{VIEWER}.result"] = "success"
+                    context[f"needs.{BUNDLES}.result"] = "success"
                     context["needs.check-version.result"] = result
                     self.assertEqual(gate(LINUX, context), "failure")
                     for name in CROSS:
@@ -296,17 +378,19 @@ class GateTests(unittest.TestCase):
     def test_cancellation_cannot_hide_required_version_failure(self):
         context = context_for(filters=["build"])
         context[f"needs.{VIEWER}.result"] = "success"
+        context[f"needs.{BUNDLES}.result"] = "success"
         for result in ("failure", "cancelled"):
             with self.subTest(version=result):
                 context["needs.check-version.result"] = result
                 self.assertEqual(gate(LINUX, context, cancelled=True), "failure")
 
-    def test_cancellation_does_not_start_packaging_after_successful_builds(self):
-        context = context_for(filters=["build"])
-        context[f"needs.{VIEWER}.result"] = "success"
-        context["needs.check-version.result"] = "success"
-        for name in (LINUX, *CROSS):
+    def test_cancellation_does_not_start_e2e_or_packaging_after_successful_builds(self):
+        context = context_for(filters=["gui"], labels=["build-cross-platform"])
+        for dependency in (VIEWER, BUNDLES, RUNTIME, "check-version"):
+            context[f"needs.{dependency}.result"] = "success"
+        for name in (MATRIX, NATIVE, LINUX, *CROSS):
             with self.subTest(job=name):
+                self.assertEqual(gate(name, context), "success")
                 self.assertEqual(gate(name, context, cancelled=True), "skipped")
 
 
@@ -325,7 +409,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("    name: Check Commit Messages", job("commit-message", metadata).splitlines())
 
     def test_release_still_builds_and_verifies_both_packages(self):
-        release = job("build", (WORKFLOWS / "release.yml").read_text())
+        release = job("build", RELEASE.read_text())
         self.assertIn("run: make setup\n", release)
         self.assertIn("run: make build\n", release)
         verify = release.split("- name: Verify Linux packages", 1)[1].split("- name:", 1)[0]
@@ -333,6 +417,176 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--appimage-version", verify)
         self.assertIn("build/ECOS-Studio_*.deb", verify)
         self.assertIn("dpkg-deb --info", verify)
+
+    def test_gui_filter_includes_renderer_docs(self):
+        gui = job("changes").split("            gui:\n", 1)[1].split("            packaging:", 1)[0]
+        self.assertIn("- 'ecos/docs/user-guide.md'", gui)
+        self.assertIn("- 'ecos/docs/asset/**'", gui)
+
+    def test_linux_runtime_packages_are_ci_only(self):
+        deps = (ACTIONS / "install-gui-linux-deps/action.yml").read_text()
+        self.assertIn("default: 'dev'", deps.split("  mode:", 1)[1].split("  extra-packages:", 1)[0])
+        self.assertIn("xauth", deps)
+        release = job("build", RELEASE.read_text()).split("uses: ./.github/actions/install-gui-linux-deps", 1)[1]
+        self.assertNotIn("mode:", release.split("- name:", 1)[0])
+        for name, packages in {
+            "gui-checks": "xvfb libasound2",
+            LINUX: "jq",
+            MATRIX: "xvfb jq lbzip2",
+            NATIVE: ("xvfb jq lbzip2 at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl "
+                     "libgl1-mesa-dri libgl1 libegl1 libegl-mesa0 libglib2.0-bin libxkbcommon-x11-0"),
+        }.items():
+            with self.subTest(job=name):
+                install = step(name, "Install Linux GUI Dependencies")
+                self.assertIn("uses: ./.github/actions/install-gui-linux-deps", install)
+                self.assertIn("mode: runtime", install)
+                extra = install.split("extra-packages:", 1)[1].strip().removeprefix(">-")
+                self.assertCountEqual(extra.split(), packages.split())
+
+    def test_gui_checks_report_both_channels_and_propagate_failures(self):
+        static = step("gui-checks", "Run GUI Static Checks and Build")
+        self.assertEqual(static.count("$!"), 2)
+        commands = ["typecheck", "lint", "fmt:check", "desktop:build"]
+        stub = '''pnpm() {
+          test "$1" = run
+          echo "$2"
+          if [[ "$2" == "$FAIL" ]]; then return 17; fi
+        }'''
+        for fail in ("", *commands):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                result = run_step(static, {}, prelude=stub, env={"FAIL": fail, "RUNNER_TEMP": tmp})
+                self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
+                # A failed typecheck must not interrupt the independent build channel.
+                expected = commands[:commands.index(fail) + 1] if fail in commands[1:] else commands
+                self.assertEqual(result.stdout.splitlines(), expected)
+        gui = job("gui-checks")
+        self.assertLess(gui.index(static), gui.index("pnpm run test"))
+        self.assertLess(gui.index("pnpm run test"), gui.index("xvfb-run --auto-servernum pnpm run desktop:smoke"))
+
+    def test_cached_viewer_builds(self):
+        action = (ACTIONS / "build-chip-viewer-cached/action.yml").read_text()
+        self.assertNotIn("restore-keys", action)
+        self.assertIn("git rev-parse HEAD:ecos/chip-viewer", action)
+        self.assertIn("^[0-9a-fA-F]{40}$", action)
+        self.assertIn("uses: actions/cache/restore@v4", action)
+        self.assertIn("key: chip-viewer-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ci-fast-release }}-"
+                      "${{ hashFiles('.github/actions/setup-rust-cache/action.yml', "
+                      "'.github/actions/build-chip-viewer-cached/action.yml') }}-${{ steps.meta.outputs.sha }}", action)
+        self.assertIn("uses: actions/cache/save@v4", action)
+        self.assertIn("key: ${{ steps.bin_cache.outputs.cache-primary-key }}", action)
+        verify = action.index("- name: Verify Chip Viewer Binary")
+        save = action.index("- name: Save Chip Viewer Binary")
+        self.assertLess(action.index("cargo build --release"), verify)
+        self.assertLess(verify, save)
+        self.assertNotIn("if:", action[verify:save])
+        self.assertIn("name: chip-viewer-native-linux-x86_64", step(VIEWER, "Upload Native Chip Viewer"))
+        for name in (VIEWER, *CROSS):
+            with self.subTest(job=name):
+                binary = "chip-viewer-native.exe" if name == "build-windows" else "chip-viewer-native"
+                build = step(name, "Build Native Chip Viewer")
+                self.assertIn("uses: ./.github/actions/build-chip-viewer-cached", build)
+                self.assertIn(f"          binary-name: {binary}", build.splitlines())
+                self.assertIn("ci-fast-release: 'true'", build)
+                self.assertNotIn("setup-rust-cache", job(name))
+                self.assertNotIn("cargo build", job(name))
+
+    def test_electron_bundle_cache_inputs(self):
+        meta = step(BUNDLES, "Resolve Electron Bundle Inputs")
+        self.assertIn("git rev-parse HEAD:ecos/gui", meta)
+        self.assertIn("git rev-parse HEAD:ecos/docs", meta)
+        stub = '''git() {
+          case "$2" in
+            HEAD:ecos/gui) echo "$GUI" ;;
+            HEAD:ecos/docs) echo "$DOCS" ;;
+            *) return 1 ;;
+          esac
+        }'''
+        for key, invalid in product(("GUI", "DOCS"), ("", "1" * 39, "z" * 40, "0" * 41, None)):
+            with self.subTest(key=key, invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                env = {"GUI": "a" * 40, "DOCS": "2" * 40, "GITHUB_OUTPUT": str(output)}
+                if invalid is not None:
+                    env[key] = invalid
+                result = run_step(meta, {}, prelude=stub, env=env)
+                self.assertEqual(result.returncode == 0, invalid is None, result.stderr)
+                if invalid is None:
+                    self.assertEqual(output.read_text().splitlines(), [f"gui_sha={env['GUI']}", f"docs_sha={env['DOCS']}"])
+
+    def test_electron_bundle_cache_and_artifact(self):
+        restore = step(BUNDLES, "Restore Electron Bundles Cache")
+        self.assertNotIn("restore-keys", job(BUNDLES))
+        self.assertIn("uses: actions/cache/restore@v4", restore)
+        self.assertIn(f"path: {DIST}", restore)
+        self.assertIn("key: electron-dist-v1-${{ hashFiles('ecos/gui/.nvmrc', '.github/actions/setup-node-pnpm/action.yml') }}-"
+                      "${{ steps.meta.outputs.gui_sha }}-${{ steps.meta.outputs.docs_sha }}", restore)
+        for title, command in {
+            "Set Up Node.js": "uses: ./.github/actions/setup-node-pnpm",
+            "Install Dependencies": "run: pnpm install --frozen-lockfile",
+            "Build Electron Bundles": "run: pnpm run desktop:build",
+            "Save Electron Bundles Cache": "uses: actions/cache/save@v4",
+        }.items():
+            build = step(BUNDLES, title)
+            self.assertIn(command, build)
+            self.assertEqual(expression(build, "if"), "steps.dist_cache.outputs.cache-hit != 'true'")
+        save = step(BUNDLES, "Save Electron Bundles Cache")
+        self.assertIn("key: ${{ steps.dist_cache.outputs.cache-primary-key }}", save)
+        self.assertIn(f"path: {DIST}", save)
+        verify = step(BUNDLES, "Verify Electron Bundles")
+        self.assertNotIn("if:", verify)
+        self.assertIn("working-directory: ecos/gui/apps/desktop-electron", verify)
+        for path in ("main/index.js", "main/runnerEntry.js", "preload/index.cjs", "renderer/index.html"):
+            self.assertIn(f"test -s dist/{path}", verify)
+        upload = step(BUNDLES, "Upload Electron Bundles")
+        self.assertNotIn("if:", upload)
+        self.assertIn("uses: actions/upload-artifact@v4", upload)
+        self.assertIn("name: electron-bundles", upload)
+        self.assertIn(f"path: {DIST}", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        self.assertIn("retention-days: 1", upload)
+        bundles = job(BUNDLES)
+        self.assertLess(bundles.index(step(BUNDLES, "Build Electron Bundles")), bundles.index(verify))
+        self.assertLess(bundles.index(verify), bundles.index(save))
+        self.assertLess(bundles.index(verify), bundles.index(upload))
+        self.assertLess(bundles.index(save), bundles.index(upload))
+        for name in (MATRIX, NATIVE, LINUX, *CROSS):
+            with self.subTest(job=name):
+                download = step(name, "Download Electron Bundles")
+                self.assertIn("uses: actions/download-artifact@v4", download)
+                self.assertIn("name: electron-bundles", download)
+                self.assertIn(f"path: {DIST}", download)
+                self.assertNotRegex(job(name), r"pnpm .*run (?:desktop:)?build\b")
+
+    def test_windows_builder_cache_resolves_local_app_data(self):
+        resolve = step("build-windows", "Resolve Electron Builder Cache Path")
+        self.assertIn("shell: pwsh", resolve)
+        self.assertIn(r"Join-Path $env:LOCALAPPDATA 'electron-builder\Cache'", resolve)
+        self.assertIn('"path=$cache" >> $env:GITHUB_OUTPUT', resolve)
+        cache = step("build-windows", "Cache Electron Builder Tools")
+        self.assertIn("uses: actions/cache@v4", cache)
+        self.assertIn("path: ${{ steps.builder_cache.outputs.path }}", cache)
+        self.assertIn("${{ runner.os }}-${{ runner.arch }}-"
+                      "${{ hashFiles('ecos/gui/pnpm-lock.yaml', 'ecos/gui/apps/desktop-electron/electron-builder.yml') }}", cache)
+        self.assertNotIn("%LOCALAPPDATA%", job("build-windows"))
+
+    def test_native_editing_slices(self):
+        native = job(NATIVE)
+        self.assertIn("name: E2E Desktop Flow (gcd, native-editing, ${{ matrix.slice }})", native)
+        self.assertIn("fail-fast: false", native)
+        self.assertIn("slice: [wire-pdn, macro-ipc]", native)
+        self.assertIn("name: e2e-flow-workspace-gcd-native-editing-${{ matrix.slice }}", native)
+        run = step(NATIVE, "Run Native Editing Journeys")
+        command = ("--auto-servernum pnpm --filter @ecos-studio/desktop-electron "
+                   "exec vitest run --config vitest.e2e.config.ts").split()
+        for value, files in {
+            "wire-pdn": ["e2e/wire-pdn-editing.e2e.ts"],
+            "macro-ipc": ["e2e/manual-macro-placement.e2e.ts", "e2e/chip-viewer-native-ipc.e2e.ts"],
+            "unknown": [],
+            "": [],
+        }.items():
+            with self.subTest(slice=value):
+                result = run_step(run, {"matrix.slice": value}, prelude='xvfb-run() { echo "$@"; }')
+                self.assertEqual(result.returncode, 0 if files else 1, result.stderr)
+                self.assertEqual(result.stdout.split(), command + files if files else [])
 
     def test_lightweight_ci_packaging(self):
         build = job("build-appimage")

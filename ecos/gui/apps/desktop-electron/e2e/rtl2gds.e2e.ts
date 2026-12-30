@@ -7,6 +7,7 @@ import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/la
 import { prepareDesign, type E2EDesign } from './support/design'
 import { readChecklistCardMismatches, readFlowSteps } from './support/flow'
 import { createMilestoneShots } from './support/screenshots'
+import { reviewAndExportSignoffPackage } from './support/signoff'
 import {
   cancelFlow,
   createBackendProject,
@@ -396,6 +397,19 @@ describe('product e2e: backend rtl2gds journey', () => {
       await drawer.waitFor({ state: 'hidden' })
     }
   }, 120_000)
+
+  it.skipIf(Boolean(process.env.ECOS_E2E_DESIGN_DIR))(
+    'reviews and exports the completed GCD signoff package',
+    async () => {
+      expect.hasAssertions()
+      await reviewAndExportSignoffPackage(
+        launched!,
+        join(outDir, 'gcd_signoff_package.tar.gz'),
+        () => shot('rtl2gds-signoff-review'),
+      )
+    },
+    180_000,
+  )
 
   it.skipIf(!process.env.ECOS_E2E_LIT_SUITE)(
     'passes the signoff-lit artifact gate',

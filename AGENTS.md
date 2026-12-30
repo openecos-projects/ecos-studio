@@ -43,10 +43,13 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   `release/v*` pushes, nightly schedules, and manual runs. Pushes to `main`
   skip E2E and run fast checks and packaging for relevant paths.
   The `e2e-desktop-flow` matrix runs `rtl2gds`, `cli-flow`, `flow-concurrency`,
-  and `gui-p0` on separate runners. The `e2e-native-editing` job reuses the
-  Linux Chip Viewer binary built for AppImage packaging. The required
-  `Product E2E` check gates all four journeys, native editing, the shared
-  viewer build, and runtime setup. See `ecos/gui/AGENTS.md` for local setup.
+  and `gui-p0`. On PRs, `cli-flow` ends at `diff_sizing`; `rtl2gds` runs the
+  full flow and checks Signoff Review and Export. Chip Viewer-only PRs skip
+  this matrix and run just the `wire-pdn` and `macro-ipc` native editing slices.
+  E2E and packaging share `electron-bundles`; native editing and AppImage also
+  share the cached Linux `chip-viewer-native` binary. The required `Product E2E`
+  check gates the selected journeys, shared builds, and pinned runtime setup.
+  See `ecos/gui/AGENTS.md` for local setup.
   ECC owns the full design matrix and physical-signoff regression coverage.
   PR title or description edits only run PR Metadata and do not replace or
   cancel product CI results. GUI integration tests exercise the pinned

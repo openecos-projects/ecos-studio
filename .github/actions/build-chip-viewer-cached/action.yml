@@ -1,0 +1,89 @@
+name: Build Cached Chip Viewer
+description: Restore or build the native Chip Viewer for the current platform and source tree.
+
+inputs:
+  binary-name:
+    description: Native binary filename, including .exe on Windows.
+    required: false
+    default: 'chip-viewer-native'
+  ci-fast-release:
+    description: Use parallel code generation without LTO for CI builds.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Chip Viewer Build Inputs
+      id: meta
+      shell: bash
+      env:
+        BINARY_NAME: ${{ inputs.binary-name }}
+        CI_FAST_RELEASE: ${{ inputs.ci-fast-release }}
+      run: |
+        set -euo pipefail
+        sha="$(git rev-parse HEAD:ecos/chip-viewer)"
+        if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+          echo '::error::Invalid Chip Viewer tree SHA' >&2
+          exit 1
+        fi
+        if [[ "$CI_FAST_RELEASE" != true && "$CI_FAST_RELEASE" != false ]]; then
+          echo '::error::ci-fast-release must be true or false' >&2
+          exit 1
+        fi
+        if [[ "$BINARY_NAME" != chip-viewer-native && "$BINARY_NAME" != chip-viewer-native.exe ]]; then
+          echo '::error::binary-name must be chip-viewer-native or chip-viewer-native.exe' >&2
+          exit 1
+        fi
+        {
+          echo "sha=$sha"
+          echo "binary_path=ecos/chip-viewer/target/release/$BINARY_NAME"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore Chip Viewer Binary
+      id: bin_cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.meta.outputs.binary_path }}
+        key: chip-viewer-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ci-fast-release }}-${{ hashFiles('.github/actions/setup-rust-cache/action.yml', '.github/actions/build-chip-viewer-cached/action.yml') }}-${{ steps.meta.outputs.sha }}
+
+    - name: Set Up Rust
+      if: ${{ steps.bin_cache.outputs.cache-hit != 'true' }}
+      uses: ./.github/actions/setup-rust-cache
+      with:
+        workspaces: ecos/chip-viewer
+        key: ${{ inputs.ci-fast-release == 'true' && 'ci-fast-release' || '' }}
+
+    - name: Build Native Chip Viewer
+      if: ${{ steps.bin_cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      env:
+        CI_FAST_RELEASE: ${{ inputs.ci-fast-release }}
+      run: |
+        set -euo pipefail
+        if [[ "$CI_FAST_RELEASE" == true ]]; then
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          export CARGO_PROFILE_RELEASE_LTO=off
+        fi
+        cargo build --release --manifest-path ecos/chip-viewer/Cargo.toml -p chip-viewer-native
+
+    - name: Verify Chip Viewer Binary
+      shell: bash
+      env:
+        BINARY_PATH: ${{ steps.meta.outputs.binary_path }}
+      run: |
+        set -euo pipefail
+        test -f "$BINARY_PATH"
+        test -s "$BINARY_PATH"
+        if [[ "$RUNNER_OS" != Windows ]]; then
+          chmod +x "$BINARY_PATH"
+          test -x "$BINARY_PATH"
+        fi
+
+    # Save before rust-cache cleans workspace artifacts in its post-job step.
+    - name: Save Chip Viewer Binary
+      if: ${{ steps.bin_cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.meta.outputs.binary_path }}
+        key: ${{ steps.bin_cache.outputs.cache-primary-key }}

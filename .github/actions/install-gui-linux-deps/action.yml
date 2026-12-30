@@ -2,6 +2,10 @@ name: Install GUI Linux Dependencies
 description: Install Linux packages required by Electron GUI checks and packaging.
 
 inputs:
+  mode:
+    description: Install development dependencies (dev) or only missing runtime packages (runtime).
+    required: false
+    default: 'dev'
   extra-packages:
     description: Additional apt packages to install.
     required: false
@@ -12,7 +16,43 @@ runs:
   steps:
     - name: Install packages
       shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
       run: |
+        set -euo pipefail
+        if [[ "$MODE" == runtime ]]; then
+          packages=(
+            libasound2 libatk-bridge2.0-0 libdrm2 libgbm1 libgtk-3-0
+            libnss3 libxkbcommon0 libxss1 libxtst6 xauth
+          )
+          extra_packages=()
+          if [[ -n "${EXTRA_PACKAGES//[[:space:]]/}" ]]; then
+            read -r -a extra_packages <<< "${EXTRA_PACKAGES//$'\n'/ }"
+          fi
+          missing=()
+          for package in "${packages[@]}" "${extra_packages[@]}"; do
+            [[ -n "$package" ]] || continue
+            if [[ "$package" == -* ]]; then
+              echo '::error::Expected a package name, not an apt option' >&2
+              exit 1
+            fi
+            if ! dpkg-query -W -f='${Status}\n' -- "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} == 0 )); then
+            echo 'All runtime packages are installed; skipping apt-get.'
+            exit 0
+          fi
+          sudo apt-get update &&
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --fix-missing "${missing[@]}"
+          exit $?
+        elif [[ "$MODE" != dev ]]; then
+          echo '::error::mode must be dev or runtime' >&2
+          exit 1
+        fi
+
         sudo apt-get update
 
         packages=(
@@ -37,8 +77,8 @@ runs:
           libxtst-dev
         )
 
-        if [[ -n "${{ inputs.extra-packages }}" ]]; then
-          read -r -a extra_packages <<< "${{ inputs.extra-packages }}"
+        if [[ -n "$EXTRA_PACKAGES" ]]; then
+          read -r -a extra_packages <<< "$EXTRA_PACKAGES"
           packages+=("${extra_packages[@]}")
         fi
 
