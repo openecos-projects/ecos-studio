@@ -21,9 +21,16 @@ warnings. Execution status and signoff readiness are explained in the
 ## Download ECOS Studio Alpha
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [Releases](https://github.com/openecos-projects/ecos-studio/releases).
-These are Alpha test builds. To install the Debian package, run
-`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the actual filename.
+or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+(or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
+These are Alpha test builds.
+
+To download and install the Debian package, run:
+
+```bash
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+```
 
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
 Preview the download and disk requirements, then choose **standard** (~195 MB,
@@ -34,17 +41,16 @@ components without downloading them twice. The packaged Sizer works as an
 offline seed and stays available to `ecos-ecc` after the AppImage exits.
 See the [installation guide](docs/user-guide.md#managing-resources).
 
-Download the AppImage from the release page, make it executable, and run it from
-a Linux x86_64 desktop with X11 or Wayland and glibc 2.34 or newer. In the
-directory containing the downloaded AppImage:
+Download and run the AppImage on a Linux x86_64 desktop with X11 or Wayland
+and glibc 2.34 or newer.
 
 ```bash
-chmod +x ./ECOS-Studio*.AppImage
-./ECOS-Studio*.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
 ```
 
-Use the exact filename if the directory contains more than one AppImage. See
-the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
+See the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
 
 ## Using ECOS Studio
 
