@@ -42,11 +42,21 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   Product E2E runs GCD against the pinned ECC runtime on relevant PRs and
   `release/v*` pushes, nightly schedules, and manual runs. Pushes to `main`
   skip E2E and run fast checks and packaging for relevant paths.
-  The `e2e-desktop-flow` matrix runs `rtl2gds`, `cli-flow`, `flow-concurrency`,
-  and `gui-p0` on separate runners. The `e2e-native-editing` job reuses the
-  Linux Chip Viewer binary built for AppImage packaging. The required
-  `Product E2E` check gates all four journeys, native editing, the shared
-  viewer build, and runtime setup. See `ecos/gui/AGENTS.md` for local setup.
+  Subdomain path routing selects only the affected E2E jobs (`e2e-gui-p0`
+  split into `shard-a` and `shard-b`, `e2e-desktop-flow` for `rtl2gds`,
+  `cli-flow`, and `flow-concurrency`, and `e2e-native-editing` for `wire-pdn`
+  and `macro-ipc`); PRs targeting `release/v*` or labeled `run-full-e2e` run
+  the full E2E matrix and AppImage build. On PRs, `cli-flow` ends at
+  `diff_sizing`; `rtl2gds` runs the full flow and checks Signoff Review and
+  Export. `Build Linux AppImage` runs on relevant `push` / `workflow_dispatch`
+  events and on PRs touching packaging, native, build, version, or CI surfaces
+  (or targeting `release/v*` or labeled `build-cross-platform` / `run-full-e2e`).
+  E2E and packaging share `electron-bundles`; native editing and AppImage share
+  the cached Linux `chip-viewer-native` binary. `Chip Viewer Rust Checks` runs
+  `cargo fmt`, Clippy (workspace and `render-pixel-tests`), workspace tests,
+  and a curated software-EGL `render-pixel-tests` smoke suite. The required
+  `Product E2E` check gates the selected journeys, shared builds, and pinned
+  runtime setup. See `ecos/gui/AGENTS.md` for local setup.
   ECC owns the full design matrix and physical-signoff regression coverage.
   PR title or description edits only run PR Metadata and do not replace or
   cancel product CI results. GUI integration tests exercise the pinned

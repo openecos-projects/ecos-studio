@@ -27,15 +27,19 @@ for (const mode of ['view', 'edit'] as const) {
     let service: ChipViewerService | undefined
     try {
       await access(binaries.viewer, constants.X_OK)
-      const env = {
+      const runtimeDir = join(outDir, 'runtime')
+      const env: NodeJS.ProcessEnv = {
         ...process.env,
         ECOS_CHIP_VIEWER_BIN: binaries.viewer,
         ECOS_RENDER_MODE: 'software',
+        ECOS_WINDOW_BACKEND: 'x11',
         PATH: dirname(binaries.ecc) + ':' + process.env.PATH,
-        XDG_RUNTIME_DIR: join(outDir, 'runtime'),
+        XDG_RUNTIME_DIR: runtimeDir,
         HOME: outDir,
       }
-      await mkdir(env.XDG_RUNTIME_DIR, { recursive: true, mode: 0o700 })
+      delete env.WAYLAND_DISPLAY
+      delete env.WAYLAND_SOCKET
+      await mkdir(runtimeDir, { recursive: true, mode: 0o700 })
       if (mode === 'edit') {
         accessibility = await startViewerAccessibility(outDir)
         Object.assign(env, { DBUS_SESSION_BUS_ADDRESS: accessibility.address })

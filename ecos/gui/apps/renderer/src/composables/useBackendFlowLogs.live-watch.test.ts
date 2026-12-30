@@ -61,8 +61,15 @@ vi.mock('@/utils/projectFs', () => ({
   resolveProjectPathAccess: vi.fn(async (path: string) => path),
 }))
 
-async function waitForLiveLogFrame(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 25))
+import {
+  resetSharedFlowLogWorkspaceState,
+  useBackendFlowLogs,
+} from './useBackendFlowLogs'
+
+async function flushFlowLogState(): Promise<void> {
+  await Promise.resolve()
+  await nextTick()
+  await Promise.resolve()
   await nextTick()
 }
 
@@ -149,8 +156,7 @@ function backgroundOperation(): EccBackgroundOperation {
 }
 
 describe('useBackendFlowLogs runtime updates', () => {
-  beforeEach(async () => {
-    const { resetSharedFlowLogWorkspaceState } = await import('./useBackendFlowLogs')
+  beforeEach(() => {
     resetSharedFlowLogWorkspaceState()
     eventSequence = 0
     testState.workspaceSession = ref({
@@ -167,7 +173,6 @@ describe('useBackendFlowLogs runtime updates', () => {
   it('uses ECC log cursors for live output without replacing prior step logs', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -203,9 +208,13 @@ describe('useBackendFlowLogs runtime updates', () => {
         tool: 'yosys',
       }),
     )
-    await waitForLiveLogFrame()
-    expect(Object.values(home.flowLogContentByKey.value)).toContain(
-      'live synthesis log\n',
+    await flushFlowLogState()
+    await vi.waitFor(
+      () =>
+        expect(Object.values(home.flowLogContentByKey.value)).toContain(
+          'live synthesis log\n',
+        ),
+      { interval: 1 },
     )
 
     testState.runtimeEvents.value.push(
@@ -257,7 +266,6 @@ describe('useBackendFlowLogs runtime updates', () => {
         sizeBytes: 9,
         truncated: true,
       })
-      const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
       const scope = effectScope()
       try {
         const home = scope.run(() => useBackendFlowLogs())!
@@ -274,8 +282,10 @@ describe('useBackendFlowLogs runtime updates', () => {
         const priorRead = home.ensureFlowLogSegmentContentLoaded(
           home.flowLogSegments.value[0]!,
         )
-        await vi.waitFor(() =>
-          expect(testState.readOptionalProjectTextFileTail).toHaveBeenCalledOnce(),
+        await flushFlowLogState()
+        await vi.waitFor(
+          () => expect(testState.readOptionalProjectTextFileTail).toHaveBeenCalledOnce(),
+          { interval: 1 },
         )
         if (!pending) {
           await priorRead
@@ -288,16 +298,19 @@ describe('useBackendFlowLogs runtime updates', () => {
         testState.operations!.value = [
           { ...backgroundOperation(), workspaceHandle: 'prior-handle' },
         ]
-        await vi.waitFor(() =>
-          expect(
-            home.flowLogSegments.value.find((s) => s.stepName === 'place'),
-          ).toMatchObject({
-            live: true,
-            contentComplete: false,
-            lastReadOffsetBytes: 0,
-            truncated: false,
-            startedAtMs: expect.any(Number),
-          }),
+        await flushFlowLogState()
+        await vi.waitFor(
+          () =>
+            expect(
+              home.flowLogSegments.value.find((s) => s.stepName === 'place'),
+            ).toMatchObject({
+              live: true,
+              contentComplete: false,
+              lastReadOffsetBytes: 0,
+              truncated: false,
+              startedAtMs: expect.any(Number),
+            }),
+          { interval: 1 },
         )
         expect(home.currentWorkspaceFlowExecutionActive.value).toBe(true)
         expect(Object.values(home.flowLogContentByKey.value)).toEqual([])
@@ -351,24 +364,31 @@ describe('useBackendFlowLogs runtime updates', () => {
         nextOffsetBytes: 30,
         sizeBytes: 30,
       })
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
     testState.operations!.value = [backgroundOperation()]
-    await vi.waitFor(() => {
-      expect(home.flowLogSegments.value).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ live: true, stepName: 'place', tool: 'dreamplace' }),
-          expect.objectContaining({
-            live: false,
-            state: 'Success',
-            stepName: 'Synthesis',
-            tool: 'yosys',
-          }),
-        ]),
-      )
-    })
+    await flushFlowLogState()
+    await vi.waitFor(
+      () => {
+        expect(home.flowLogSegments.value).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              live: true,
+              stepName: 'place',
+              tool: 'dreamplace',
+            }),
+            expect.objectContaining({
+              live: false,
+              state: 'Success',
+              stepName: 'Synthesis',
+              tool: 'yosys',
+            }),
+          ]),
+        )
+      },
+      { interval: 1 },
+    )
     const segment = home.flowLogSegments.value.find(
       (candidate) => candidate.stepName === 'place',
     )!
@@ -434,18 +454,21 @@ describe('useBackendFlowLogs runtime updates', () => {
         nextOffsetBytes: 4,
         sizeBytes: 4,
       })
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
     testState.operations!.value = [backgroundOperation()]
-    await vi.waitFor(() => {
-      expect(home.flowLogSegments.value).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ live: true, stepName: 'place' }),
-        ]),
-      )
-    })
+    await flushFlowLogState()
+    await vi.waitFor(
+      () => {
+        expect(home.flowLogSegments.value).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ live: true, stepName: 'place' }),
+          ]),
+        )
+      },
+      { interval: 1 },
+    )
     await home.ensureFlowLogSegmentContentLoaded(
       home.flowLogSegments.value.find((segment) => segment.stepName === 'place')!,
     )
@@ -473,7 +496,6 @@ describe('useBackendFlowLogs runtime updates', () => {
   it('tracks live timing from step.started and adopts the final ECC runtime on completion', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -530,24 +552,27 @@ describe('useBackendFlowLogs runtime updates', () => {
         tool: 'yosys',
       }),
     )
-    await waitForLiveLogFrame()
-
-    const segment = home.flowLogSegments.value.find(
-      (item) => item.stepName === 'Synthesis',
+    await flushFlowLogState()
+    await vi.waitFor(
+      () => {
+        const segment = home.flowLogSegments.value.find(
+          (item) => item.stepName === 'Synthesis',
+        )
+        expect(segment).toMatchObject({
+          live: false,
+          runtime: '00:00:07',
+          state: 'Success',
+        })
+        expect(segment?.startedAtMs).toBeUndefined()
+      },
+      { interval: 1 },
     )
-    expect(segment).toMatchObject({
-      live: false,
-      runtime: '00:00:07',
-      state: 'Success',
-    })
-    expect(segment?.startedAtMs).toBeUndefined()
     scope.stop()
   })
 
   it('stops live timing when the operation fails or is cancelled', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -568,17 +593,20 @@ describe('useBackendFlowLogs runtime updates', () => {
         state: 'failed',
       }),
     )
-    await waitForLiveLogFrame()
-
-    expect(home.flowLogSegments.value[0]).toMatchObject({ live: false })
-    expect(home.flowLogSegments.value[0]?.startedAtMs).toBeUndefined()
+    await flushFlowLogState()
+    await vi.waitFor(
+      () => {
+        expect(home.flowLogSegments.value[0]).toMatchObject({ live: false })
+        expect(home.flowLogSegments.value[0]?.startedAtMs).toBeUndefined()
+      },
+      { interval: 1 },
+    )
     scope.stop()
   })
 
   it('clears stale log segments when the same path starts a new workspace session', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -638,7 +666,6 @@ describe('useBackendFlowLogs runtime updates', () => {
         workspaceHandle: null,
       }),
     ])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -656,7 +683,6 @@ describe('useBackendFlowLogs runtime updates', () => {
   it('consumes every live log chunk delivered in one reactive batch', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -690,15 +716,19 @@ describe('useBackendFlowLogs runtime updates', () => {
       }),
     )
 
-    await waitForLiveLogFrame()
-
-    expect(Object.values(home.flowLogContentByKey.value)).toContain(
-      'route line one\nroute line two\n',
-    )
-    expect(home.flowLogSegments.value).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ live: true, stepName: 'route', tool: 'ecc' }),
-      ]),
+    await flushFlowLogState()
+    await vi.waitFor(
+      () => {
+        expect(Object.values(home.flowLogContentByKey.value)).toContain(
+          'route line one\nroute line two\n',
+        )
+        expect(home.flowLogSegments.value).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ live: true, stepName: 'route', tool: 'ecc' }),
+          ]),
+        )
+      },
+      { interval: 1 },
     )
     scope.stop()
   })
@@ -706,7 +736,6 @@ describe('useBackendFlowLogs runtime updates', () => {
   it('flushes queued live log chunks before a step completion boundary', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -776,8 +805,6 @@ describe('useBackendFlowLogs runtime updates', () => {
         ],
       },
     })
-    const { resetSharedFlowLogWorkspaceState, useBackendFlowLogs } =
-      await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 
@@ -828,15 +855,19 @@ describe('useBackendFlowLogs runtime updates', () => {
         ],
       },
     })
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
-    await waitForLiveLogFrame()
-
+    await flushFlowLogState()
+    await vi.waitFor(
+      () =>
+        expect(
+          home.flowLogSegments.value.find((item) => item.stepName === 'postRouteLec'),
+        ).toMatchObject({ logPath: expect.any(String) }),
+      { interval: 1 },
+    )
     const segment = home.flowLogSegments.value.find(
       (item) => item.stepName === 'postRouteLec',
     )
-    expect(segment).toMatchObject({ logPath: expect.any(String) })
 
     const loaded = await home.expandFlowLogSegment(segment!)
     expect(loaded).toBe(true)
@@ -885,10 +916,16 @@ describe('useBackendFlowLogs runtime updates', () => {
         ],
       },
     })
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
-    await waitForLiveLogFrame()
+    await flushFlowLogState()
+    await vi.waitFor(
+      () =>
+        expect(
+          home.flowLogSegments.value.find((item) => item.stepName === 'Synthesis'),
+        ).toBeDefined(),
+      { interval: 1 },
+    )
 
     const segment = home.flowLogSegments.value.find(
       (item) => item.stepName === 'Synthesis',
@@ -906,7 +943,6 @@ describe('useBackendFlowLogs runtime updates', () => {
   it('keeps upstream logs but clears affected segments after a GUI single-step rerun', async () => {
     testState.currentProject = ref({ path: '/workspace/demo' })
     testState.runtimeEvents = ref([])
-    const { useBackendFlowLogs } = await import('./useBackendFlowLogs')
     const scope = effectScope()
     const home = scope.run(() => useBackendFlowLogs())!
 

@@ -5,6 +5,10 @@ inputs:
   workspaces:
     description: Rust workspace paths for Swatinem/rust-cache.
     required: true
+  key:
+    description: Additional cache key to distinguish Rust build profiles.
+    required: false
+    default: ''
   cache-targets:
     description: Whether to cache target directories.
     required: false
@@ -16,10 +20,11 @@ runs:
     - name: Setup Rust
       uses: dtolnay/rust-toolchain@1.95.0
       with:
-        components: rustfmt
+        components: rustfmt, clippy
 
     - name: Cache Rust build artifacts
       uses: Swatinem/rust-cache@v2
       with:
         workspaces: ${{ inputs.workspaces }}
+        key: ${{ inputs.key }}
         cache-targets: ${{ inputs.cache-targets }}

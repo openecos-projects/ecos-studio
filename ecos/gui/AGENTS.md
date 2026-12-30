@@ -100,11 +100,28 @@ the repo dev runtime).
 
 CI runs the GCD example on relevant PRs and release-branch pushes, nightly
 schedules, and manual runs. Pushes to main skip the E2E journeys.
-The `e2e-desktop-flow` matrix runs `rtl2gds`, `cli-flow`, `flow-concurrency`,
-and `gui-p0` in parallel. The separate `e2e-native-editing` job uses the same
-Linux Chip Viewer binary as the AppImage build. ECC owns the full design
-matrix, PPA, and physical-signoff regression tests. The optional signoff-lit
-test is skipped when `ECOS_E2E_LIT_SUITE` is unset.
+Subdomain path routing selects only the affected E2E suites: `e2e-gui-p0`
+splits `e2e:gui-fast` across `shard-a` and `shard-b`, `e2e-desktop-flow` runs
+`rtl2gds`, `cli-flow`, and `flow-concurrency`, and `e2e-native-editing` runs
+`wire-pdn` and `macro-ipc`. Unit-test-only GUI PRs skip E2E and packaging;
+narrow non-flow UI PRs run `e2e-gui-p0` only; Chip Viewer-only PRs run
+`e2e-native-editing` and `Chip Viewer Rust Checks` (formatting, Clippy,
+workspace tests, and curated software-EGL `render-pixel-tests` smoke). Add the
+`run-full-e2e` label (or target `release/v*`) to force all E2E suites and
+`Build Linux AppImage` on a PR. `Build Linux AppImage` runs on relevant pushes,
+manual runs, and PRs touching packaging, native, build, version, or CI inputs
+(or carrying `build-cross-platform` / `run-full-e2e`). E2E and packaging
+download the same `electron-bundles`, cached by GUI and docs trees plus Node
+setup inputs. Native editing and AppImage share the cached Linux
+`chip-viewer-native` binary.
+ECC owns the full design matrix, PPA, and physical-signoff regression tests.
+The optional signoff-lit test is skipped when `ECOS_E2E_LIT_SUITE` is unset.
+
+PRs set `ECOS_E2E_CLI_THROUGH_STEP=diff_sizing` to bound `cli-flow` from
+`synthesis` through `diff_sizing`. The full `rtl2gds` journey covers Signoff
+Review and Export. Nightly runs, manual runs, and relevant `release/v*` pushes
+leave the CLI limit empty and also verify export in the original GUI session
+after a CLI revision completes all 21 steps.
 
 Desktop E2E uses Ubuntu 22.04 and the OSS CAD Suite release
 and Kepler artifact recorded in `.github/ecc-ci-toolchain.json`. The ECC
@@ -112,10 +129,12 @@ bundle, PDK, and Sizer all come from the same workflow run for the exact
 pinned ECC commit. Designs without an EMIR technology file use ECC's
 synthetic ICS55 fixture for flow testing; it is not foundry signoff data.
 The GUI journey also verifies reproducible CLI export against its completed
-GCD workspace. Each journey uploads `e2e-flow-workspace-gcd-<journey>`.
-The required `Product E2E` check verifies the pinned runtime setup, all four
-matrix journeys, and native editing. Failed or cancelled change detection or
-shared viewer builds also fail this check, as does a missing E2E decision.
+GCD workspace. Evidence uses `e2e-flow-workspace-gcd-<journey>`,
+`e2e-flow-workspace-gcd-gui-p0-<shard>`, or
+`e2e-flow-workspace-gcd-native-editing-<slice>` for native editing.
+The required `Product E2E` check verifies the pinned runtime and selected
+journeys. Failed or cancelled change detection or shared builds, missing or
+inconsistent E2E decisions, and skipped required dependencies fail the check.
 
 Linux CI sets `MALLOC_ARENA_MAX=2`, `MALLOC_TRIM_THRESHOLD_=131072`, and
 `MALLOC_MMAP_THRESHOLD_=131072` to reduce native heap retention between EDA

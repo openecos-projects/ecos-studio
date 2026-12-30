@@ -66,6 +66,25 @@ async function saveDraft(
     if (await alert.isVisible()) throw new Error(await alert.innerText())
   }
 
+  // Wait for the workspace flow projection to finish loading/refreshing so
+  // Save All does not race a transient `Flow execution state is unavailable`.
+  await editor
+    .locator('.workspace-step-config-nav .workspace-step-config-state')
+    .waitFor({ state: 'hidden' })
+  await editor.locator('.workspace-step-config-list').waitFor({ state: 'visible' })
+  await expect
+    .poll(async () =>
+      Number(
+        (
+          await editor
+            .locator('.workspace-step-config-nav .workspace-step-config-heading small')
+            .textContent()
+        )?.trim(),
+      ),
+    )
+    .toBeGreaterThan(1)
+  await expect.poll(() => editor.locator(saveAll).isEnabled()).toBe(true)
+
   await editor.locator(saveAll).click()
   if (expectConfirmation) {
     await waitForSaveState(

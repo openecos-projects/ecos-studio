@@ -1,6 +1,7 @@
+import { watch } from 'chokidar'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { watchWorkspaceOperationFiles } from './workspaceFileWatcher'
 
@@ -93,42 +94,89 @@ describe('watchWorkspaceOperationFiles', () => {
 
   it('ignores unrelated files in the watched directories', async () => {
     const { projectRoot, workspace } = await writeWorkspace()
+    const control = await writeWorkspace()
     const onTrigger = vi.fn()
+    const onControlTrigger = vi.fn()
+    const observed = new Set<string>()
+    const probe = watch([join(workspace, 'home'), projectRoot], {
+      depth: 0,
+      followSymlinks: false,
+      ignoreInitial: true,
+      persistent: false,
+    })
+    probe.on('all', (_event, filePath) => {
+      observed.add(basename(filePath))
+    })
+    const probeReady = new Promise<void>((resolve) => {
+      probe.once('ready', () => resolve())
+    })
     const watcher = watchWorkspaceOperationFiles({
       projectRoot,
       workspaceDirectory: workspace,
-      debounceMs: 20,
+      debounceMs: 5,
       onTrigger,
       onError: () => undefined,
     })
+    const controlWatcher = watchWorkspaceOperationFiles({
+      projectRoot: control.projectRoot,
+      workspaceDirectory: control.workspace,
+      debounceMs: 30,
+      onTrigger: onControlTrigger,
+      onError: () => undefined,
+    })
     try {
-      await watcher.ready
+      await Promise.all([watcher.ready, controlWatcher.ready, probeReady])
       await atomicReplace(join(workspace, 'home', 'checklist.json'), '{}\n')
       await atomicReplace(join(projectRoot, 'ecc.toml'), '[design]\n')
-      await new Promise((resolve) => setTimeout(resolve, 150))
+      await vi.waitFor(
+        () => {
+          expect(observed.has('checklist.json')).toBe(true)
+          expect(observed.has('ecc.toml')).toBe(true)
+        },
+        { timeout: 3000 },
+      )
+      await atomicReplace(
+        join(control.workspace, 'home', 'flow.json'),
+        '{"schema_version":1,"steps":[]}\n',
+      )
+      await vi.waitFor(() => expect(onControlTrigger).toHaveBeenCalled(), {
+        timeout: 3000,
+      })
       expect(onTrigger).not.toHaveBeenCalled()
     } finally {
-      await watcher.close()
+      await Promise.all([watcher.close(), controlWatcher.close(), probe.close()])
     }
   })
 
   it('stops triggering after close', async () => {
     const { projectRoot, workspace } = await writeWorkspace()
     const onTrigger = vi.fn()
+    const onLiveTrigger = vi.fn()
     const watcher = watchWorkspaceOperationFiles({
       projectRoot,
       workspaceDirectory: workspace,
-      debounceMs: 20,
+      debounceMs: 5,
       onTrigger,
       onError: () => undefined,
     })
-    await watcher.ready
-    await watcher.close()
-    await atomicReplace(
-      join(workspace, 'home', 'flow.json'),
-      '{"schema_version":1,"steps":[]}\n',
-    )
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    expect(onTrigger).not.toHaveBeenCalled()
+    const liveWatcher = watchWorkspaceOperationFiles({
+      projectRoot,
+      workspaceDirectory: workspace,
+      debounceMs: 30,
+      onTrigger: onLiveTrigger,
+      onError: () => undefined,
+    })
+    try {
+      await Promise.all([watcher.ready, liveWatcher.ready])
+      await watcher.close()
+      await atomicReplace(
+        join(workspace, 'home', 'flow.json'),
+        '{"schema_version":1,"steps":[]}\n',
+      )
+      await vi.waitFor(() => expect(onLiveTrigger).toHaveBeenCalled(), { timeout: 3000 })
+      expect(onTrigger).not.toHaveBeenCalled()
+    } finally {
+      await Promise.all([watcher.close(), liveWatcher.close()])
+    }
   })
 })

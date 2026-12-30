@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { access, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { launchE2EApp, repoRoot, resolveOutDir, type E2EApp } from './support/launch'
+import { validateThroughStep } from './support/concurrencySteps'
 import { prepareDesign, type E2EDesign } from './support/design'
 import { readChecklistCardMismatches, readFlowSteps } from './support/flow'
 import { shellQuote } from '../electron/services/cliInstallerArtifacts'
 import { createMilestoneShots } from './support/screenshots'
+import { reviewAndExportSignoffPackage } from './support/signoff'
 import {
   openWorkspaceInUi,
   registerWorkspaceRoot,
@@ -14,6 +16,7 @@ import {
 } from './support/journey'
 
 const FLOW_TIMEOUT_MS = 75 * 60_000
+const cliThroughStep = process.env.ECOS_E2E_CLI_THROUGH_STEP?.trim() || undefined
 
 async function waitForFile(path: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -74,6 +77,9 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
       const setupLog = join(outDir, 'cli-setup.log')
       const eccCommand = (...args: string[]) =>
         ['ecc', ...args, '--project', projectRoot, '--plain'].map(shellQuote).join(' ')
+      const flowRange = cliThroughStep
+        ? ['--from', 'synthesis', '--to', cliThroughStep]
+        : []
       const rtlArgs = design.rtlImport.filelist
         ? ['--filelist', design.rtlImport.filelist]
         : (design.rtlImport.verilog ?? []).flatMap((path) => ['--verilog', path])
@@ -115,7 +121,7 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
               typeof value === 'string' ? value : JSON.stringify(value),
             ),
           ),
-          eccCommand('workspace', 'create', 'default'),
+          eccCommand('workspace', 'create', 'default', ...flowRange),
           '',
         ].join('\n'),
       )
@@ -127,6 +133,11 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
         await readFile(setupMarker, 'utf8'),
         `CLI setup output:\n${setupOutput}`,
       ).toContain('setup=0')
+      const steps = await readFlowSteps(workspaceDir)
+      validateThroughStep(
+        steps.map((step) => step.name),
+        cliThroughStep,
+      )
 
       workspace = {
         projectRoot,
@@ -211,42 +222,16 @@ describe('product e2e: CLI-started rtl2gds journey', () => {
     FLOW_TIMEOUT_MS + 300_000,
   )
 
-  it.skipIf(Boolean(process.env.ECOS_E2E_DESIGN_DIR))(
+  it.skipIf(Boolean(process.env.ECOS_E2E_DESIGN_DIR || cliThroughStep))(
     'reviews and exports the completed GCD package in the original session',
     async () => {
-      const { page, app } = launched!
+      expect.hasAssertions()
       // The CLI committed new revisions while the original GUI session stayed open.
-      await page
-        .locator('.workspace-tabs')
-        .getByRole('button', { name: 'Signoff', exact: true })
-        .click()
-      const delivery = page.locator('.delivery')
-      const review = delivery.getByRole('button', { name: 'Review Signoff Package' })
-      const exportPackage = delivery.getByRole('button', {
-        name: 'Export Signoff Package',
-      })
-      expect(await exportPackage.isDisabled()).toBe(true)
-      await review.click()
-      await delivery.locator('progress').first().waitFor({ timeout: 30_000 })
-      expect(await review.isEnabled()).toBe(true)
-      expect(await exportPackage.isEnabled()).toBe(true)
-      await shot('cli-flow-signoff-review')
-
-      // Select a destination in place of the native OS picker. ECC creates the archive.
-      const output = join(outDir, 'gcd_signoff_package.tar.gz')
-      await app.evaluate(({ dialog }, filePath) => {
-        const original = dialog.showSaveDialog
-        dialog.showSaveDialog = async () => {
-          dialog.showSaveDialog = original
-          return { canceled: false, filePath }
-        }
-      }, output)
-      await exportPackage.click()
-      await page
-        .getByText('Signoff Package Exported', { exact: true })
-        .first()
-        .waitFor({ timeout: 120_000 })
-      expect((await stat(output)).size).toBeGreaterThan(0)
+      await reviewAndExportSignoffPackage(
+        launched!,
+        join(outDir, 'gcd_signoff_package.tar.gz'),
+        () => shot('cli-flow-signoff-review'),
+      )
     },
     180_000,
   )
