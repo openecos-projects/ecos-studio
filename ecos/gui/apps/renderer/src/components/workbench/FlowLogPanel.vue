@@ -80,11 +80,7 @@
         />
       </div>
       <div v-else class="flow-log-message">
-        {{
-          selectedNode
-            ? t('flowLogUnavailable', { step: selectedNode.label })
-            : t('flowLogWaiting')
-        }}
+        {{ t('flowLogWaiting') }}
       </div>
     </div>
   </section>
@@ -165,34 +161,26 @@ import FlowLogTools from './FlowLogTools.vue'
 import { filterFlowLog, type FlowLogFilter, type FlowLogSeverity } from './flowLogFilter'
 import { detectFlowDiagnostics } from './flowDiagnostics'
 import { copyFlowLogText } from '@/components/flowLogCopy'
-import { matchingFlowLogSegments, selectedFlowLogSegment } from './flowLogSelection'
+import { selectedFlowLogSegment } from './flowLogSelection'
 import { formatFlowLogTitle, formatLiveRuntime } from './flowLogTitle'
-import type { FlowStatusNode } from './flowStatus'
 import type { FlowLogSegment, FlowLogViewProps } from '@/composables/useBackendFlowLogs'
 
 const props = defineProps<
   FlowLogViewProps & {
-    selectedNode: FlowStatusNode | null
-    selectedNodePinned?: boolean
     inline?: boolean
   }
 >()
 
 const { t } = useI18n()
-const selectedKey = ref('')
-const selectionPinned = ref(false)
 const expanded = ref(true)
 const dialogVisible = ref(false)
 const copied = ref(false)
 const copyLabel = computed(() => t(copied.value ? 'flowLogCopied' : 'flowLogCopy'))
-const currentRuntimeSegment = computed(() => {
+const selectedSegment = computed(() => {
   const active = selectedFlowLogSegment(props.segments, props.activeStepName)
   if (active) return active
-  return props.segments.find((segment) => segment.live) ?? null
+  return props.segments.find((segment) => segment.live) ?? props.segments[0] ?? null
 })
-const selectedSegment = computed(
-  () => props.segments.find((segment) => keyFor(segment) === selectedKey.value) ?? null,
-)
 const selectedContent = computed(() =>
   selectedSegment.value ? (props.contentByKey[keyFor(selectedSegment.value)] ?? '') : '',
 )
@@ -241,7 +229,10 @@ const hints = computed(() =>
 )
 const viewer = ref<InstanceType<typeof FlowLogCodeViewer> | null>(null)
 const dialogViewer = ref<InstanceType<typeof FlowLogCodeViewer> | null>(null)
-watch(selectedKey, () => dismissed.value.clear())
+watch(
+  () => selectedSegment.value && keyFor(selectedSegment.value),
+  () => dismissed.value.clear(),
+)
 
 async function jumpToError(target: 'panel' | 'dialog'): Promise<void> {
   const line = filtered.value.stats.firstErrorLine
@@ -262,9 +253,7 @@ const titleSegment = computed(() => {
   void liveClockTick.value
   return { ...segment, runtime: formatLiveRuntime(Date.now() - segment.startedAtMs) }
 })
-const logTitle = computed(() =>
-  formatFlowLogTitle(titleSegment.value, props.selectedNode, t),
-)
+const logTitle = computed(() => formatFlowLogTitle(titleSegment.value, null, t))
 
 function startLiveClock(): void {
   if (liveClockTimer) return
@@ -303,63 +292,6 @@ async function copyLog(): Promise<void> {
     }, 1200)
   }
 }
-
-function followRuntimeSegment(): void {
-  const segment = currentRuntimeSegment.value ?? props.segments[0]
-  selectedKey.value = segment ? keyFor(segment) : ''
-}
-
-function selectSegmentForNode(): void {
-  if (!props.selectedNodePinned) {
-    selectionPinned.value = false
-    followRuntimeSegment()
-    return
-  }
-
-  const node = props.selectedNode
-  if (!node) {
-    selectionPinned.value = false
-    followRuntimeSegment()
-    return
-  }
-
-  selectionPinned.value = true
-  const matchingSegments = matchingFlowLogSegments(props.segments, node.label)
-  const segment = matchingSegments.find((item) => item.live) ?? matchingSegments[0]
-  if (!segment) {
-    selectedKey.value = ''
-    return
-  }
-  selectedKey.value = keyFor(segment)
-}
-
-watch(
-  () => [props.selectedNode?.id, props.selectedNodePinned] as const,
-  () => selectSegmentForNode(),
-  { immediate: true },
-)
-
-watch(
-  () => [props.segments, props.executionActive, props.activeStepName] as const,
-  ([segments]) => {
-    if (selectionPinned.value) {
-      if (!props.selectedNodePinned) {
-        selectionPinned.value = false
-      } else if (!segments.some((segment) => keyFor(segment) === selectedKey.value)) {
-        selectSegmentForNode()
-        return
-      } else {
-        return
-      }
-    }
-    if (!segments.some((segment) => keyFor(segment) === selectedKey.value)) {
-      followRuntimeSegment()
-      return
-    }
-    followRuntimeSegment()
-  },
-  { deep: true, immediate: true },
-)
 
 watch(
   selectedSegment,

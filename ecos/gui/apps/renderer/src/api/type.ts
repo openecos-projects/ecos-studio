@@ -407,13 +407,6 @@ export function formatStepToolName(tool: string | undefined | null): string {
   return STEP_TOOL_LABELS[value.toLowerCase()] ?? value
 }
 
-/**
- * 获取所有可在侧边栏显示的运行步骤
- */
-export function getSidebarSteps(): StepMetadata[] {
-  return Object.values(STEP_METADATA).filter((m) => m.showInSidebar && m.group === 'run')
-}
-
 export enum ResponseEnum {
   success = 'success',
   failed = 'failed',
@@ -429,13 +422,6 @@ export enum StateEnum {
   Pending = 'Pending',
   Imcomplete = 'Imcomplete',
   // Ignored = "Ignored",
-}
-
-export enum CheckState {
-  Unstart = 'Unstart',
-  Success = 'Success',
-  Failed = 'Failed',
-  Warning = 'Warning',
 }
 
 export interface RequestData<T> {

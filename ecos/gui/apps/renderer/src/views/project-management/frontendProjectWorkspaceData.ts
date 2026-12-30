@@ -1,12 +1,5 @@
-import {
-  projectManagementFrontendWorkspaceStepAnalysisSpecs,
-  frontendDesignKindFromConfig,
-  frontendFlowSteps,
-  projectManagementFrontendWorkspaceSummaryPaths,
-  type ProjectManifest,
-} from '@ecos-studio/shared'
+import type { ProjectManifest } from '@ecos-studio/shared'
 import type {
-  ProjectWorkspaceAnalysisInputsById,
   ProjectStepStatus,
   ProjectWorkspaceFlowStatesById,
 } from '@/utils/projectManagement'
@@ -22,11 +15,6 @@ export type FrontendWorkspaceFlowStateMap = Partial<
 
 const frontendFlowStepSet = new Set<string>(FRONTEND_FLOW_STEPS)
 const PROJECT_READ_CONCURRENCY = 2
-
-export interface FrontendProjectWorkspaceData {
-  analysisInputs: ProjectWorkspaceAnalysisInputsById
-  flowStates: ProjectWorkspaceFlowStatesById
-}
 
 export function parseFrontendWorkspaceFlowStateMap(
   content: string,
@@ -44,79 +32,35 @@ export function parseFrontendWorkspaceFlowStateMap(
   }, {})
 }
 
-export async function readFrontendProjectWorkspaceData(
+export async function readFrontendProjectWorkspaceFlowStates(
   projectRoot: string,
   manifest: ProjectManifest,
-): Promise<FrontendProjectWorkspaceData> {
+): Promise<ProjectWorkspaceFlowStatesById> {
   const entries = await mapWithConcurrency(
     manifest.workspaces,
     PROJECT_READ_CONCURRENCY,
     async (workspace) => {
       try {
-        const allowedSteps = new Set<string>(
-          frontendFlowSteps(
-            frontendDesignKindFromConfig(manifest.base_design),
-            workspace.end_step === 'sim',
-          ),
-        )
-        const specs = projectManagementFrontendWorkspaceStepAnalysisSpecs.filter((spec) =>
-          allowedSteps.has(spec.step),
-        )
-        const paths = projectManagementFrontendWorkspaceSummaryPaths.filter(
-          (path) => !path.startsWith('sim_') || allowedSteps.has('sim'),
-        )
         const result = await readProjectManagementWorkspaceTexts(
           projectRoot,
           workspace.workspace_path,
-          [...paths],
+          ['home/flow.json'],
         )
         const flowText = result.texts['home/flow.json']
         return [
           workspace.workspace_id,
-          {
-            analysis: {
-              frontendDetailTexts: Object.fromEntries(
-                specs.map((spec) => [spec.step, result.texts[spec.detailPath] ?? null]),
-              ),
-              frontendQorMetricTexts: Object.fromEntries(
-                specs.map((spec) => [spec.step, result.texts[spec.metricsPath] ?? null]),
-              ),
-              frontendQorSummaryTexts: Object.fromEntries(
-                specs.map((spec) => [spec.step, result.texts[spec.summaryPath] ?? null]),
-              ),
-              frontendQorHotspotTexts: Object.fromEntries(
-                specs.map((spec) => [spec.step, result.texts[spec.hotspotsPath] ?? null]),
-              ),
-              frontendUnavailablePaths: result.unavailablePaths,
-              flowText: flowText ?? null,
-            },
-            flow: flowText ? parseFrontendWorkspaceFlowStateMap(flowText) : {},
-          },
+          flowText ? parseFrontendWorkspaceFlowStateMap(flowText) : {},
         ] as const
       } catch (error) {
         console.warn(
           `Failed to load frontend workspace summary: ${workspace.workspace_path}`,
           error,
         )
-        return [workspace.workspace_id, { analysis: {}, flow: {} }] as const
+        return [workspace.workspace_id, {}] as const
       }
     },
   )
-  return {
-    analysisInputs: Object.fromEntries(
-      entries.map(([workspaceId, data]) => [workspaceId, data.analysis]),
-    ),
-    flowStates: Object.fromEntries(
-      entries.map(([workspaceId, data]) => [workspaceId, data.flow]),
-    ),
-  }
-}
-
-export async function readFrontendProjectWorkspaceFlowStates(
-  projectRoot: string,
-  manifest: ProjectManifest,
-): Promise<ProjectWorkspaceFlowStatesById> {
-  return (await readFrontendProjectWorkspaceData(projectRoot, manifest)).flowStates
+  return Object.fromEntries(entries)
 }
 
 function frontendFlowStep(value: unknown): FrontendFlowStep | null {

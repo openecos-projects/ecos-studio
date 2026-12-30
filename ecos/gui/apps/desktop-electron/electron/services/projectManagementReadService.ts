@@ -9,8 +9,6 @@ import {
 import type {
   DesktopFrontendWorkspaceTextsRequest,
   DesktopFrontendWorkspaceTextsResult,
-  DesktopProjectManagementWorkspaceStepConfigurationRequest,
-  DesktopProjectManagementWorkspaceStepConfigurationResult,
   EngineeringSnapshotValidationResult,
   ProjectManifest,
   QorReport,
@@ -178,10 +176,6 @@ async function readOptionalBoundedTextFile(
 export class ProjectManagementReadService {
   constructor(
     private readonly projectManifestReader: ProjectManifestReader,
-    private readonly readStepConfiguration?: (
-      workspacePath: string,
-      step: string,
-    ) => Promise<DesktopProjectManagementWorkspaceStepConfigurationResult>,
     private readonly readWorkspaceConfiguration?: (
       workspacePath: string,
     ) => Promise<ProjectWorkspaceConfiguration>,
@@ -315,29 +309,6 @@ export class ProjectManagementReadService {
       }
     }
     return { texts, unavailablePaths }
-  }
-
-  async readWorkspaceStepConfiguration(
-    request: DesktopProjectManagementWorkspaceStepConfigurationRequest,
-  ): Promise<DesktopProjectManagementWorkspaceStepConfigurationResult> {
-    if (
-      !this.readStepConfiguration ||
-      !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,127}$/.test(request.step)
-    ) {
-      throw new Error('Workspace Step Configuration request is invalid.')
-    }
-    const project = await this.loadProject(request.projectRoot)
-    if (!project.manifest) throw new Error('Project manifest does not exist.')
-    const workspacePath = await this.resolveDeclaredWorkspace(
-      project.root,
-      project.manifest.workspaces.map((workspace) => workspace.workspace_path),
-      request.workspacePath,
-    )
-    const result = await this.readStepConfiguration(workspacePath, request.step)
-    if (!isRecord(result) || typeof result.status !== 'string') {
-      throw new Error('ECC Step Configuration is unavailable.')
-    }
-    return result
   }
 
   async readEngineeringSnapshot(request: {

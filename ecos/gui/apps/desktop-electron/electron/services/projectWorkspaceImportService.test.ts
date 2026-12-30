@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { ProjectManifest } from '@ecos-studio/shared'
-import { EccJsonRpcError } from './frontendRpc/jsonRpcClient'
 import {
   ProjectWorkspaceImportService,
   projectWorkspaceImportFailure,
@@ -163,39 +162,12 @@ describe('ProjectWorkspaceImportService', () => {
     ).rejects.toMatchObject({ code: 'project_invalid' })
   })
 
-  it('maps structured runtime failure codes from the import mutation', async () => {
-    const { projectRoot, workspaceRoot } = await createFixture()
-    const gateway = gatewayFixture(
-      manifestFixture(projectRoot, []),
-      vi.fn(async () => {
-        throw new EccJsonRpcError(-32000, 'workspace_id_conflict', {
-          message: 'Workspace ID recovered is already registered at another path.',
-        })
-      }),
-    )
-    const service = new ProjectWorkspaceImportService(gateway)
-
-    const failure = await service.importWorkspace(projectRoot, workspaceRoot).then(
-      () => {
-        throw new Error('import should fail')
-      },
-      (error: unknown) => projectWorkspaceImportFailure(error),
-    )
-    expect(failure).toEqual({
-      status: 'failed',
-      code: 'workspace_id_conflict',
-      message: 'Workspace ID recovered is already registered at another path.',
-    })
-  })
-
   it('falls back to project_invalid for unstructured mutation failures', async () => {
     const { projectRoot, workspaceRoot } = await createFixture()
     const gateway = gatewayFixture(
       manifestFixture(projectRoot, []),
       vi.fn(async () => {
-        throw new EccJsonRpcError(-32000, 'command_failed', {
-          message: 'sidecar exploded',
-        })
+        throw new Error('Manifest write failed.')
       }),
     )
     const service = new ProjectWorkspaceImportService(gateway)
@@ -209,7 +181,7 @@ describe('ProjectWorkspaceImportService', () => {
     expect(failure).toEqual({
       status: 'failed',
       code: 'project_invalid',
-      message: 'sidecar exploded',
+      message: 'Manifest write failed.',
     })
   })
 })

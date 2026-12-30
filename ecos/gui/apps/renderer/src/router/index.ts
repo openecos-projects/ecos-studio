@@ -82,7 +82,6 @@ const routes: RouteRecordRaw[] = [
     ],
     meta: {
       title: 'Workspace',
-      requiresProject: true,
     },
   },
 ]
@@ -90,17 +89,6 @@ const routes: RouteRecordRaw[] = [
 const router = createRouter({
   history: createWebHashHistory(),
   routes,
-})
-
-// 路由守卫：确保有项目才能进入工作区
-router.beforeEach((to, _from, next) => {
-  if (to.meta.requiresProject) {
-    // 这里可以检查是否有打开的项目
-    // 暂时先允许通过，后续可以添加验证逻辑
-    next()
-  } else {
-    next()
-  }
 })
 
 export default router

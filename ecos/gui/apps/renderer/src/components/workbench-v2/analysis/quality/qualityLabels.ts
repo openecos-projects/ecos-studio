@@ -484,10 +484,3 @@ export function formatValue(value: number | null | undefined, unit = ''): string
       : measured().format(value)
   return text + (unit ? ' ' + unit : '')
 }
-
-export function slackPs(ns: number | null): string {
-  if (ns == null) return '—'
-  const ps = ns * 1000
-  const rounded = Number(ps.toFixed(2))
-  return rounded === 0 ? formatValue(ps, 'ps') : rounded + ' ps'
-}

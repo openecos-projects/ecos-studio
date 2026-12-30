@@ -6,7 +6,6 @@ import { FrontendRpcRuntimeService } from './frontendRpcRuntimeService'
 
 function createRuntime() {
   return {
-    activeWorkspaceDirectory: '/work/frontend',
     callRuntime: vi.fn().mockResolvedValue({}),
     closeWorkspace: vi.fn().mockResolvedValue({ ok: true }),
     createWorkspacePayload: vi.fn().mockResolvedValue({
@@ -19,7 +18,6 @@ function createRuntime() {
       directory: '/work/frontend',
       workspaceHandle: 'handle-1',
     }),
-    shutdown: vi.fn().mockResolvedValue({ ok: true }),
     runFlow: vi.fn().mockResolvedValue({ rerun: false }),
     runStepPayload: vi.fn().mockResolvedValue({ state: 'Success', step: 'sim' }),
     workspaceInfo: vi.fn().mockResolvedValue({ id: 'subflow', info: {}, step: 'sim' }),
@@ -60,23 +58,17 @@ describe('FrontendRpcRuntimeService', () => {
       rerun: true,
       step: 'sim',
     })
-    expect(service.activeWorkspaceDirectory).toBe('/work/frontend')
     expect(service.isWorkspaceRuntimeActive('/work/frontend')).toBe(true)
   })
 
-  it('preserves frontend management calls', async () => {
+  it('requests the frontend capability handshake', async () => {
     const runtime = createRuntime()
     const service = new FrontendRpcRuntimeService({
       runtime: runtime as unknown as EccRpcRuntimeService,
     })
 
     await service.rpcHello()
-    await service.rpcPing()
-    await service.rpcShutdown()
-
-    expect(runtime.callRuntime).toHaveBeenNthCalledWith(1, 'rpc.hello', { version: 1 })
-    expect(runtime.callRuntime).toHaveBeenNthCalledWith(2, 'rpc.ping')
-    expect(runtime.shutdown).toHaveBeenCalledOnce()
+    expect(runtime.callRuntime).toHaveBeenCalledWith('rpc.hello', { version: 1 })
   })
 
   it('normalizes frontend progress before exposing the runtime event stream', () => {

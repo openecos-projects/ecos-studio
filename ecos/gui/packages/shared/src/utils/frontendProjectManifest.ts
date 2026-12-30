@@ -22,7 +22,7 @@ import {
 
 import { isValidMpcSpecPath, MPC66_V1_INTERFACE, MPC66_V1_PORTS } from './mpcSpec.ts'
 
-export interface ProjectManifestDraftInput {
+interface ProjectManifestDraftInput {
   rootPath: string
   name: string
   designName: string
@@ -31,18 +31,11 @@ export interface ProjectManifestDraftInput {
   now?: string
 }
 
-export interface ProjectManifestResolvedReplacementBackupInput {
+interface ProjectManifestResolvedReplacementBackupInput {
   backupPath: string
   fallbackEndStep?: ProjectManifestStage | string
   fallbackStartStep?: ProjectManifestStage | string
   targetPath: string
-}
-
-export interface ProjectManifestBaselineSyncInput {
-  workspaceId: string
-  baseDesign: ProjectManifestBaseDesign
-  reason?: string
-  now?: string
 }
 
 const FLOW_STEP_ALIASES: Record<string, ProjectManifestFlowStep> = {
@@ -395,35 +388,7 @@ export function registerWorkspaceInManifest(
   }
 }
 
-export function synchronizeProjectBaseline(
-  manifest: ProjectManifest,
-  input: ProjectManifestBaselineSyncInput,
-): ProjectManifest {
-  if (manifest.project_type !== 'backend') {
-    throw new Error('QoR baselines are only available for backend projects.')
-  }
-  const workspace = manifest.workspaces.find(
-    (candidate) =>
-      candidate.workspace_id === input.workspaceId && candidate.status !== 'archived',
-  )
-  if (!workspace) {
-    throw new Error(
-      `Workspace ${input.workspaceId} is not available for the project QoR baseline.`,
-    )
-  }
-
-  return {
-    ...manifest,
-    updated_at: input.now ?? new Date().toISOString(),
-    base_design: withProjectDesignName(input.baseDesign, manifest.design_name),
-    qor_baseline: {
-      workspace_id: workspace.workspace_id,
-      reason: input.reason || 'Selected from Project QoR Trend',
-    },
-  }
-}
-
-export function archiveWorkspaceInManifest(
+function archiveWorkspaceInManifest(
   manifest: ProjectManifest,
   workspaceId: string,
   now = new Date().toISOString(),
@@ -448,7 +413,7 @@ export function archiveWorkspaceInManifest(
   }
 }
 
-export function deleteWorkspaceFromManifest(
+function deleteWorkspaceFromManifest(
   manifest: ProjectManifest,
   workspaceId: string,
   now = new Date().toISOString(),
@@ -485,30 +450,6 @@ export function deleteWorkspaceFromManifest(
         ? ensureProjectQorBaseline(manifest.qor_baseline, workspaces)
         : null,
     workspaces,
-  }
-}
-
-export function setQorBaselineInManifest(
-  manifest: ProjectManifest,
-  workspaceId: string,
-  reason = 'Selected from Project QoR Trend',
-  now = new Date().toISOString(),
-): ProjectManifest {
-  if (manifest.project_type !== 'backend') return manifest
-  // Archived entries are valid targets: after a generation replacement the
-  // baseline may point at the retained archived backup of the old generation.
-  const hasWorkspace = manifest.workspaces.some(
-    (workspace) => workspace.workspace_id === workspaceId,
-  )
-  if (!hasWorkspace) return manifest
-
-  return {
-    ...manifest,
-    updated_at: now,
-    qor_baseline: {
-      workspace_id: workspaceId,
-      reason,
-    },
   }
 }
 
@@ -610,7 +551,7 @@ export function normalizeProjectManifestStage(
   )
 }
 
-export function nextProjectManifestStage(
+function nextProjectManifestStage(
   projectType: ProjectManifestType,
   step: ProjectManifestStage | string,
   designKind?: FrontendDesignKind,
@@ -875,7 +816,7 @@ function normalizeQorBaseline(value: unknown): ProjectManifest['qor_baseline'] {
   }
 }
 
-export function ensureProjectQorBaseline(
+function ensureProjectQorBaseline(
   baseline: ProjectManifest['qor_baseline'],
   workspaces: readonly { workspace_id: string; status: string }[],
 ): ProjectManifest['qor_baseline'] {

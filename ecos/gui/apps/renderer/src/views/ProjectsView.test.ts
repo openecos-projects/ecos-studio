@@ -151,11 +151,9 @@ vi.mock('@/stores/backendProjectComparisonSession', async () => {
     useBackendProjectComparisonSession: () => ({
       dispose: vi.fn(),
       execution: { operations: [] },
-      findings: [],
       get generation() {
         return state.generation
       },
-      loadStepFindings: vi.fn(),
       get projection() {
         return testState.comparisonProjection
       },
@@ -165,9 +163,8 @@ vi.mock('@/stores/backendProjectComparisonSession', async () => {
   }
 })
 vi.mock('./project-management/frontendProjectWorkspaceData', () => ({
-  readFrontendProjectWorkspaceData: vi.fn(async () => ({
-    flowStates: { ws_0001: { prepare: 'success' } },
-    analysisInputs: { ws_0001: {} },
+  readFrontendProjectWorkspaceFlowStates: vi.fn(async () => ({
+    ws_0001: { prepare: 'success' },
   })),
 }))
 vi.mock('@/api/studioMeta', async (importOriginal) => {
@@ -243,7 +240,7 @@ import {
   importProjectManagementWorkspace,
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
-import { readFrontendProjectWorkspaceData } from './project-management/frontendProjectWorkspaceData'
+import { readFrontendProjectWorkspaceFlowStates } from './project-management/frontendProjectWorkspaceData'
 import {
   consumeWorkspaceWizardRequest,
   useWorkspaceWizardRequest,
@@ -341,7 +338,7 @@ describe('ProjectsView background lifecycle integration', () => {
         ),
       ),
     )
-    vi.mocked(readFrontendProjectWorkspaceData).mockClear()
+    vi.mocked(readFrontendProjectWorkspaceFlowStates).mockClear()
     testState.mutateProjectManifest.mockReset()
     testState.mutateProjectManifest.mockResolvedValue(null)
     testState.listResourcesApi.mockReset()
@@ -690,7 +687,10 @@ describe('ProjectsView background lifecycle integration', () => {
     expect(wrapper.find('[data-testid=projects-rtl-assessment]').exists()).toBe(false)
     expect(wrapper.text()).toContain('prepare')
     expect(wrapper.text()).toContain('sim')
-    expect(readFrontendProjectWorkspaceData).toHaveBeenCalledWith(projectRoot, manifest)
+    expect(readFrontendProjectWorkspaceFlowStates).toHaveBeenCalledWith(
+      projectRoot,
+      manifest,
+    )
     expect(testState.selectProject).not.toHaveBeenCalled()
     await wrapper.get('button[aria-label="New workspace in cpu"]').trigger('click')
     await flushPromises()

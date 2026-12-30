@@ -5,11 +5,6 @@ import FlowStepCard from './FlowStepCard.vue'
 import source from './FlowStepCard.vue?raw'
 import type { DashboardFlowStep } from './flowDashboardData'
 
-const blockedSelector = source
-  .match(/\.flow-step-card\[data-check-state='blocked'\][^{]+/)![0]
-  .replace(/\s+/g, ' ')
-  .trim()
-
 function flowStep(status: DashboardFlowStep['status']): DashboardFlowStep {
   return {
     id: 'place',
@@ -25,127 +20,6 @@ function flowStep(status: DashboardFlowStep['status']): DashboardFlowStep {
   }
 }
 
-describe('flow step cards', () => {
-  const step: DashboardFlowStep = {
-    ...flowStep('succeeded'),
-    runtime: '00:00:42',
-    peakMemoryMb: 512,
-    checkState: 'unavailable',
-  }
-
-  it('displays resources and opens details for exactly the selected step', async () => {
-    const wrapper = mount(FlowStepCard, { props: { step } })
-    expect(wrapper.text()).toContain('00:00:42')
-    expect(wrapper.text()).toContain('512 MB')
-    expect(wrapper.text()).toContain('unavailable')
-    for (const [label, event] of [
-      ['Placement checklist details', 'checklist'],
-      ['Placement reports', 'reports'],
-      ['Placement log', 'log'],
-      ['Succeeded — run Placement', 'run'],
-    ]) {
-      await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
-      expect(wrapper.emitted(event)).toEqual([[step]])
-    }
-    expect(wrapper.get('button.step-layout').attributes('disabled')).toBeDefined()
-    wrapper.unmount()
-  })
-
-  it('offers configuration and forks only completed physical steps with a successor', async () => {
-    const wrapper = mount(FlowStepCard, {
-      props: { step, hasNextStep: true, configurable: true },
-    })
-    await wrapper.get('[aria-label="Configure Placement"]').trigger('click')
-    await wrapper.get('[aria-label="Fork workspace from Placement"]').trigger('click')
-    expect(wrapper.emitted('configure')).toEqual([[step]])
-    expect(wrapper.emitted('fork')).toEqual([[step]])
-    await wrapper.setProps({ hasNextStep: false, configurable: false })
-    expect(wrapper.find('[aria-label="Configure Placement"]').exists()).toBe(false)
-    expect(
-      wrapper.get('[aria-label="Fork workspace from Placement"]').attributes('disabled'),
-    ).toBeDefined()
-    await wrapper.setProps({ hasNextStep: true, step: { ...step, status: 'running' } })
-    expect(
-      wrapper.get('[aria-label="Fork workspace from Placement"]').attributes('disabled'),
-    ).toBeDefined()
-    await wrapper.setProps({
-      step: { ...step, id: 'Harden', path: 'Harden', label: 'Harden' },
-    })
-    expect(wrapper.find('[aria-label="Fork workspace from Harden"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('disables running steps and never substitutes zero for missing resource data', () => {
-    const wrapper = mount(FlowStepCard, {
-      props: { step: { ...step, status: 'running', runtime: '', peakMemoryMb: null } },
-    })
-    expect(wrapper.get('button.step-state').attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain('--')
-    expect(wrapper.text()).not.toContain('0 MB')
-    wrapper.unmount()
-  })
-
-  it('opens a checker snapshot without requiring a preview image', async () => {
-    const checker: DashboardFlowStep = {
-      ...step,
-      id: 'powerAnalysis',
-      path: 'powerAnalysis',
-      label: 'Power',
-      thumbnail: {
-        id: 'power-geometry',
-        kind: 'layout',
-        label: 'Power Layout',
-        step: 'powerAnalysis',
-        url: null,
-        hasGeometry: true,
-        availability: 'available',
-        reason: null,
-      },
-    }
-    const wrapper = mount(FlowStepCard, { props: { step: checker } })
-    const button = wrapper.get('button.step-layout')
-    expect(button.attributes('disabled')).toBeUndefined()
-    expect(button.text()).toContain('Open Chip Viewer')
-    expect(button.find('img').exists()).toBe(false)
-    await button.trigger('click')
-    expect(wrapper.emitted('layout')).toEqual([[checker]])
-    wrapper.unmount()
-  })
-
-  it('offers macro placement from preFloorplan geometry before the step has output', async () => {
-    const source = {
-      id: 'preFloorplan-image',
-      kind: 'layout' as const,
-      label: 'Pre Floorplan Layout',
-      step: 'preFloorplan',
-      url: 'blob:preFloorplan',
-      hasGeometry: true,
-      availability: 'available' as const,
-      reason: null,
-    }
-    const macroStep: DashboardFlowStep = {
-      ...flowStep('queued'),
-      id: 'macroPlacement',
-      path: 'macroPlacement',
-      label: 'Macro Placement',
-      thumbnail: null,
-      macroPlacementSource: source,
-    }
-    const wrapper = mount(FlowStepCard, { props: { step: macroStep } })
-
-    const layoutButton = wrapper.get('button.step-layout')
-    expect(layoutButton.attributes('disabled')).toBeUndefined()
-    expect(layoutButton.text()).toContain('Open Chip Viewer')
-    expect(layoutButton.attributes('title')).toBe(
-      'Open the Pre-floorplan layout to place macros',
-    )
-
-    await layoutButton.trigger('click')
-    expect(wrapper.emitted('layout')).toEqual([[macroStep]])
-    wrapper.unmount()
-  })
-})
-
 describe('flow step card blocked styling', () => {
   it.each([
     ['queued', false],
@@ -157,27 +31,24 @@ describe('flow step card blocked styling', () => {
   ] as const)('gates blocked card styling for %s steps', (status, expected) => {
     const wrapper = mount(FlowStepCard, { props: { step: flowStep(status) } })
 
-    expect(wrapper.element.matches(blockedSelector)).toBe(expected)
+    expect(wrapper.find('.check-blocked').exists()).toBe(expected && status !== 'running')
     expect(wrapper.attributes('data-check-state')).toBe('blocked')
-    expect(wrapper.get('.check-blocked').text()).toBe('blocked')
     wrapper.unmount()
   })
 
-  it('updates styling when execution starts while preserving checklist actions', async () => {
+  it('updates the checklist indicator when execution finishes', async () => {
     const step = flowStep('queued')
     const wrapper = mount(FlowStepCard, { props: { step } })
 
-    expect(wrapper.element.matches(blockedSelector)).toBe(false)
-    await wrapper.get('button[aria-label="Placement checklist details"]').trigger('click')
-    expect(wrapper.emitted('checklist')).toEqual([[step]])
+    expect(wrapper.find('.check-blocked').exists()).toBe(false)
 
     await wrapper.setProps({ step: { ...step, status: 'succeeded' } })
-    expect(wrapper.element.matches(blockedSelector)).toBe(true)
+    expect(wrapper.find('.check-blocked').exists()).toBe(true)
 
     await wrapper.setProps({
       step: { ...step, status: 'succeeded', checkState: 'passed' },
     })
-    expect(wrapper.element.matches(blockedSelector)).toBe(false)
+    expect(wrapper.find('.check-blocked').exists()).toBe(false)
     wrapper.unmount()
   })
 })
@@ -188,10 +59,7 @@ describe('compact workspace flow cards', () => {
     const wrapper = mount(FlowStepCard, {
       props: {
         step,
-        inlineDetails: true,
         selected: true,
-        configurable: true,
-        hasNextStep: true,
       },
     })
     const card = wrapper.get('.flow-step-card--compact')
@@ -215,7 +83,7 @@ describe('compact workspace flow cards', () => {
 
   it('shows live telemetry, progress and a decorative scan on a running card', async () => {
     const step = flowStep('running')
-    const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+    const wrapper = mount(FlowStepCard, { props: { step } })
     expect(wrapper.attributes('aria-label')).toBe('Placement · Running')
     expect(wrapper.get('.step-running-badge').text()).toBe('LIVE')
     expect(wrapper.get('.step-visual .step-scanline').attributes('aria-hidden')).toBe(
@@ -271,7 +139,7 @@ describe('compact workspace flow cards', () => {
     'shows %s status as a header icon and accessible label',
     (status, label, icon) => {
       const step = flowStep(status)
-      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const wrapper = mount(FlowStepCard, { props: { step } })
       const header = wrapper.get('header')
       const statusIcon = header.get(`.${icon}.is-${status}`)
       expect(header.attributes('title')).toBe('Placement')
@@ -297,7 +165,7 @@ describe('compact workspace flow cards', () => {
     'keeps the header text intact with a %s checklist icon',
     async (checkState) => {
       const step = { ...flowStep('succeeded'), checkState }
-      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const wrapper = mount(FlowStepCard, { props: { step } })
       const header = wrapper.get('header')
       const indicators = header.get('.step-header-icons')
       const icon = checkState === 'blocked' ? 'ri-error-warning-fill' : 'ri-alert-fill'
@@ -324,7 +192,7 @@ describe('compact workspace flow cards', () => {
     'shows runtime %s and peak memory %s in separate rows beside the visual',
     (runtime, peakMemoryMb, timeText, memoryText) => {
       const step = { ...flowStep('succeeded'), runtime, peakMemoryMb }
-      const wrapper = mount(FlowStepCard, { props: { step, inlineDetails: true } })
+      const wrapper = mount(FlowStepCard, { props: { step } })
       const body = wrapper.get('header + .step-compact-body')
       const telemetry = body.get(':scope > .step-visual + .step-status-bar')
       const [runtimeRow, memoryRow] = telemetry.findAll(':scope > .step-metric')
@@ -363,7 +231,7 @@ describe('compact workspace flow cards', () => {
     }
     const step = flowStep('queued')
     const wrapper = mount(FlowStepCard, {
-      props: { step: { ...step, thumbnail }, inlineDetails: true },
+      props: { step: { ...step, thumbnail } },
     })
     expect(
       wrapper.get('.step-visual > .step-thumb-frame img').attributes(),
@@ -388,7 +256,7 @@ describe('compact workspace flow cards', () => {
     ['Signoff', 'GDS / Signoff', 'ri-shield-check-line'],
   ])('shows a semantic preview for %s', (id, text, icon) => {
     const wrapper = mount(FlowStepCard, {
-      props: { step: { ...flowStep('queued'), id, label: id }, inlineDetails: true },
+      props: { step: { ...flowStep('queued'), id, label: id } },
     })
     const visual = wrapper.get('.step-visual > .step-visual-box .step-visual-semantic')
     expect(visual.text()).toBe(text)
@@ -403,7 +271,7 @@ describe('compact workspace flow cards', () => {
     'keeps the layout placeholder for %s',
     (id) => {
       const wrapper = mount(FlowStepCard, {
-        props: { step: { ...flowStep('queued'), id }, inlineDetails: true },
+        props: { step: { ...flowStep('queued'), id } },
       })
       expect(wrapper.find('.step-visual-placeholder').exists()).toBe(true)
     },
@@ -411,7 +279,7 @@ describe('compact workspace flow cards', () => {
 
   it('fills the bottom runtime bar proportionately when telemetry exists', async () => {
     const wrapper = mount(FlowStepCard, {
-      props: { step: flowStep('succeeded'), inlineDetails: true, runtimeRatio: 0.426 },
+      props: { step: flowStep('succeeded'), runtimeRatio: 0.426 },
     })
     expect(
       wrapper.get('.step-compact-body + .step-runtime-bar span').attributes('style'),

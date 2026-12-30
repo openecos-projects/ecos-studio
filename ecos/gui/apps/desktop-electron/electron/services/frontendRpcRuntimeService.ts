@@ -5,15 +5,13 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepResult,
   DesignRuntimeHelloResult,
-  DesignRuntimePingResult,
-  DesignRuntimeShutdownResult,
   EccRuntimeEvent,
   EccWorkspaceCloseResult,
   EccWorkspaceCreateResult,
   EccWorkspaceInfoResult,
   EccWorkspaceOpenResult,
 } from '@ecos-studio/shared'
-import { EccRpcRuntimeService } from './frontendRpc/runtimeService'
+import type { EccRpcRuntimeService } from './frontendRpc/runtimeService'
 import { normalizeFrontendRuntimeEvent } from './frontendRpcRuntime'
 
 export type FrontendRpcHelloResult = DesignRuntimeHelloResult & {
@@ -21,7 +19,7 @@ export type FrontendRpcHelloResult = DesignRuntimeHelloResult & {
   supportsPortDiscovery?: boolean
 }
 
-export interface FrontendRpcRuntimeServiceOptions {
+interface FrontendRpcRuntimeServiceOptions {
   runtime: EccRpcRuntimeService
 }
 
@@ -30,10 +28,6 @@ export class FrontendRpcRuntimeService {
 
   constructor(options: FrontendRpcRuntimeServiceOptions) {
     this.runtime = options.runtime
-  }
-
-  get activeWorkspaceDirectory(): string | null {
-    return this.runtime.activeWorkspaceDirectory
   }
 
   onEvent(listener: (event: EccRuntimeEvent) => void): () => void {
@@ -46,14 +40,6 @@ export class FrontendRpcRuntimeService {
 
   rpcHello(): Promise<FrontendRpcHelloResult> {
     return this.runtime.callRuntime<FrontendRpcHelloResult>('rpc.hello', { version: 1 })
-  }
-
-  rpcPing(): Promise<DesignRuntimePingResult> {
-    return this.runtime.callRuntime('rpc.ping')
-  }
-
-  rpcShutdown(): Promise<DesignRuntimeShutdownResult> {
-    return this.runtime.shutdown()
   }
 
   cancelOperationLegacy(

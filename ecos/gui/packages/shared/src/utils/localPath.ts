@@ -62,26 +62,6 @@ export function joinLocalPath(basePath: string, relativePath: string): string {
   )
 }
 
-export function resolveProjectFileAbsolutePath(
-  projectPath: string,
-  inputPath: string,
-): string {
-  const trimmed = inputPath.trim()
-  if (!trimmed) {
-    throw new Error('布局 JSON 路径为空')
-  }
-
-  if (isAbsoluteLocalPath(trimmed)) {
-    return normalizeLocalPath(trimmed)
-  }
-
-  if (trimmed.startsWith('home/') || trimmed.startsWith('Users/')) {
-    return normalizeLocalPath(`/${trimmed}`)
-  }
-
-  return joinLocalPath(projectPath, trimmed)
-}
-
 export class LocalPathOutsideRootError extends Error {
   constructor(rootPath: string, requestedPath: string) {
     super(`Refusing local path outside root ${rootPath}: ${requestedPath}`)

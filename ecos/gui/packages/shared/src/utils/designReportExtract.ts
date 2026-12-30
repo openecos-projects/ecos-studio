@@ -15,7 +15,7 @@ import type {
   VerificationMetrics,
 } from '../contracts/designReport.ts'
 
-export interface ExtractDesignReportInput {
+interface ExtractDesignReportInput {
   workspacePath?: string
   workspaceName?: string
   designName?: string
@@ -93,8 +93,7 @@ export function formatDuration(seconds: number | null): string | null {
  * `aliases` and the `eccStepDirectories` stems, both naming eras) by
  * `designReportExtract.test.ts`: a vocabulary spelling can't silently miss its
  * display name, and the two eras of a step directory can't drift apart. Keys
- * outside that vocabulary are report shorthand collected in
- * `STAGE_CANONICAL_FUZZY_ALIASES`.
+ * outside that vocabulary are report shorthand pinned by the same test.
  */
 export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   synthesis: 'Synth',
@@ -148,32 +147,6 @@ export const STAGE_CANONICAL_NAMES: Record<string, string> = {
   harden: 'Harden',
   harden_ecc: 'Harden',
 }
-
-/**
- * `STAGE_CANONICAL_NAMES` keys that are not spellings from the shared step
- * vocabulary (registry `id`/`label`/`eccNames`, `eccStepDirectories` stems and
- * persisted names, `ECCStepName` contract ids): tool engine names, report
- * shorthand, and partial stage names. Kept explicit so
- * `designReportExtract.test.ts` can tell report shorthand apart from
- * vocabulary drift.
- */
-export const STAGE_CANONICAL_FUZZY_ALIASES: readonly string[] = [
-  'floorplan_ecc',
-  'yosys',
-  'dreamplace',
-  'global_placement',
-  'detailed_placement',
-  'sizer',
-  'global_route',
-  'detail_route',
-  'sta_signoff',
-  'signoff',
-  'post_route_sta',
-  'sta_corner',
-  'sta_power',
-  'power',
-  'power_ecc',
-]
 
 export function canonicalizeStageName(name: string): string {
   const normalized = name.trim().toLowerCase()

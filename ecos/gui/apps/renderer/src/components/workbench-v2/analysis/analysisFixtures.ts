@@ -6,11 +6,8 @@ import type {
   EngineeringVerificationSummary,
 } from '@ecos-studio/shared'
 import type { BackendWorkspaceQorComparison } from '@/composables/useBackendWorkspaceQor'
-import {
-  buildDbTrendModel,
-  buildInstanceCompositionModel,
-  buildStepResourcesModel,
-} from '@/components/flow-insights/flowInsightsData'
+import { buildStepResourcesModel } from '@/components/flow-insights/flowInsightsData'
+import type { ConvergenceProps } from './analysisTypes'
 
 function path(
   pathId: string,
@@ -438,26 +435,72 @@ export function trendsFixture() {
     peakMemoryMb: [1120, 2240, 3072][i],
     directory: name,
   }))
-  const db = new Map(
-    steps.map((s, i) => [
-      s.name,
-      {
-        'Design Statis': { num_instances: 1000 + i * 10, num_nets: 1210 },
-        'Design Layout': { core_usage: 0.52 + i * 0.02 },
-        Nets: { wire_len: 1e6 + i * 50000, num_via: 110000 + i * 100 },
-        Instances: {
-          logic: { num: 980 + i * 10, area: 5800 },
-          clock: { num: 200, area: 950 },
-        },
-      },
-    ]),
-  )
   return {
-    dbTrends: buildDbTrendModel(steps, db, null),
+    dbTrends: {
+      steps,
+      rows: [
+        {
+          id: 'instance_count',
+          label: 'Instance Count',
+          unit: 'count',
+          group: 'Area / Scale',
+          polarity: 'trend_only',
+          values: [1000, 1010, 1020],
+          deltas: [null, 10, 10],
+          deltaStates: ['missing', 'neutral', 'neutral'],
+        },
+        {
+          id: 'core_utilization',
+          label: 'Core Utilization',
+          unit: 'ratio',
+          group: 'Utilization',
+          polarity: 'target_range',
+          values: [0.52, 0.54, 0.56],
+          deltas: [null, 0.02, 0.02],
+          deltaStates: ['missing', 'neutral', 'neutral'],
+        },
+        {
+          id: 'net_count',
+          label: 'Nets',
+          unit: 'count',
+          group: 'Area / Scale',
+          polarity: 'trend_only',
+          values: [1210, 1210, 1210],
+          deltas: [null, 0, 0],
+          deltaStates: ['missing', 'neutral', 'neutral'],
+        },
+        {
+          id: 'wire_len',
+          label: 'Wirelength',
+          unit: 'um',
+          group: 'Routability',
+          polarity: 'lower_is_better',
+          values: [1000000, 1050000, 1100000],
+          deltas: [null, 50000, 50000],
+          deltaStates: ['missing', 'regression', 'regression'],
+        },
+        {
+          id: 'via_num',
+          label: 'Via Count',
+          unit: 'count',
+          group: 'Routability',
+          polarity: 'lower_is_better',
+          values: [110000, 110100, 110200],
+          deltas: [null, 100, 100],
+          deltaStates: ['missing', 'regression', 'regression'],
+        },
+      ],
+    },
     stepResources: buildStepResourcesModel(steps),
     instanceComposition: {
-      num: buildInstanceCompositionModel(steps, db),
-      area: buildInstanceCompositionModel(steps, db, 'area'),
+      num: {
+        field: 'num',
+        classes: [{ id: 'logic', label: 'Logic', values: [980, 990, 1000] }],
+      },
+      area: {
+        field: 'area',
+        classes: [{ id: 'logic', label: 'Logic', values: [5800, 5800, 5800] }],
+      },
     },
-  }
+  } satisfies ConvergenceProps
 }

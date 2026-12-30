@@ -76,7 +76,6 @@ async function loadDesktopBridge() {
       selectProject(request: unknown): Promise<unknown>
       getComparison(request: unknown): Promise<unknown>
       getExecutionSnapshot(request: unknown): Promise<unknown>
-      getStepFindings(request: unknown): Promise<unknown>
       refreshComparison(request: unknown): Promise<unknown>
       onInvalidated(listener: (event: unknown) => void): () => void
       onExecutionInvalidated(listener: (event: unknown) => void): () => void
@@ -122,7 +121,6 @@ async function loadDesktopBridge() {
       openWaveformExternal(path: string): Promise<void>
       updateFrontendReview(update: unknown): Promise<void>
       readProjectTextFile(path: string): Promise<unknown>
-      listProjectDirectory(path: string): Promise<unknown>
       prepareProjectDirectoryReplacement(path: string): Promise<unknown>
       restoreProjectDirectoryReplacement(replacementId: string): Promise<unknown>
       finalizeProjectDirectoryReplacement(replacementId: string): Promise<unknown>
@@ -265,7 +263,7 @@ describe('preload desktop bridge contract', () => {
     await copilot.discoverLocalModels()
     await copilot.setSessionApiKey('temp', 'http://localhost')
     await copilot.selectThread('thread')
-    await copilot.confirmProposal('p')
+    await copilot.confirmProjectConfigProposal('p')
     await copilot.focusLayoutTarget({ kind: 'net', name: 'clk' })
     expect(ipcRenderer.invoke.mock.calls.slice(-5)).toEqual([
       [desktopApiIpcChannels.copilotDiscoverLocalModels],
@@ -274,7 +272,7 @@ describe('preload desktop bridge contract', () => {
         { key: 'temp', endpoint: 'http://localhost' },
       ],
       [desktopApiIpcChannels.copilotSelectThread, 'thread'],
-      [desktopApiIpcChannels.copilotConfirmProposal, 'p'],
+      [desktopApiIpcChannels.copilotConfirmProjectConfigProposal, 'p'],
       [
         desktopApiIpcChannels.copilotFocusLayoutTarget,
         { target: { kind: 'net', name: 'clk' }, options: undefined },
@@ -371,17 +369,11 @@ describe('preload desktop bridge contract', () => {
       name: 'clk',
       layer: 'M1',
     } as const
-    const updating = { workspacePath, step: 'Route' }
-    const reload = { workspacePath }
     await chipViewer.focusTarget(focus)
     await chipViewer.setTheme({ theme: 'light' })
-    await chipViewer.notifySnapshotUpdating(updating)
-    await chipViewer.reloadSnapshot(reload)
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [desktopApiIpcChannels.chipViewerFocusTarget, focus],
       [desktopApiIpcChannels.chipViewerSetTheme, { theme: 'light' }],
-      [desktopApiIpcChannels.chipViewerNotifySnapshotUpdating, updating],
-      [desktopApiIpcChannels.chipViewerReloadSnapshot, reload],
     ])
 
     for (const [subscribe, channel] of [
@@ -467,7 +459,6 @@ describe('preload desktop bridge contract', () => {
           selectProject: expect.any(Function),
           getComparison: expect.any(Function),
           getExecutionSnapshot: expect.any(Function),
-          getStepFindings: expect.any(Function),
           refreshComparison: expect.any(Function),
         }),
         projectManagement: expect.objectContaining({
@@ -613,30 +604,10 @@ describe('preload desktop bridge contract', () => {
     })
   })
 
-  it('routes the path-free Step Findings query through its typed channel', async () => {
-    const bridge = await loadDesktopBridge()
-    const request = {
-      projectComparisonContextId: 'context-1',
-      projectWorkspaceId: 'ws_1',
-      step: 'Route',
-    }
-    ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, code: 'FINDINGS_READ_FAILED' })
-
-    await bridge.backendProjectComparison.getStepFindings(request)
-
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith(
-      desktopApiIpcChannels.backendProjectComparisonGetStepFindings,
-      request,
-    )
-  })
-
   it('routes bridge calls through shared IPC channel constants', async () => {
     const bridge = await loadDesktopBridge()
     ipcRenderer.invoke.mockResolvedValueOnce({ gui: '0.1.0-test' })
     ipcRenderer.invoke.mockResolvedValueOnce('module top; endmodule')
-    ipcRenderer.invoke.mockResolvedValueOnce([
-      { name: 'top.v', path: '/work/demo/origin/top.v', type: 'file' },
-    ])
     ipcRenderer.invoke.mockResolvedValueOnce({
       id: 'replacement-demo-1',
       targetPath: '/work/demo',
@@ -649,9 +620,6 @@ describe('preload desktop bridge contract', () => {
     await expect(bridge.workspace.readProjectTextFile('rtl/top.sv')).resolves.toBe(
       'module top; endmodule',
     )
-    await expect(
-      bridge.workspace.listProjectDirectory('/work/demo/origin'),
-    ).resolves.toEqual([{ name: 'top.v', path: '/work/demo/origin/top.v', type: 'file' }])
     const replacement = {
       id: 'replacement-demo-1',
       targetPath: '/work/demo',
@@ -681,26 +649,21 @@ describe('preload desktop bridge contract', () => {
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
       3,
-      desktopApiIpcChannels.workspaceListProjectDirectory,
-      '/work/demo/origin',
-    )
-    expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      4,
       desktopApiIpcChannels.workspacePrepareProjectDirectoryReplacement,
       '/work/demo',
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      5,
+      4,
       desktopApiIpcChannels.workspaceRestoreProjectDirectoryReplacement,
       replacement.id,
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      6,
+      5,
       desktopApiIpcChannels.workspaceFinalizeProjectDirectoryReplacement,
       replacement.id,
     )
     expect(ipcRenderer.invoke).toHaveBeenNthCalledWith(
-      7,
+      6,
       desktopApiIpcChannels.workspaceRetainProjectDirectoryReplacement,
       replacement.id,
     )

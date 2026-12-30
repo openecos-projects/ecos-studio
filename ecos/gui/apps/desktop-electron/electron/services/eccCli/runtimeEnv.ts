@@ -95,22 +95,6 @@ export function resolveDataHome(options: EccRuntimeEnvOptions): string {
   )
 }
 
-/**
- * Stable bundle-home location (`<dataHome>/ecos-studio/ecc-runtime/current`)
- * where the CLI installer materializes the ECC bundle. The `current` symlink
- * only ever points at a complete installation, so existence of the binary is
- * a sufficient readiness check.
- */
-export function resolveBundleHomeBinariesPath(options: EccRuntimeEnvOptions): string {
-  return join(
-    resolveDataHome(options),
-    'ecos-studio',
-    'ecc-runtime',
-    'current',
-    'binaries',
-  )
-}
-
 function resolveBundleHomeRuntimeBin(options: EccRuntimeEnvOptions): string | null {
   // Physical containment check: a tampered 'current' link (possibly via
   // intermediate symlinks) must not redirect the executed ECC binary.

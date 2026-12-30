@@ -47,10 +47,6 @@ export const useUserGuideStore = defineStore('userGuide', () => {
     open.value = false
   }
 
-  function togglePanel(): void {
-    open.value = !open.value
-  }
-
   function setPanelWidthPx(width: number): void {
     const next = clampUserGuidePanelWidth(width)
     panelWidthPx.value = next
@@ -62,7 +58,6 @@ export const useUserGuideStore = defineStore('userGuide', () => {
     panelWidthPx,
     openPanel,
     closePanel,
-    togglePanel,
     setPanelWidthPx,
   }
 })

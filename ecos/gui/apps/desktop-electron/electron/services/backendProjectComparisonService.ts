@@ -8,7 +8,6 @@ import {
   type BackendProjectComparisonQueryResult,
   type BackendProjectComparisonSelectResult,
   type BackendProjectExecutionSnapshotResult,
-  type BackendProjectStepFindingsResult,
   type EccRuntimeOperation,
   type ProjectManifest,
   type ProjectManifestFlowStep,
@@ -30,9 +29,8 @@ import {
   ProjectExecutionOverlay,
   type CommittedProjectWorkspace,
 } from './projectExecutionOverlay'
-import { ProjectStepFindingsService } from './projectStepFindingsService'
-import { projectComparisonEvidence } from './projectComparisonEvidence'
 import {
+  applyWorkspaceResultState,
   buildProjectComparisonSnapshots,
   buildProjectComparisonSteps,
   buildProjectComparisonTrend,
@@ -50,11 +48,6 @@ interface ProjectComparisonReader {
     projectRoot: string
     workspacePath: string
   }): Promise<ProjectEngineeringSnapshotReadResult>
-  readVerifiedArtifacts?(request: {
-    projectRoot: string
-    workspacePath: string
-    artifacts: Array<{ reference: string }>
-  }): Promise<VerifiedProjectArtifactsReadResult>
   readStepAnalysisSummaries?(request: {
     projectRoot: string
     workspacePath: string
@@ -100,7 +93,6 @@ export class BackendProjectComparisonService {
   private readonly contextsByWindow = new Map<number, ProjectComparisonContext>()
   private readonly listeners = new Set<InvalidationListener>()
   private readonly execution: ProjectExecutionOverlay
-  private readonly findings: ProjectStepFindingsService
 
   constructor(
     private readonly reader: ProjectComparisonReader,
@@ -109,11 +101,6 @@ export class BackendProjectComparisonService {
     activeOperations: () => EccRuntimeOperation[] = () => [],
   ) {
     this.execution = new ProjectExecutionOverlay(activeOperations)
-    this.findings = new ProjectStepFindingsService({
-      readVerifiedArtifacts: (request) =>
-        this.reader.readVerifiedArtifacts?.(request) ??
-        Promise.resolve({ ok: false, code: 'FINDINGS_READ_FAILED', reference: '' }),
-    })
   }
 
   async selectProject(
@@ -125,7 +112,6 @@ export class BackendProjectComparisonService {
       this.contextsByWindow.delete(windowId)
       previous.qualityReads.abort()
       this.execution.unregister(previous.id)
-      this.findings.unregister(previous.id)
       await previous.watcher.close()
     }
     let watcher: ProjectComparisonFileWatcher | null = null
@@ -187,7 +173,6 @@ export class BackendProjectComparisonService {
       }
       this.contextsByWindow.set(windowId, context)
       this.execution.register(windowId, context.id)
-      this.findings.register(windowId, context.id, projectRoot)
       return {
         ok: true,
         projectComparisonContextId: context.id,
@@ -241,7 +226,6 @@ export class BackendProjectComparisonService {
     if (!context) return Promise.resolve({ ok: false, code: 'unknown-context' })
     context.snapshotCache.clear()
     context.generation += 1
-    this.findings.invalidate(context.id, context.generation)
     context.cache = null
     context.inFlight = null
     return this.getComparison(windowId, projectComparisonContextId)
@@ -252,17 +236,6 @@ export class BackendProjectComparisonService {
     projectComparisonContextId: string,
   ): Promise<BackendProjectExecutionSnapshotResult> {
     return Promise.resolve(this.execution.get(windowId, projectComparisonContextId))
-  }
-
-  getStepFindings(
-    windowId: number,
-    request: {
-      projectComparisonContextId: string
-      projectWorkspaceId: string
-      step: string
-    },
-  ): Promise<BackendProjectStepFindingsResult> {
-    return this.findings.get(windowId, request)
   }
 
   invalidateExecution(): void {
@@ -303,7 +276,6 @@ export class BackendProjectComparisonService {
 
   private invalidateContext(context: ProjectComparisonContext): void {
     context.generation += 1
-    this.findings.invalidate(context.id, context.generation)
     context.cache = null
     context.inFlight = null
     const event = {
@@ -327,7 +299,6 @@ export class BackendProjectComparisonService {
     this.contextsByWindow.delete(windowId)
     context.qualityReads.abort()
     this.execution.unregister(context.id)
-    this.findings.unregister(context.id)
     await context.watcher.close()
   }
 
@@ -337,7 +308,6 @@ export class BackendProjectComparisonService {
     if (context) {
       context.qualityReads.abort()
       this.execution.unregister(context.id)
-      this.findings.unregister(context.id)
       void context.watcher.close()
     }
   }
@@ -350,7 +320,6 @@ export class BackendProjectComparisonService {
         this.handleSnapshotChanged(context, workspaceRoot),
       ),
     )
-    this.findings.refreshArtifacts(context.id)
   }
 
   private context(windowId: number, id: string): ProjectComparisonContext | null {
@@ -629,6 +598,14 @@ export class BackendProjectComparisonService {
         manifest.qor_baseline?.workspace_id ?? null,
       )
       const snapshots = buildProjectComparisonSnapshots(inputs)
+      const analysisByWorkspace = new Map(
+        snapshots.map((snapshot) => [snapshot.workspaceId, snapshot]),
+      )
+      for (const workspace of manifest.workspaces) {
+        const snapshot = context.snapshotCache.get(resolve(workspace.workspace_path))
+        const analysis = analysisByWorkspace.get(workspace.workspace_id)
+        if (snapshot?.ok && analysis) applyWorkspaceResultState(analysis, snapshot)
+      }
       const flowStates = Object.fromEntries(
         entries.flatMap((entry) =>
           entry.executionWorkspace
@@ -646,26 +623,6 @@ export class BackendProjectComparisonService {
         inputs,
         trend,
         flowStates,
-      )
-      const analysisByWorkspace = new Map(
-        snapshots.map((snapshot) => [snapshot.workspaceId, snapshot]),
-      )
-      this.findings.commit(
-        context.id,
-        generation,
-        manifest.workspaces.flatMap((workspace) => {
-          const snapshot = context.snapshotCache.get(resolve(workspace.workspace_path))
-          const analysis = analysisByWorkspace.get(workspace.workspace_id)
-          if (!snapshot?.ok || !analysis) return []
-          const evidence = projectComparisonEvidence(
-            snapshot,
-            manifest,
-            workspace,
-            analysis,
-            stepComparisons,
-          )
-          return evidence ? [evidence] : []
-        }),
       )
       const recommendation = selectRecommendation(trend.workspaces)
       const data: BackendProjectComparison = {

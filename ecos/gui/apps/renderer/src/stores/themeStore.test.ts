@@ -8,7 +8,7 @@ import {
   THEME_PRESETS,
   type ThemePresetId,
 } from '@/styles/themePresets'
-import { currentStudioTheme, currentStudioThemePreset, useThemeStore } from './themeStore'
+import { currentStudioTheme, useThemeStore } from './themeStore'
 
 const { setTheme, updatePrimaryPalette, syncMonacoThemeIfLoaded } = vi.hoisted(() => ({
   setTheme: vi.fn(),
@@ -60,10 +60,7 @@ it('restores a saved preset and applies the selected mode to every surface', () 
   expect(root.classList.contains('dark')).toBe(true)
   expect(root.dataset.themePreset).toBe('quantum-indigo')
   expect(root.style.colorScheme).toBe('dark')
-  expect(theme.presets).toEqual(THEME_PRESETS)
-  expect(theme.activePreset).toEqual(THEME_PRESETS['quantum-indigo'])
   expect(currentStudioTheme()).toBe('dark')
-  expect(currentStudioThemePreset()).toBe('quantum-indigo')
   expect(updatePrimaryPalette).toHaveBeenCalledWith(
     THEME_PRESETS['quantum-indigo'].primePrimary,
   )
@@ -98,21 +95,6 @@ it.each([null, 'rose-titanium', 'retired-theme', 'constructor'])(
   },
 )
 
-it('cycles all four presets in display order and wraps to the default', () => {
-  setActivePinia(createPinia())
-  const theme = useThemeStore()
-  for (const preset of [
-    'quantum-indigo',
-    'foundry-emerald',
-    'amber-litho',
-    DEFAULT_THEME_PRESET,
-  ]) {
-    theme.cycleThemePreset()
-    expect(theme.themePreset).toBe(preset)
-    expect(localStorage.getItem('ecos-theme-preset')).toBe(preset)
-  }
-})
-
 it('updates the DOM and loaded editors if PrimeVue cannot apply its palette', () => {
   setActivePinia(createPinia())
   updatePrimaryPalette.mockImplementationOnce(() => {
@@ -124,7 +106,7 @@ it('updates the DOM and loaded editors if PrimeVue cannot apply its palette', ()
   expect(setTheme).toHaveBeenCalledWith({ theme: 'dark' })
 })
 
-it('does not require an active Pinia to read the current preset', () => {
+it('does not require an active Pinia to read the current theme', () => {
   setActivePinia(undefined)
-  expect(currentStudioThemePreset()).toBeUndefined()
+  expect(currentStudioTheme()).toBeUndefined()
 })

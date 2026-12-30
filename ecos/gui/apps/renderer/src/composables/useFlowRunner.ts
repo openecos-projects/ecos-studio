@@ -21,10 +21,6 @@ import {
   type WorkspaceInvalidationScope,
 } from './useWorkspaceLifecycle'
 import {
-  clearHomeRunArtifactResetAwaitingBackendStart,
-  markHomeRunArtifactResetAwaitingBackendStart,
-} from './homeRunArtifacts'
-import {
   clearFlowExecutionActiveForWorkspace,
   flowExecutionActive,
   isBackendFlowProjectionUnknown,
@@ -401,19 +397,6 @@ export function useFlowRunner() {
     }
 
     clearTransientInteractionLocks()
-    // Frontend RPC runs the complete flow synchronously and has no backend
-    // rerun-prepared boundary. The awaiting marker is only meaningful for the
-    // asynchronous ECC operation, where a stale Home snapshot can arrive
-    // before the first authoritative step event.
-    if (
-      options.rerun &&
-      !options.resume &&
-      !options.fromStep &&
-      !options.toStep &&
-      designTool !== 'frontend'
-    ) {
-      markHomeRunArtifactResetAwaitingBackendStart(directory)
-    }
     markFlowExecutionActiveForWorkspace(directory)
     state.value = StateEnum.Ongoing
     error.value = null
@@ -421,7 +404,6 @@ export function useFlowRunner() {
       if (!isCurrentContext()) {
         clearFlowExecutionActiveForWorkspace(directory)
         state.value = StateEnum.Invalid
-        clearHomeRunArtifactResetAwaitingBackendStart(directory)
         return null
       }
       const flowLabel = designTool === 'frontend' ? ui('Frontend Flow') : 'RTL2GDS'
@@ -472,8 +454,6 @@ export function useFlowRunner() {
         workspaceHandle: requestScope.workspaceHandle,
         ...(options.allowStaleResources === true ? { allowStaleResources: true } : {}),
       })
-      // Keep the rerun marker until the backend emits its authoritative
-      // rerun-prepared protocol event. A failed start must clear it below.
       observeRuntimeOperation(
         operation.operationId,
         directory,
@@ -495,12 +475,10 @@ export function useFlowRunner() {
         interceptStalenessError(err, 'full flow', options, runAllFlow, isCurrentContext)
       ) {
         clearFlowExecutionActiveForWorkspace(directory)
-        clearHomeRunArtifactResetAwaitingBackendStart(directory)
         state.value = StateEnum.Invalid
         return null
       }
       clearFlowExecutionActiveForWorkspace(directory)
-      clearHomeRunArtifactResetAwaitingBackendStart(directory)
       if (showLayoutEditGuard(err)) {
         state.value = StateEnum.Invalid
         return null
@@ -516,11 +494,7 @@ export function useFlowRunner() {
       })
     } finally {
       clearTransientInteractionLocks()
-      // Frontend RPC completes synchronously and has no backend rerun-prepared
-      // event to consume the marker. Backend operations consume it from the
-      // runtime protocol (or the catch path when startFlow fails).
       if (designTool === 'frontend') {
-        clearHomeRunArtifactResetAwaitingBackendStart(directory)
         clearFlowExecutionActiveForWorkspace(directory)
       }
     }

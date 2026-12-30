@@ -13,7 +13,7 @@ import {
 // ============ 类型定义 ============
 
 /** flow.json 中的步骤数据结构 */
-export interface FlowStep {
+interface FlowStep {
   name: string
   tool: string
   state: string
@@ -23,7 +23,7 @@ export interface FlowStep {
 }
 
 /** flow.json 数据结构 */
-export interface FlowData {
+interface FlowData {
   steps: FlowStep[]
 }
 
@@ -60,7 +60,6 @@ const FRONTEND_FLOW_RETRY_DELAYS_MS = [120, 300, 600] as const
 const optimisticFlowStageStart = ref<{
   projectPath: string
   resetAll: boolean
-  stepPath: string
 } | null>(null)
 
 function normalizeProjectPath(path: string): string {
@@ -162,8 +161,6 @@ export function useFlowStages() {
 
   // 动态加载的流程步骤
   const dynamicFlowStages = ref<FlowStage[]>([])
-  const isLoading = ref(false)
-  const error = ref<string | null>(null)
   let unregisterHomeRunArtifactReset: (() => void) | null = null
   let unregisterWorkspaceRerunPrepared: (() => void) | null = null
   // Resource invalidations can arrive in bursts during a frontend rerun. Keep
@@ -177,9 +174,6 @@ export function useFlowStages() {
 
   function invalidateFlowStageLoads(): void {
     flowLoadGeneration += 1
-    // Runtime events are already authoritative for the visible stage state.
-    // Do not leave a superseded resource read showing a permanent spinner.
-    isLoading.value = false
   }
 
   function stageMatchesRuntimeStep(stage: FlowStage, stepName: string): boolean {
@@ -322,14 +316,11 @@ export function useFlowStages() {
       (activeWorkspace.state !== 'active' || !activeWorkspace.workspaceId)
     ) {
       dynamicFlowStages.value = []
-      isLoading.value = false
       return
     }
     const isCurrent = () =>
       workspaceLifecycle.isCurrentSession(sessionId) &&
       loadGeneration === flowLoadGeneration
-    isLoading.value = true
-    error.value = null
 
     try {
       const flowData = await workspaceLifecycle.runForSession(sessionId, async () => {
@@ -350,12 +341,7 @@ export function useFlowStages() {
     } catch (err) {
       if (!isCurrent()) return
       console.error('Failed to load flow stages:', err)
-      error.value = err instanceof Error ? err.message : String(err)
       dynamicFlowStages.value = []
-    } finally {
-      if (isCurrent()) {
-        isLoading.value = false
-      }
     }
   }
 
@@ -497,43 +483,6 @@ export function useFlowStages() {
     optimisticFlowStageStart.value = {
       projectPath,
       resetAll: Boolean(options.resetAll),
-      stepPath: '',
-    }
-  }
-
-  /**
-   * 乐观更新：将指定 path 的 run 步骤设为 Ongoing
-   * 单步运行 run_step 时调用，与侧栏第一栏状态指示一致
-   */
-  function applyRunStepOngoingByPath(stepPath: string): void {
-    if (!stepPath) return
-    forgetRuntimeStepState(stepPath)
-    const key = stepPath.toLowerCase()
-    const idx = dynamicFlowStages.value.findIndex((s) => s.path.toLowerCase() === key)
-    if (idx !== -1) {
-      dynamicFlowStages.value[idx] = {
-        ...dynamicFlowStages.value[idx],
-        state: 'Ongoing',
-      }
-      rememberRuntimeStepState(
-        dynamicFlowStages.value[idx].path,
-        'Ongoing',
-        dynamicFlowStages.value[idx].tool,
-      )
-    }
-  }
-
-  function setRunStepOngoingByPath(stepPath: string): void {
-    if (!stepPath) return
-    const projectPath = normalizeProjectPath(currentProject.value?.path ?? '')
-    if (!projectPath) {
-      applyRunStepOngoingByPath(stepPath)
-      return
-    }
-    optimisticFlowStageStart.value = {
-      projectPath,
-      resetAll: false,
-      stepPath,
     }
   }
 
@@ -552,7 +501,6 @@ export function useFlowStages() {
     runtimeStepOverrides.clear()
     runtimeOverrideWorkspaceKey = ''
     dynamicFlowStages.value = []
-    error.value = null
   }
 
   // 监听当前项目变化，自动重新加载
@@ -600,11 +548,7 @@ export function useFlowStages() {
       ) {
         return
       }
-      if (request.stepPath) {
-        applyRunStepOngoingByPath(request.stepPath)
-      } else {
-        applyFirstRunStepOngoing({ resetAll: request.resetAll })
-      }
+      applyFirstRunStepOngoing({ resetAll: request.resetAll })
     },
     { flush: 'sync' },
   )
@@ -648,16 +592,10 @@ export function useFlowStages() {
   return {
     // 状态
     flowStages,
-    dynamicFlowStages,
     hasOngoingRunStage,
-    isLoading,
-    error,
 
     // 方法
-    loadFlowStages,
     refreshFlowStages,
-    clearFlowStages,
     setFirstRunStepOngoing,
-    setRunStepOngoingByPath,
   }
 }

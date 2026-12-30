@@ -29,7 +29,7 @@ export const FLOW_STEPS = projectManifestFlowSteps
 export type FlowStep = ProjectManifestFlowStep
 export type ProjectStepStatus = SharedProjectStepStatus
 export type ProjectWorkspaceStatus = ProjectManifestWorkspaceStatus
-export type MetricsRowKind = 'line' | 'bar'
+type MetricsRowKind = 'line' | 'bar'
 export type ProjectMetricId =
   | 'wns'
   | 'tns'
@@ -47,7 +47,6 @@ export type ProjectWorkspaceFlowStateMap = Partial<
   Record<ProjectManifestStage, ProjectStepStatus>
 >
 export type ProjectWorkspaceFlowStatesById = Record<string, ProjectWorkspaceFlowStateMap>
-export type { ProjectManifestMpc } from '@ecos-studio/shared'
 
 export type ProjectManifestMpcCandidate = Omit<
   ProjectManifestMpc,
@@ -56,7 +55,7 @@ export type ProjectManifestMpcCandidate = Omit<
 
 type ProjectWorkspaceManifest = ProjectManifestWorkspace
 
-export type ProjectQorBaselineSource = 'selected' | 'default'
+type ProjectQorBaselineSource = 'selected' | 'default'
 
 export interface ProjectQorBaselineResolution {
   workspaceId: string
@@ -247,13 +246,6 @@ export interface ProjectManagementProject {
   qorTrendSummary: ProjectQorTrendSummary
   branchLinks: ProjectBranchLink[]
   comparisonSummary: ProjectComparisonSummary
-}
-
-export type BackendProjectManagementProject = ProjectManagementProject
-
-export interface ProjectSelectionState {
-  selectedWorkspaceId: string
-  selectedStep: FlowStep
 }
 
 export interface WorkspaceBranchSourceStep {
@@ -740,50 +732,7 @@ function buildV3ComparisonSummary(
   }
 }
 
-export function createSelectionState(
-  project: ProjectManagementProject,
-): ProjectSelectionState {
-  return {
-    selectedWorkspaceId: project.bestWorkspaceId || project.workspaces[0]?.id || '',
-    selectedStep: 'DRC',
-  }
-}
-
 export type ProjectSelectionUpdateMode = 'reset' | 'reconcile-workspace' | 'keep'
-
-export function resolveProjectSelectionUpdate(
-  previousProjectKey: string | null,
-  project: ProjectManagementProject,
-  currentWorkspaceId: string,
-): {
-  nextProjectKey: string
-  mode: ProjectSelectionUpdateMode
-  selection?: ProjectSelectionState
-  nextWorkspaceId?: string
-} {
-  const nextProjectKey = project.path || project.id
-  if (nextProjectKey !== previousProjectKey) {
-    return {
-      nextProjectKey,
-      mode: 'reset',
-      selection: createSelectionState(project),
-    }
-  }
-
-  const workspaceIds = project.workspaces.map((workspace) => workspace.id)
-  if (currentWorkspaceId && workspaceIds.includes(currentWorkspaceId)) {
-    return {
-      nextProjectKey,
-      mode: 'keep',
-    }
-  }
-
-  return {
-    nextProjectKey,
-    mode: 'reconcile-workspace',
-    nextWorkspaceId: project.bestWorkspaceId || project.workspaces[0]?.id || '',
-  }
-}
 
 export function projectMpcOptionFromResource(
   resource: ResourceInfo,

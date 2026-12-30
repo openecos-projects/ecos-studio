@@ -9760,9 +9760,6 @@ describe('ResourceManagerService', () => {
     await expect(service.getResource(secondResource.id)).resolves.toMatchObject({
       active: false,
     })
-    await expect(service.validatePdkRootForWorkspace(first)).rejects.toThrow(
-      'PDK validation failed for ics55',
-    )
   })
 
   it('revalidates an existing local PDK when it is imported again', async () => {

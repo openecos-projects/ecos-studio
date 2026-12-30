@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   parametersHaveChipIdentity,
   parseParametersData,
-  transformConfigToParameters,
   transformParametersToConfig,
-  type ConfigData,
 } from './useParameters'
 
 describe('useParameters helpers', () => {
@@ -112,59 +110,7 @@ describe('useParameters helpers', () => {
     })
   })
 
-  it('round-trips the current config schema without dropping supported fields', () => {
-    const config: ConfigData = {
-      designTool: 'backend',
-      description: '',
-      pdk: 'ics55',
-      pdkRoot: '/pdks/ics55',
-      design: 'chip_top',
-      topModule: 'chip_top',
-      die: { Size: [2000, 1800], area: 3600000 },
-      core: {
-        Size: [1600, 1400],
-        area: 2240000,
-        boundingBox: '(0,0) (1600,1400)',
-        utilization: 0.58,
-        margin: [8, 12],
-        aspectRatio: 1.14,
-      },
-      maxFanout: 32,
-      targetDensity: 0.63,
-      targetOverflow: 0.12,
-      globalRightPadding: 5,
-      cellPaddingX: 640,
-      routabilityOptFlag: true,
-      clock: 'clk',
-      frequencyMax: 500,
-      bottomLayer: 'MET2',
-      topLayer: 'MET5',
-      frontend: {
-        coreId: '',
-        cpuWrapperId: '',
-        cpuWrapperContract: '',
-        cpuSocketContract: '',
-        cpuWrapperTop: '',
-        socHarnessId: '',
-        socWrapperId: '',
-        socWrapperContract: '',
-        socVariant: '',
-        toolchainId: '',
-        testSuiteId: '',
-        cpuFilelist: '',
-        socFilelist: '',
-        inputFilelist: '',
-        simProgramNames: [],
-        simAllTests: false,
-      },
-    }
-
-    expect(transformParametersToConfig(transformConfigToParameters(config))).toEqual(
-      config,
-    )
-  })
-
-  it('round-trips frontend workspace metadata', () => {
+  it('loads frontend workspace metadata', () => {
     const parsed = parseParametersData(
       JSON.stringify({
         'Design Tool': 'frontend',
@@ -192,12 +138,6 @@ describe('useParameters helpers', () => {
       testSuiteId: 'am-tests',
       simProgramNames: ['cpu-tests'],
       simAllTests: true,
-    })
-    expect(transformConfigToParameters(config)).toMatchObject({
-      'Design Tool': 'frontend',
-      frontend_core_id: 'custom-filelist',
-      cpu_filelist: '/work/cpu/filelist.f',
-      soc_harness_id: 'ysyx-am',
     })
   })
 
@@ -234,15 +174,6 @@ describe('useParameters helpers', () => {
 
     expect(config.bottomLayer).toBe('MET2')
     expect(config.topLayer).toBe('MET5')
-
-    const parameters = transformConfigToParameters({
-      ...config,
-      bottomLayer: 'MET3',
-      topLayer: 'MET6',
-    })
-
-    expect(parameters['Bottom layer']).toBe('MET2')
-    expect(parameters['Top layer']).toBe('MET5')
   })
   it('treats empty snapshots as missing chip identity', () => {
     expect(parametersHaveChipIdentity({})).toBe(false)

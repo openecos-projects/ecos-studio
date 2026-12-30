@@ -57,7 +57,6 @@ export class ShutdownCoordinator {
   private readonly listeners = new Set<(status: DesktopShutdownStatus) => void>()
   private forcePromptOpen = false
   private applicationApproved = false
-  private readonly approvedWindows = new Set<number>()
 
   constructor(private readonly options: ShutdownCoordinatorOptions) {}
 
@@ -76,7 +75,6 @@ export class ShutdownCoordinator {
   }
 
   windowClosed(windowId: number): void {
-    this.approvedWindows.delete(windowId)
     if (
       this.attempt?.scope.kind === 'window' &&
       this.attempt.scope.windowId === windowId
@@ -88,10 +86,6 @@ export class ShutdownCoordinator {
 
   isApplicationApproved(): boolean {
     return this.applicationApproved
-  }
-
-  isWindowApproved(windowId: number): boolean {
-    return this.approvedWindows.has(windowId)
   }
 
   isMutationBlocked(windowId: number): boolean {
@@ -414,8 +408,6 @@ export class ShutdownCoordinator {
     attempt.forceEligible = false
     attempt.state = 'approved'
     if (attempt.scope.kind === 'application') this.applicationApproved = true
-    else if (attempt.scope.windowId !== undefined)
-      this.approvedWindows.add(attempt.scope.windowId)
     this.emit()
     this.options.disconnectRunnerClients?.(attempt.scope)
     await this.options.approve(attempt.scope)

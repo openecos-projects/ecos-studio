@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { onScopeDispose, ref, shallowRef } from 'vue'
 import type { ResourceMirrorMode, ResourceUpdatesDetectedItem } from '@ecos-studio/shared'
 import {
   cancelResourceApi,
@@ -13,7 +13,6 @@ import {
   pdkInstallationToResourceItem,
   removePdkReferenceApi,
   removePdkInstallationApi,
-  resourceListToTools,
   subscribeResourceProgress,
   subscribeResourcesChanged,
   subscribeResourceUpdatesDetected,
@@ -21,19 +20,15 @@ import {
   updateResourceApi,
   validatePdkApi,
 } from '@/api/plugin'
-import type { InstallProgress, ResourceItem, ToolInfo } from '@/api/plugin'
+import type { InstallProgress, ResourceItem } from '@/api/plugin'
 
 const PROGRESS_UPDATE_INTERVAL_MS = 180
 export const usePluginStore = defineStore('plugin', () => {
   const resources = ref<ResourceItem[]>([])
-  const tools = ref<ToolInfo[]>([])
   const loading = ref(false)
   const mirrorPreference = ref<ResourceMirrorMode>('auto')
   const refreshing = ref(false)
   const error = ref<string | null>(null)
-  /** Per-tool install/uninstall errors so one failure does not block the rest of the list */
-  const toolErrors = ref<Record<string, string>>({})
-  const installProgress = ref<Record<string, InstallProgress>>({})
   const resourceErrors = ref<Record<string, string>>({})
   const resourceProgress = ref<Record<string, InstallProgress>>({})
   /** Updates found by the last automatic (pushed) update check. */
@@ -48,15 +43,6 @@ export const usePluginStore = defineStore('plugin', () => {
   let _resourcesChangedUnsubscribe: (() => void) | null = null
   let _fetchSequence = 0
   let _visibleFetchCount = 0
-
-  const categories = computed(() => {
-    const cats = new Set(tools.value.map((t) => t.category))
-    return Array.from(cats).sort()
-  })
-
-  function _toolResourceId(toolName: string): string {
-    return `tool:${toolName}`
-  }
 
   function _resourceName(resourceId: string): string {
     const resource = _resourceById(resourceId)
@@ -74,48 +60,8 @@ export const usePluginStore = defineStore('plugin', () => {
     )
   }
 
-  function _toolNameForResourceId(resourceId: string): string | null {
-    const resource = _resourceById(resourceId)
-    if (resource?.type === 'tool') {
-      return resource.name
-    }
-    if (resourceId.startsWith('tool:')) {
-      return resourceId.slice('tool:'.length)
-    }
-    return null
-  }
-
-  function _syncLegacyTools(): void {
-    tools.value = resourceListToTools({ resources: resources.value, diagnostics: [] })
-  }
-
-  function _syncLegacyToolError(resourceId: string, message?: string): void {
-    const toolName = _toolNameForResourceId(resourceId)
-    if (!toolName) {
-      return
-    }
-    if (message) {
-      toolErrors.value[toolName] = message
-      return
-    }
-    delete toolErrors.value[toolName]
-  }
-
-  function _syncLegacyToolProgress(resourceId: string, progress?: InstallProgress): void {
-    const toolName = _toolNameForResourceId(resourceId)
-    if (!toolName) {
-      return
-    }
-    if (progress) {
-      installProgress.value[toolName] = progress
-      return
-    }
-    delete installProgress.value[toolName]
-  }
-
   function _applyResourceProgress(progress: InstallProgress): void {
     resourceProgress.value[progress.resourceId] = progress
-    _syncLegacyToolProgress(progress.resourceId, progress)
   }
 
   function _clearProgressTimer(resourceId: string): void {
@@ -151,7 +97,6 @@ export const usePluginStore = defineStore('plugin', () => {
   function _clearResourceProgress(resourceId: string): void {
     _clearProgressTimer(resourceId)
     delete resourceProgress.value[resourceId]
-    _syncLegacyToolProgress(resourceId)
   }
 
   function _setResourceStatus(resourceId: string, status: ResourceItem['status']): void {
@@ -163,12 +108,10 @@ export const usePluginStore = defineStore('plugin', () => {
     if (status !== 'error') {
       resource.error = null
     }
-    _syncLegacyTools()
   }
 
   function _setResourceError(resourceId: string, message: string): void {
     resourceErrors.value[resourceId] = message
-    _syncLegacyToolError(resourceId, message)
 
     const resource = _resourceById(resourceId)
     if (!resource) {
@@ -176,7 +119,6 @@ export const usePluginStore = defineStore('plugin', () => {
     }
     resource.status = 'error'
     resource.error = message
-    _syncLegacyTools()
   }
 
   function _ensureResourcesChangedSubscription(): void {
@@ -221,7 +163,6 @@ export const usePluginStore = defineStore('plugin', () => {
       ]
       if (fetchSequence === _fetchSequence) {
         resources.value = nextResources
-        _syncLegacyTools()
       }
     } catch (e) {
       if (fetchSequence === _fetchSequence) {
@@ -251,7 +192,6 @@ export const usePluginStore = defineStore('plugin', () => {
           _clearResourceProgress(progress.resourceId)
           if (progress.phase === 'done' || progress.phase === 'cancelled') {
             delete resourceErrors.value[progress.resourceId]
-            _syncLegacyToolError(progress.resourceId)
           } else {
             _setResourceError(
               progress.resourceId,
@@ -292,7 +232,6 @@ export const usePluginStore = defineStore('plugin', () => {
     mirrorMode?: ResourceMirrorMode,
   ): Promise<void> {
     delete resourceErrors.value[resourceId]
-    _syncLegacyToolError(resourceId)
     _setResourceStatus(resourceId, 'installing')
     _subscribeResourceProgress(resourceId)
     try {
@@ -311,7 +250,6 @@ export const usePluginStore = defineStore('plugin', () => {
       if (_cancelledResources.has(resourceId)) {
         _cancelledResources.delete(resourceId)
         delete resourceErrors.value[resourceId]
-        _syncLegacyToolError(resourceId)
         await fetchTools({ silent: true })
       } else {
         _setResourceError(
@@ -326,7 +264,6 @@ export const usePluginStore = defineStore('plugin', () => {
 
   async function updateResource(resourceId: string): Promise<void> {
     delete resourceErrors.value[resourceId]
-    _syncLegacyToolError(resourceId)
     _setResourceStatus(resourceId, 'installing')
     _subscribeResourceProgress(resourceId)
     try {
@@ -344,7 +281,6 @@ export const usePluginStore = defineStore('plugin', () => {
       if (_cancelledResources.has(resourceId)) {
         _cancelledResources.delete(resourceId)
         delete resourceErrors.value[resourceId]
-        _syncLegacyToolError(resourceId)
         await fetchTools({ silent: true })
       } else {
         _setResourceError(
@@ -370,7 +306,6 @@ export const usePluginStore = defineStore('plugin', () => {
 
   async function uninstallResource(resourceId: string): Promise<void> {
     delete resourceErrors.value[resourceId]
-    _syncLegacyToolError(resourceId)
     const resource = _resourceById(resourceId)
     const prevStatus = resource?.status
     const prevError = resource?.error ?? null
@@ -383,7 +318,6 @@ export const usePluginStore = defineStore('plugin', () => {
       if (resource) {
         resource.status = resource.type === 'tool' ? 'uninstalling' : 'removing'
         resource.error = null
-        _syncLegacyTools()
       }
       await fetchTools({ silent: true })
     } catch (e) {
@@ -396,18 +330,9 @@ export const usePluginStore = defineStore('plugin', () => {
       if (resource && prevStatus) {
         resource.status = prevStatus
         resource.error = prevError
-        _syncLegacyTools()
       }
       await fetchTools({ silent: true })
     }
-  }
-
-  async function install(name: string, version?: string): Promise<void> {
-    await installResource(_toolResourceId(name), version)
-  }
-
-  async function uninstall(name: string): Promise<void> {
-    await uninstallResource(_toolResourceId(name))
   }
 
   async function validatePdk(resourceId: string): Promise<void> {
@@ -431,7 +356,6 @@ export const usePluginStore = defineStore('plugin', () => {
 
   async function importLocalResource(resourceId: string, path: string): Promise<void> {
     delete resourceErrors.value[resourceId]
-    _syncLegacyToolError(resourceId)
     try {
       await importLocalResourcePathApi(resourceId, path)
       await fetchTools({ silent: true })
@@ -487,16 +411,12 @@ export const usePluginStore = defineStore('plugin', () => {
 
   return {
     resources,
-    tools,
     loading,
     refreshing,
     error,
-    toolErrors,
-    installProgress,
     resourceErrors,
     resourceProgress,
     detectedUpdates,
-    categories,
     fetchTools,
     mirrorPreference,
     loadMirrorPreference,
@@ -505,8 +425,6 @@ export const usePluginStore = defineStore('plugin', () => {
     updateResource,
     cancelResource,
     uninstallResource,
-    install,
-    uninstall,
     validatePdk,
     removePdkReference,
     importLocalResource,

@@ -57,7 +57,6 @@ import {
   readWorkspaceParametersResourceApi,
 } from '@/api/workspaceResources'
 import {
-  clearHomeRunArtifactResetAwaitingBackendStart,
   notifyWorkspaceRerunPrepared,
   requestHomeRunArtifactReset,
 } from './homeRunArtifacts'
@@ -1770,7 +1769,6 @@ export function useWorkspace() {
       onRerunPrepared: (event) => {
         notifyWorkspaceRerunPrepared(event)
         if (event.scope === 'flow') {
-          clearHomeRunArtifactResetAwaitingBackendStart(event.projectPath)
           requestHomeRunArtifactReset(event.projectPath)
         }
       },
@@ -1900,7 +1898,6 @@ export function useWorkspace() {
         if (rerunPrepared?.scope === 'flow') {
           const resetProjectPath = rerunPrepared.projectPath
           if (resetProjectPath) {
-            clearHomeRunArtifactResetAwaitingBackendStart(resetProjectPath)
             requestHomeRunArtifactReset(resetProjectPath)
           }
         }
@@ -2249,8 +2246,6 @@ export function useWorkspace() {
     closeProject,
     snapshotCurrentProject,
     restoreActiveWorkspaceFileScope,
-    updateWindowTitle,
-    runtimeEventClient,
     runtimeEvents,
     backendRuntimeEvents,
     resourceVersions: workspaceLifecycle.resourceVersions,

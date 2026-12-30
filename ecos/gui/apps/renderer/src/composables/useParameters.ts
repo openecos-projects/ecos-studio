@@ -1,15 +1,11 @@
 import { normalizeFrontendDesignKind, type FrontendDesignKind } from '@ecos-studio/shared'
-import { ref, reactive, watch, computed, getCurrentScope, onScopeDispose } from 'vue'
+import { ref, reactive, watch, getCurrentScope, onScopeDispose } from 'vue'
 import { useWorkspace } from './useWorkspace'
-import { useConfirmDialog } from './useConfirmDialog'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { resolveProjectPathAccess } from '@/utils/projectFs'
-import { readProjectTextFile, writeProjectTextFile } from '@/utils/projectFiles'
+import { readProjectTextFile } from '@/utils/projectFiles'
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
 import { isFlowExecutionActiveForWorkspace } from './useFlowRunner'
-import { refreshConfigApi } from '@/api/flow'
-import { CMDEnum, ResponseEnum } from '@/api/type'
-import { updateManagedWorkspaceConfiguration } from './workspaceConfigurationUpdate'
 
 // ============ 类型定义 ============
 // 与 ecc/chipcompiler/data/parameter.py 中 ICS55_PARAMETERS_TEMPLATE 及 workspace 写入的 PDK Root 对齐
@@ -137,9 +133,6 @@ export interface ConfigData {
 /** ICS55 routing is pinned to the MET2 through MET5 route window. */
 const FIXED_BOTTOM_LAYER = 'MET2'
 const FIXED_TOP_LAYER = 'MET5'
-const ROUTING_LAYER_ORDER = [FIXED_BOTTOM_LAYER, 'MET3', 'MET4', FIXED_TOP_LAYER]
-const FLOW_RUNNING_SAVE_BLOCKED_MESSAGE =
-  'Flow is running. Configuration is read-only until the current run finishes.'
 
 function getDefaultConfig(): ConfigData {
   return {
@@ -187,13 +180,6 @@ function getDefaultConfig(): ConfigData {
       simAllTests: false,
     },
   }
-}
-
-function firstResponseMessage(
-  response: { message?: string[] } | undefined,
-  fallback: string,
-): string {
-  return response?.message?.[0] || fallback
 }
 
 function normalizeDie(d: unknown): ParametersData['Die'] {
@@ -446,80 +432,6 @@ export function transformParametersToConfig(data: ParametersData): ConfigData {
   }
 }
 
-export function transformConfigToParameters(config: ConfigData): ParametersData {
-  const out: ParametersData = {
-    PDK: config.pdk,
-    Design: config.design,
-    'Top module': config.topModule,
-    Die: {
-      Size: [...(config.die.Size || [])],
-      Area: config.die.area,
-    },
-    Core: {
-      Size: [...(config.core.Size || [])],
-      Area: config.core.area,
-      'Bounding box': config.core.boundingBox,
-      Utilitization: config.core.utilization,
-      Margin: [...config.core.margin] as [number, number],
-      'Aspect ratio': config.core.aspectRatio,
-    },
-    'Max fanout': config.maxFanout,
-    'Target density': config.targetDensity,
-    'Target overflow': config.targetOverflow,
-    'Global right padding': config.globalRightPadding,
-    'Cell padding x': config.cellPaddingX,
-    'Routability opt flag': config.routabilityOptFlag ? 1 : 0,
-    Clock: config.clock,
-    'Frequency max [MHz]': config.frequencyMax,
-    'Bottom layer': FIXED_BOTTOM_LAYER,
-    'Top layer': FIXED_TOP_LAYER,
-  }
-  out['PDK Root'] = config.pdkRoot ?? ''
-  out['Design Tool'] = config.designTool
-  out.description = config.description
-  if (config.designTool === 'frontend') {
-    out.frontend_design_kind = config.frontend.designKind ?? 'cpu_core'
-    out.design = config.design
-    out.top_module = config.topModule
-    out.clock = config.clock
-    out.frequency_max = config.frequencyMax
-    out.input_filelist = config.frontend.inputFilelist
-    if (out.frontend_design_kind === 'generic_rtl') {
-      if (config.frontend.testbenchStimulus)
-        out.testbench_stimulus = config.frontend.testbenchStimulus
-      if (config.frontend.testbenchReset)
-        out.testbench_reset = config.frontend.testbenchReset
-      if (config.frontend.testbenchReference)
-        out.testbench_reference = config.frontend.testbenchReference
-      if (config.frontend.testbenchSuite) {
-        out.testbench_suite = config.frontend.testbenchSuite
-        out.testbench_strict = Boolean(config.frontend.testbenchStrict)
-      }
-      if (config.frontend.designParameters?.length)
-        out.design_parameters = [...config.frontend.designParameters]
-      return out
-    }
-    out.frontend_core_id = config.frontend.coreId
-    out.core_id = config.frontend.coreId
-    out.cpu_wrapper_id = config.frontend.cpuWrapperId
-    out.cpu_wrapper_contract = config.frontend.cpuWrapperContract
-    out.cpu_socket_contract = config.frontend.cpuSocketContract
-    out.cpu_wrapper_top = config.frontend.cpuWrapperTop
-    out.soc_harness_id = config.frontend.socHarnessId
-    out.soc_wrapper_id = config.frontend.socWrapperId
-    out.soc_wrapper_contract = config.frontend.socWrapperContract
-    out.soc_variant = config.frontend.socVariant
-    out.toolchain_id = config.frontend.toolchainId
-    out.test_suite_id = config.frontend.testSuiteId
-    out.cpu_filelist = config.frontend.cpuFilelist
-    out.soc_filelist = config.frontend.socFilelist
-    out.input_filelist = config.frontend.inputFilelist
-    out.sim_program_names = [...config.frontend.simProgramNames]
-    out.sim_all_tests = config.frontend.simAllTests
-  }
-  return out
-}
-
 // ============ Composable ============
 
 /**
@@ -527,33 +439,17 @@ export function transformConfigToParameters(config: ConfigData): ParametersData 
  * 负责从 parameters.json 加载配置参数并管理状态
  */
 export function useParameters() {
-  const { requestConfirmation } = useConfirmDialog()
-  const {
-    currentProject,
-    resourceVersions,
-    invalidateWorkspaceResources,
-    showToast,
-    workspaceSession,
-  } = useWorkspace()
+  const { currentProject, resourceVersions, workspaceSession } = useWorkspace()
   const workspaceLifecycle = useWorkspaceLifecycle()
 
   const config = reactive<ConfigData>(getDefaultConfig())
   const isLoading = ref(false)
   const isLoaded = ref(false)
-  const isSaving = ref(false)
   const error = ref<string | null>(null)
-  const hasChanges = ref(false)
-  const isMutationLocked = computed(() =>
-    isFlowExecutionActiveForWorkspace(currentProject.value?.path),
-  )
 
   let originalConfig: string = ''
   let resolvedParametersPath: string = ''
-  let savingSessionId: string | null = null
-  let saveRequestSequence = 0
-  let activeSaveRequestId = 0
   let parametersResourceToken = 0
-  let saveWriteQueue: Promise<void> = Promise.resolve()
 
   function fallbackParametersPath(projectPath: string): string {
     return `${projectPath}/home/parameters.json`
@@ -561,9 +457,6 @@ export function useParameters() {
 
   function advanceParametersResourceToken(): number {
     parametersResourceToken += 1
-    isSaving.value = false
-    savingSessionId = null
-    activeSaveRequestId = 0
     return parametersResourceToken
   }
 
@@ -574,10 +467,6 @@ export function useParameters() {
     resolvedParametersPath = ''
     isLoading.value = false
     isLoaded.value = false
-    hasChanges.value = false
-    isSaving.value = false
-    savingSessionId = null
-    activeSaveRequestId = 0
   }
 
   function keepLastParametersDuringFlowReload(): boolean {
@@ -586,82 +475,6 @@ export function useParameters() {
       Boolean(originalConfig) &&
       isFlowExecutionActiveForWorkspace(currentProject.value.path)
     )
-  }
-
-  function isSaveContextCurrent(options: {
-    sessionId: string
-    requestId: number
-    resourceToken: number
-    parametersPath: string
-    projectPath: string
-  }): boolean {
-    return (
-      workspaceLifecycle.isCurrentSession(options.sessionId) &&
-      activeSaveRequestId === options.requestId &&
-      parametersResourceToken === options.resourceToken &&
-      resolvedParametersPath === options.parametersPath &&
-      currentProject.value?.path === options.projectPath
-    )
-  }
-
-  function blockSaveWhileFlowRunning(projectPath = currentProject.value?.path): boolean {
-    if (!isFlowExecutionActiveForWorkspace(projectPath)) return false
-    error.value = FLOW_RUNNING_SAVE_BLOCKED_MESSAGE
-    notifyParameterSaveFailure(FLOW_RUNNING_SAVE_BLOCKED_MESSAGE, 'warn')
-    return true
-  }
-
-  function notifyParameterSaveFailure(
-    detail: string,
-    severity: 'error' | 'warn' = 'error',
-  ): void {
-    showToast({
-      severity,
-      summary: 'Failed to save parameters',
-      detail,
-      life: 6000,
-    })
-  }
-
-  function isDerivedConfigConflict(error: unknown): boolean {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: unknown }).code === 'derived_configs_modified'
-    )
-  }
-
-  function confirmDerivedConfigOverwrite(): Promise<boolean> {
-    return requestConfirmation({
-      title: 'Overwrite derived configuration files?',
-      message:
-        'ECC detected manually modified derived configuration files. Refreshing will overwrite those edits.',
-      confirmLabel: 'Overwrite files',
-      cancelLabel: 'Keep edits',
-      tone: 'warn',
-    })
-  }
-
-  async function refreshWorkspaceConfigForSave(
-    sessionId: string,
-    request: Parameters<typeof refreshConfigApi>[0],
-  ) {
-    try {
-      return await workspaceLifecycle.runForSession(sessionId, () =>
-        refreshConfigApi(request),
-      )
-    } catch (error) {
-      if (!isDerivedConfigConflict(error) || !(await confirmDerivedConfigOverwrite())) {
-        throw error
-      }
-      return await workspaceLifecycle.runForSession(sessionId, () =>
-        refreshConfigApi({
-          ...request,
-          data: { ...request.data, force: true },
-        }),
-      )
-    }
   }
 
   function applyParametersFileContent(fileContent: string): void {
@@ -684,7 +497,6 @@ export function useParameters() {
     const nextConfigSnapshot = JSON.stringify(transformedConfig)
     if (nextConfigSnapshot === originalConfig) {
       isLoaded.value = parametersHaveChipIdentity(normalizedParameters)
-      hasChanges.value = false
       return true
     }
 
@@ -701,7 +513,6 @@ export function useParameters() {
     isLoaded.value = parametersHaveChipIdentity(normalizedParameters)
     console.log('Loaded config:', config)
     originalConfig = JSON.stringify(config)
-    hasChanges.value = false
 
     console.log('Parameters loaded:', config)
     return true
@@ -805,10 +616,6 @@ export function useParameters() {
     if (originalConfig && (await reloadParametersFromKnownPathIfRunning())) return
 
     const sessionId = workspaceLifecycle.currentSessionId.value
-    if (savingSessionId && savingSessionId !== sessionId) {
-      isSaving.value = false
-      savingSessionId = null
-    }
     isLoading.value = true
     error.value = null
     resolvedParametersPath = ''
@@ -878,218 +685,14 @@ export function useParameters() {
     }
   }
 
-  async function saveParameters(): Promise<boolean> {
-    if (!currentProject.value?.path) {
-      console.warn('Cannot save parameters: no project is open')
-      return false
-    }
-
-    if (!resolvedParametersPath) {
-      console.warn('Parameters file path is not resolved. Call loadParameters first.')
-      return false
-    }
-
-    if (blockSaveWhileFlowRunning()) {
-      return false
-    }
-
-    isSaving.value = true
-    error.value = null
-    const saveSessionId = workspaceLifecycle.currentSessionId.value
-    const saveRequestId = ++saveRequestSequence
-    const saveResourceToken = parametersResourceToken
-    const saveParametersPath = resolvedParametersPath
-    const saveProjectPath = currentProject.value.path
-    activeSaveRequestId = saveRequestId
-    savingSessionId = saveSessionId
-
-    try {
-      const savedConfigSnapshot = JSON.stringify(config)
-      const parametersData = transformConfigToParameters(config)
-      const fileContent = JSON.stringify(parametersData, null, 4)
-      const isBackendWorkspace = currentProject.value.designTool === 'backend'
-      let updatedWorkspaceRevision: number | undefined
-      let writeSucceeded = false
-
-      const writeTask = saveWriteQueue.then(async () => {
-        if (
-          !isSaveContextCurrent({
-            sessionId: saveSessionId,
-            requestId: saveRequestId,
-            resourceToken: saveResourceToken,
-            parametersPath: saveParametersPath,
-            projectPath: saveProjectPath,
-          })
-        ) {
-          return
-        }
-        if (blockSaveWhileFlowRunning(saveProjectPath)) {
-          return
-        }
-        if (isBackendWorkspace) {
-          const workspaceHandle = workspaceLifecycle.session.value.workspaceId
-          const expectedWorkspaceRevision =
-            workspaceLifecycle.session.value.workspaceRevision
-          if (!workspaceHandle || !Number.isInteger(expectedWorkspaceRevision)) {
-            throw new Error('The current Workspace revision is unavailable.')
-          }
-          updatedWorkspaceRevision = await updateManagedWorkspaceConfiguration({
-            config,
-            original: JSON.parse(originalConfig) as ConfigData,
-            workspaceHandle,
-            workspaceRevision: expectedWorkspaceRevision!,
-          })
-        } else {
-          console.log('Saving parameters to:', saveParametersPath)
-          const resolvedPath = await resolveProjectPathAccess(saveParametersPath)
-          if (!resolvedPath) return
-          await writeProjectTextFile(resolvedPath, fileContent)
-        }
-        writeSucceeded = true
-      })
-      saveWriteQueue = writeTask.catch(() => {})
-      await writeTask
-      if (!writeSucceeded) {
-        return false
-      }
-      if (
-        !isSaveContextCurrent({
-          sessionId: saveSessionId,
-          requestId: saveRequestId,
-          resourceToken: saveResourceToken,
-          parametersPath: saveParametersPath,
-          projectPath: saveProjectPath,
-        })
-      ) {
-        return true
-      }
-
-      if (JSON.stringify(config) === savedConfigSnapshot) {
-        originalConfig = savedConfigSnapshot
-        hasChanges.value = false
-      } else {
-        hasChanges.value = true
-      }
-
-      if (isBackendWorkspace && updatedWorkspaceRevision !== undefined) {
-        workspaceLifecycle.updateWorkspaceRevision(
-          updatedWorkspaceRevision,
-          saveSessionId,
-        )
-        invalidateWorkspaceResources(['parameters', 'step-config', 'flow'], {
-          sessionId: saveSessionId,
-        })
-        console.log('Workspace configuration updated successfully')
-        return true
-      }
-
-      const refreshResult = await refreshWorkspaceConfigForSave(saveSessionId, {
-        cmd: CMDEnum.refresh_config,
-        data: {
-          ...(currentProject.value?.designTool === 'frontend'
-            ? { designTool: 'frontend' as const }
-            : {}),
-          directory: saveProjectPath,
-          workspaceHandle: workspaceLifecycle.session.value.workspaceId,
-        },
-      })
-      if (
-        !isSaveContextCurrent({
-          sessionId: saveSessionId,
-          requestId: saveRequestId,
-          resourceToken: saveResourceToken,
-          parametersPath: saveParametersPath,
-          projectPath: saveProjectPath,
-        })
-      ) {
-        return refreshResult?.response === ResponseEnum.success
-      }
-
-      invalidateWorkspaceResources(['parameters', 'step-config', 'flow'], {
-        sessionId: saveSessionId,
-      })
-
-      if (refreshResult?.response !== ResponseEnum.success) {
-        const refreshError = firstResponseMessage(
-          refreshResult,
-          'Refresh workspace config failed',
-        )
-        error.value = refreshError
-        notifyParameterSaveFailure(refreshError)
-        return false
-      }
-
-      console.log('Parameters saved successfully')
-      return true
-    } catch (err) {
-      if (
-        !isSaveContextCurrent({
-          sessionId: saveSessionId,
-          requestId: saveRequestId,
-          resourceToken: saveResourceToken,
-          parametersPath: saveParametersPath,
-          projectPath: saveProjectPath,
-        })
-      ) {
-        return false
-      }
-      console.error('Failed to save parameters:', err)
-      const saveError = err instanceof Error ? err.message : String(err)
-      error.value = saveError
-      notifyParameterSaveFailure(saveError)
-      return false
-    } finally {
-      if (
-        isSaveContextCurrent({
-          sessionId: saveSessionId,
-          requestId: saveRequestId,
-          resourceToken: saveResourceToken,
-          parametersPath: saveParametersPath,
-          projectPath: saveProjectPath,
-        })
-      ) {
-        isSaving.value = false
-        if (savingSessionId === saveSessionId) {
-          savingSessionId = null
-        }
-        activeSaveRequestId = 0
-      }
-    }
-  }
-
-  function resetParameters(): void {
-    if (originalConfig) {
-      Object.assign(config, JSON.parse(originalConfig))
-      hasChanges.value = false
-    }
-  }
-
   async function refreshParameters(): Promise<void> {
     if (await reloadParametersFromKnownPathIfRunning()) return
     await loadParameters()
   }
 
-  async function reloadParametersIfClean(): Promise<void> {
-    if (hasChanges.value) {
-      console.warn('Skip automatic parameters reload because there are unsaved changes')
-      return
-    }
-    if (await reloadParametersFromKnownPathIfRunning()) return
-    await loadParameters()
-  }
-
-  watch(
-    config,
-    () => {
-      hasChanges.value = JSON.stringify(config) !== originalConfig
-    },
-    { deep: true },
-  )
-
   watch(
     () => currentProject.value?.path,
     async (newPath) => {
-      isSaving.value = false
       stopRunningFlowParametersPoll()
       if (newPath) {
         await loadParameters()
@@ -1113,7 +716,7 @@ export function useParameters() {
   watch(
     () => [resourceVersions.value.parameters, resourceVersions.value.all],
     async () => {
-      await reloadParametersIfClean()
+      await refreshParameters()
     },
   )
 
@@ -1136,32 +739,12 @@ export function useParameters() {
     })
   }
 
-  const layerOptions = computed(() => {
-    return ROUTING_LAYER_ORDER.map((layer) => ({ label: layer, value: layer }))
-  })
-
-  const layersList = computed(() => {
-    return layerOptions.value.map((o) => o.value)
-  })
-
-  const isLayerInRange = (layer: string): boolean => {
-    return layersList.value.includes(layer)
-  }
-
   return {
     config,
     isLoading,
     isLoaded,
-    isSaving,
     error,
-    hasChanges,
-    isMutationLocked,
-    layerOptions,
-    layersList,
-    isLayerInRange,
     loadParameters,
-    saveParameters,
-    resetParameters,
     refreshParameters,
   }
 }

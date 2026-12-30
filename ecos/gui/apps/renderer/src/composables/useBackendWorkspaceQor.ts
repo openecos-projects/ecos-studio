@@ -8,7 +8,7 @@ import type {
 } from '@ecos-studio/shared'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 
-export interface BackendWorkspaceQorMetric {
+interface BackendWorkspaceQorMetric {
   step: ProjectManifestFlowStep
   metricName: string
   displayName: string
@@ -38,15 +38,6 @@ export interface BackendWorkspaceQorComparison {
   deltas: BackendWorkspaceQorMetric[]
   qorSnapshotExtension?: EccQorSnapshotExtension | null
 }
-
-export type BackendWorkspaceQorStatus =
-  | 'loading'
-  | 'available'
-  | 'baseline'
-  | 'current-only'
-  | 'no-project'
-  | 'no-baseline'
-  | 'unavailable'
 
 function projectMetric(metric: MetricComparison): BackendWorkspaceQorMetric {
   return {
@@ -170,5 +161,5 @@ export function useBackendWorkspaceQor() {
     }
   })
 
-  return { state, refresh: session.refresh }
+  return { state }
 }

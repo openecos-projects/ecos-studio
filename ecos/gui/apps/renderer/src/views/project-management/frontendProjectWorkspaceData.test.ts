@@ -15,7 +15,7 @@ vi.mock('@/utils/projectManagementRead', () => ({
 import {
   FRONTEND_FLOW_STEPS,
   parseFrontendWorkspaceFlowStateMap,
-  readFrontendProjectWorkspaceData,
+  readFrontendProjectWorkspaceFlowStates,
 } from './frontendProjectWorkspaceData'
 
 describe('frontend project workspace data', () => {
@@ -46,7 +46,7 @@ describe('frontend project workspace data', () => {
     })
   })
 
-  it('reads bounded detail reports and flow state together', async () => {
+  it('reads only flow state for the project workspace list', async () => {
     testState.readProjectManagementWorkspaceTexts.mockResolvedValue({
       texts: {
         'home/flow.json': JSON.stringify({
@@ -55,13 +55,8 @@ describe('frontend project workspace data', () => {
             { name: 'review', state: 'Ongoing' },
           ],
         }),
-        'prepare_fe/report/frontend_detail.json': '{"step":"prepare"}',
-        'prepare_fe/analysis/qor_metrics.json': '{"schema_version":3}',
-        'prepare_fe/analysis/qor_summary.json': '{"schema_version":4}',
-        'prepare_fe/analysis/qor_hotspots.json': '{"schema_version":3}',
-        'review_fe/report/frontend_detail.json': null,
       },
-      unavailablePaths: ['review_fe/report/frontend_detail.json'],
+      unavailablePaths: [],
     })
     const manifest = registerWorkspaceInManifest(
       createProjectManifestDraft({
@@ -77,67 +72,14 @@ describe('frontend project workspace data', () => {
     )
 
     await expect(
-      readFrontendProjectWorkspaceData('/projects/cpu', manifest),
-    ).resolves.toMatchObject({
-      analysisInputs: {
-        ws_0001: {
-          frontendDetailTexts: {
-            prepare: '{"step":"prepare"}',
-            review: null,
-          },
-          frontendQorMetricTexts: {
-            prepare: '{"schema_version":3}',
-          },
-          frontendQorSummaryTexts: {
-            prepare: '{"schema_version":4}',
-          },
-          frontendQorHotspotTexts: {
-            prepare: '{"schema_version":3}',
-          },
-          frontendUnavailablePaths: ['review_fe/report/frontend_detail.json'],
-        },
-      },
-      flowStates: {
-        ws_0001: { prepare: 'success', review: 'running' },
-      },
+      readFrontendProjectWorkspaceFlowStates('/projects/cpu', manifest),
+    ).resolves.toEqual({
+      ws_0001: { prepare: 'success', review: 'running' },
     })
     expect(testState.readProjectManagementWorkspaceTexts).toHaveBeenCalledWith(
       '/projects/cpu',
       '/projects/cpu/ws_0001',
-      expect.arrayContaining([
-        'home/flow.json',
-        'prepare_fe/report/frontend_detail.json',
-        'sim_verilator/report/frontend_detail.json',
-        'prepare_fe/analysis/qor_metrics.json',
-        'sim_verilator/analysis/qor_summary.json',
-      ]),
+      ['home/flow.json'],
     )
-  })
-})
-
-describe('generic RTL project reports', () => {
-  it('does not request simulation reports or count them as unavailable', async () => {
-    testState.readProjectManagementWorkspaceTexts.mockResolvedValue({
-      texts: { 'home/flow.json': '{"steps":[]}' },
-      unavailablePaths: [],
-    })
-    const manifest = registerWorkspaceInManifest(
-      createProjectManifestDraft({
-        rootPath: '/projects/rtl',
-        name: 'rtl',
-        designName: 'counter',
-        projectType: 'frontend',
-      }),
-      {
-        projectRoot: '/projects/rtl',
-        workspacePath: '/projects/rtl/ws_0001',
-        config: { frontend_design_kind: 'generic_rtl' },
-      },
-    )
-    const result = await readFrontendProjectWorkspaceData('/projects/rtl', manifest)
-    const calls = testState.readProjectManagementWorkspaceTexts.mock.calls
-    const lastCall = calls[calls.length - 1]
-    expect(lastCall?.[2].some((path: string) => path.startsWith('sim_'))).toBe(false)
-    expect(result.analysisInputs.ws_0001?.frontendDetailTexts).not.toHaveProperty('sim')
   })
 })

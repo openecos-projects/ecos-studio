@@ -9,7 +9,8 @@ toolchain integration used by the release build.
 - `ecos/` - ECOS Studio desktop application and packaging scripts.
 - `ecos/gui/` - Electron, Vue, TypeScript, and pnpm workspace.
 - `ecc/` - ECC submodule.
-- `ecos-agent/` - Independent MCP server for Copilot and external coding clients.
+- `ecc-fe/` - ECC-FE frontend runtime submodule.
+- `ecos-agent/` - MCP server submodule for Copilot and external coding clients.
 - `ip/` - IP submodules and local templates.
 - `pdk/` - PDK submodules.
 - `.github/` - CI, release, version checks, and shared GitHub Actions.
@@ -32,7 +33,8 @@ The main tools are:
   for ECC CLI packaging inputs.
 - Nix is optional, but recommended for entering a development shell before ECC
   dependency sync.
-- Git submodules for `ecc`, `ecos-agent`, `ip/retroSoC`, and `pdk/icsprout55-pdk`.
+- Git submodules for `ecc`, `ecc-fe`, `ecos-agent`, `ip/retroSoC`, and
+  `pdk/icsprout55-pdk`.
 
 From the repository root:
 
@@ -54,10 +56,10 @@ automatically when needed.
 
 ## Working With Submodules
 
-This repository tracks `ecc`, `ip/retroSoC`, and `pdk/icsprout55-pdk` as Git
-submodules. During development, intermediate commits in the parent repository may
-temporarily point at whatever submodule revision is useful for testing, including
-local or in-progress submodule commits.
+This repository tracks `ecc`, `ecc-fe`, `ecos-agent`, `ip/retroSoC`, and
+`pdk/icsprout55-pdk` as Git submodules. During development, intermediate
+commits in the parent repository may temporarily point at whatever submodule
+revision is useful for testing, including local or in-progress submodule commits.
 
 Before a PR is ready to merge, every changed submodule gitlink must point at the
 latest appropriate commit that is already available in the submodule's online

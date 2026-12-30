@@ -15,17 +15,11 @@ describe('userGuideStore', () => {
     setActivePinia(createPinia())
   })
 
-  it('starts closed and toggles open state', () => {
+  it('starts closed and can be opened and closed', () => {
     const store = useUserGuideStore()
     expect(store.open).toBe(false)
 
     store.openPanel()
-    expect(store.open).toBe(true)
-
-    store.togglePanel()
-    expect(store.open).toBe(false)
-
-    store.togglePanel()
     expect(store.open).toBe(true)
 
     store.closePanel()

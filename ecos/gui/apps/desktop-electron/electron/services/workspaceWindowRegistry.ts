@@ -1,7 +1,5 @@
 import { normalizeWorkspacePath } from './workspacePath'
 
-export { normalizeWorkspacePath }
-
 export interface WorkspaceWindowLike {
   focus(): void
   isDestroyed(): boolean

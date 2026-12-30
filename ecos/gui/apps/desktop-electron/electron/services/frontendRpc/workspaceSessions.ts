@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { normalizeWorkspacePath } from '../workspacePath'
 
-export interface WorkspaceSessionRecord {
+interface WorkspaceSessionRecord {
   directory: string
   eccWorkspaceId: string | null
   workspaceBindings?: Record<string, unknown>
@@ -16,7 +15,7 @@ export class WorkspaceSessionNotFoundError extends Error {
   }
 }
 
-export interface WorkspaceSessionRegistryOptions {
+interface WorkspaceSessionRegistryOptions {
   idProvider?: () => string
 }
 
@@ -103,14 +102,6 @@ export class WorkspaceSessionRegistry {
     }
   }
 
-  updateBindings(
-    workspaceHandle: string,
-    workspaceBindings: Record<string, unknown>,
-  ): void {
-    const session = this.require(workspaceHandle)
-    this.sessions.set(workspaceHandle, { ...session, workspaceBindings })
-  }
-
   hasOtherEccWorkspaceReference(
     workspaceHandle: string,
     eccWorkspaceId: string,
@@ -124,25 +115,6 @@ export class WorkspaceSessionRegistry {
       }
     }
     return false
-  }
-
-  findByEccWorkspaceId(eccWorkspaceId: string): WorkspaceSessionRecord | null {
-    for (const session of this.sessions.values()) {
-      if (session.eccWorkspaceId === eccWorkspaceId) {
-        return { ...session }
-      }
-    }
-    return null
-  }
-
-  findByDirectory(directory: string): WorkspaceSessionRecord | null {
-    const normalizedDirectory = normalizeWorkspacePath(directory)
-    for (const session of this.sessions.values()) {
-      if (normalizeWorkspacePath(session.directory) === normalizedDirectory) {
-        return { ...session }
-      }
-    }
-    return null
   }
 
   require(workspaceHandle: string): WorkspaceSessionRecord {

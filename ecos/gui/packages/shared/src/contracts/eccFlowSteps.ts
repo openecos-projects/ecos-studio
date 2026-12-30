@@ -29,11 +29,7 @@ export const ECC_FLOW_STEPS = [
   'Harden',
 ] as const
 
-export type EccFlowStep = (typeof ECC_FLOW_STEPS)[number]
-
-export const ECC_FLOW_STEP_SET: ReadonlySet<string> = new Set(ECC_FLOW_STEPS)
-
-export const ECC_CATALOG_END_STEP: EccFlowStep = ECC_FLOW_STEPS[ECC_FLOW_STEPS.length - 1]
+type EccFlowStep = (typeof ECC_FLOW_STEPS)[number]
 
 /** Range-only requests can include EMIR without enumerating intermediate steps. */
 export function rtl2gdsRangeIncludesEmir(from?: string, to?: string): boolean {
@@ -43,32 +39,6 @@ export function rtl2gdsRangeIncludesEmir(from?: string, to?: string): boolean {
   return (
     (!from || !afterEmir(from)) && (!to || to.toLowerCase() === 'emir' || afterEmir(to))
   )
-}
-
-/** Default tool names when extending a short source flow to the catalog end. */
-export const ECC_DEFAULT_STEP_TOOLS: Record<EccFlowStep, string> = {
-  Synthesis: 'yosys',
-  lec: 'kepler_formal',
-  preFloorplan: 'ecc',
-  macroPlacement: 'ecc',
-  postFloorplan: 'ecc',
-  preplace: 'sizer',
-  place: 'dreamplace',
-  diff_sizing: 'dreamplace',
-  CTS: 'ecc',
-  legalization: 'dreamplace',
-  'Timing optimization': 'sizer',
-  route: 'ecc',
-  drc: 'ecc',
-  antennaCheck: 'ecc',
-  lvs: 'ecc',
-  filler: 'ecc',
-  postRouteLec: 'kepler_formal',
-  RCX: 'ecc',
-  sta: 'ecc',
-  powerAnalysis: 'ecc',
-  emir: 'ecc',
-  Harden: 'ecc',
 }
 
 /**

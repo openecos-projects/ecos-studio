@@ -153,10 +153,6 @@ export interface MpcSpecReadResult {
   spec: unknown
 }
 
-export interface ResourceImportPdkRequest {
-  path: string
-}
-
 export interface ResourceImportLocalRequest {
   resourceId: string
   path: string

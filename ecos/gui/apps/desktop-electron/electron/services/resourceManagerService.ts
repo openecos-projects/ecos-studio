@@ -1612,25 +1612,6 @@ export class ResourceManagerService {
     })
   }
 
-  async validatePdkRootForWorkspace(pdkRoot: string): Promise<void> {
-    if (!pdkRoot.trim()) throw new Error('PDK path is missing')
-    const canonicalRoot = await realpath(resolve(pdkRoot))
-    const installation = (await this.pdkInventoryService.listInstallations()).find(
-      (candidate) => candidate.root === canonicalRoot,
-    )
-    if (installation) {
-      if (installation.readiness === 'missing' || installation.readiness === 'invalid') {
-        throw new Error(`PDK validation failed for ${installation.familyId}`)
-      }
-      return
-    }
-
-    const scanned = await scanPdkDirectory(canonicalRoot)
-    if ((await this.pdkHealth(scanned.pdkId, canonicalRoot)) !== 'ok') {
-      throw new Error(`PDK validation failed for ${scanned.pdkId}`)
-    }
-  }
-
   async validatePdk(
     resourceId: string,
   ): Promise<{ resource_id: string; health: { status: string } }> {
@@ -2819,37 +2800,6 @@ export class ResourceManagerService {
       } finally {
         await rm(temporaryPath, { force: true }).catch(() => undefined)
       }
-    }
-  }
-
-  private async removeManagedPdk(resourceId: string): Promise<void> {
-    const projects: string[] = []
-    await this.mutateManifest(async (manifest) => {
-      const entry = manifest.installed[resourceId]
-      if (!isPdkEntry(entry)) {
-        throw new Error(`PDK '${resourceId}' is not installed`)
-      }
-      if (!entry.managed) {
-        throw new Error(`PDK '${resourceId}' is unmanaged and cannot be uninstalled`)
-      }
-      const references: PdkProjectReference[] = []
-      for (const reference of manifest.pdk_references) {
-        if (reference.resource_id !== resourceId) {
-          references.push(reference)
-          continue
-        }
-        if (await isExistingDirectory(reference.project_path)) {
-          references.push(reference)
-          projects.push(reference.project_path)
-        }
-      }
-      manifest.pdk_references = references
-      if (projects.length > 0) return
-      await rm(entry.canonical_path, { force: true, recursive: true })
-      delete manifest.installed[resourceId]
-    })
-    if (projects.length > 0) {
-      throw new Error(`PDK is used by projects: ${projects.join(', ')}`)
     }
   }
 

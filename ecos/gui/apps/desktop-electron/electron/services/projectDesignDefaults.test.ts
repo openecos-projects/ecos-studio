@@ -103,7 +103,6 @@ describe('new workspace from persisted project design defaults', () => {
       const { root, frozenFilelist, sources } = await createProjectWithWorkspace(mode)
       const service = new ProjectManagementReadService(
         { discover: async () => null, load: readProjectManifest },
-        undefined,
         async (path) => {
           const snapshot = await readPersistedEngineeringSnapshot(path)
           return {

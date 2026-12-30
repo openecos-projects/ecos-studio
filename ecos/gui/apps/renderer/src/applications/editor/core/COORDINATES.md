@@ -35,7 +35,6 @@
 | -------------------------------------------------------- | ----------------------------------- |
 | `ImagePreviewController.screenToWorld(screenX, screenY)` | 屏幕 -> 世界                        |
 | `worldPointFromDisplay(dx, dy, worldHeight)`             | 显示/EDA 点 -> 世界点               |
-| `displayPointFromWorld(wx, wy, worldHeight)`             | 世界点 -> 显示/EDA 点               |
 | `worldTopLeftFromDisplayBottomLeft(..., worldHeight)`    | EDA 矩形左下角 + 尺寸 -> 世界左上角 |
 
 ## 5. 与 `worldHeight` 的关系

@@ -4,18 +4,10 @@ import {
   projectManagementFrontendWorkspaceSummaryPaths,
   projectManagementStaTimingIssuesPath,
   projectManagementWorkspaceStepAnalysisSpecs,
-  projectManagementWorkspaceSummaryPaths,
-  projectManagementWorkspaceSummaryPathsFor,
 } from './projectManagementSummary'
 
-describe('projectManagementWorkspaceSummaryPaths', () => {
-  it('keeps frontend reports separate from the backend allowlist', () => {
-    expect(projectManagementWorkspaceSummaryPathsFor('backend')).toBe(
-      projectManagementWorkspaceSummaryPaths,
-    )
-    expect(projectManagementWorkspaceSummaryPathsFor('frontend')).toBe(
-      projectManagementFrontendWorkspaceSummaryPaths,
-    )
+describe('project management analysis paths', () => {
+  it('keeps frontend reports separate from backend timing issues', () => {
     expect(projectManagementFrontendWorkspaceStepAnalysisSpecs).toHaveLength(5)
     expect(projectManagementFrontendWorkspaceSummaryPaths).toHaveLength(21)
     expect(new Set(projectManagementFrontendWorkspaceSummaryPaths).size).toBe(21)
@@ -25,7 +17,7 @@ describe('projectManagementWorkspaceSummaryPaths', () => {
     )
   })
 
-  it('is the unique bounded summary allowlist derived from every analysis step', () => {
+  it('defines the canonical backend analysis steps and paths', () => {
     expect(projectManagementWorkspaceStepAnalysisSpecs).toHaveLength(14)
     expect(projectManagementWorkspaceStepAnalysisSpecs.map((spec) => spec.step)).toEqual([
       'Synth',
@@ -69,25 +61,5 @@ describe('projectManagementWorkspaceSummaryPaths', () => {
     ).toMatchObject({
       metricsPath: '11_timing_optimization_sizer/analysis/qor_metrics.json',
     })
-    expect(projectManagementWorkspaceSummaryPaths).not.toContain('home/flow.json')
-    expect(projectManagementWorkspaceSummaryPaths).not.toContain('config/cts_ecc.json')
-    expect(projectManagementWorkspaceSummaryPaths).not.toContain(
-      'home/engineering-snapshot.json',
-    )
-    expect(projectManagementWorkspaceSummaryPaths).toContain(
-      projectManagementStaTimingIssuesPath,
-    )
-    expect(projectManagementWorkspaceSummaryPaths).toHaveLength(
-      1 + projectManagementWorkspaceStepAnalysisSpecs.length * 3,
-    )
-    expect(new Set(projectManagementWorkspaceSummaryPaths).size).toBe(
-      projectManagementWorkspaceSummaryPaths.length,
-    )
-
-    for (const spec of projectManagementWorkspaceStepAnalysisSpecs) {
-      expect(projectManagementWorkspaceSummaryPaths).toEqual(
-        expect.arrayContaining([spec.metricsPath, spec.summaryPath, spec.hotspotsPath]),
-      )
-    }
   })
 })

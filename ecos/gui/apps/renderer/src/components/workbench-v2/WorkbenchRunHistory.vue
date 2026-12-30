@@ -6,7 +6,6 @@ import { useWorkbenchI18n } from './workbenchV2I18n'
 defineProps<{
   runs: EccRuntimeOperation[]
   current?: string
-  hideWhenEmpty?: boolean
 }>()
 const emit = defineEmits<{
   log: [operation: EccRuntimeOperation]
@@ -23,11 +22,7 @@ function durationSeconds(run: EccRuntimeOperation): string {
 }
 </script>
 <template>
-  <section
-    v-if="!hideWhenEmpty || runs.length"
-    class="tech-card wb-card wb-table-wrap"
-    :aria-label="w('runs')"
-  >
+  <section class="tech-card wb-card wb-table-wrap" :aria-label="w('runs')">
     <h3>{{ w('runs') }}</h3>
     <p v-if="!runs.length" class="wb-muted">{{ w('empty') }}</p>
     <table v-else class="wb-table tabular-nums">

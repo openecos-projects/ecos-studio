@@ -1,18 +1,14 @@
 import { gzipSync } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  getMimeTypeFromPath,
   readOptionalProjectTextFileChunk,
   readOptionalProjectTextFileTail,
-  readProjectTextFileTail,
-  readProjectBlobUrl,
   readProjectTextFile,
   resolveProjectFilePath,
   writeProjectTextFile,
 } from './projectFiles'
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
-const originalCreateObjectUrl = URL.createObjectURL
 
 function setWindow(value: unknown) {
   Object.defineProperty(globalThis, 'window', {
@@ -32,13 +28,8 @@ function restoreWindow() {
 }
 
 describe('projectFiles', () => {
-  beforeEach(() => {
-    URL.createObjectURL = vi.fn(() => 'blob:project-file')
-  })
-
   afterEach(() => {
     restoreWindow()
-    URL.createObjectURL = originalCreateObjectUrl
     vi.restoreAllMocks()
   })
 
@@ -51,9 +42,8 @@ describe('projectFiles', () => {
     ).toBe('/workspace/demo/home/flow.json')
   })
 
-  it('delegates text, blob, and write calls through the desktop bridge', async () => {
+  it('delegates text reads and writes through the desktop bridge', async () => {
     const readProjectText = vi.fn().mockResolvedValue('{"steps":[]}')
-    const readProjectTextTail = vi.fn().mockResolvedValue('tail')
     const readOptionalProjectTextTail = vi.fn().mockResolvedValue({
       content: 'tail',
       truncated: true,
@@ -65,19 +55,14 @@ describe('projectFiles', () => {
       nextOffsetBytes: 12,
       sizeBytes: 12,
     })
-    const readProjectBinary = vi
-      .fn()
-      .mockResolvedValue(Uint8Array.from([0x45, 0x43, 0x4f, 0x53]))
     const writeProjectText = vi.fn().mockResolvedValue(undefined)
 
     setWindow({
       ecosDesktop: {
         workspace: {
           readProjectTextFile: readProjectText,
-          readProjectTextFileTail: readProjectTextTail,
           readOptionalProjectTextFileTail: readOptionalProjectTextTail,
           readOptionalProjectTextFileChunk: readOptionalProjectTextChunk,
-          readProjectBinaryFile: readProjectBinary,
           writeProjectTextFile: writeProjectText,
         },
       },
@@ -86,12 +71,6 @@ describe('projectFiles', () => {
     await expect(
       readProjectTextFile('home/flow.json', { projectPath: '/workspace/demo' }),
     ).resolves.toBe('{"steps":[]}')
-    await expect(
-      readProjectBlobUrl('images/layout.png', { projectPath: '/workspace/demo' }),
-    ).resolves.toBe('blob:project-file')
-    await expect(
-      readProjectTextFileTail('logs/run.log', 64, { projectPath: '/workspace/demo' }),
-    ).resolves.toBe('tail')
     await expect(
       readOptionalProjectTextFileTail('logs/run.log', 64, {
         projectPath: '/workspace/demo',
@@ -116,7 +95,6 @@ describe('projectFiles', () => {
     ).resolves.toBeUndefined()
 
     expect(readProjectText).toHaveBeenCalledWith('/workspace/demo/home/flow.json')
-    expect(readProjectTextTail).toHaveBeenCalledWith('/workspace/demo/logs/run.log', 64)
     expect(readOptionalProjectTextTail).toHaveBeenCalledWith(
       '/workspace/demo/logs/run.log',
       64,
@@ -126,18 +104,10 @@ describe('projectFiles', () => {
       0,
       262144,
     )
-    expect(readProjectBinary).toHaveBeenCalledWith('/workspace/demo/images/layout.png')
     expect(writeProjectText).toHaveBeenCalledWith(
       '/workspace/demo/home/parameters.json',
       '{"PDK":"ics55"}',
     )
-    expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
-  })
-
-  it('infers MIME types from common file extensions', () => {
-    expect(getMimeTypeFromPath('chart.png')).toBe('image/png')
-    expect(getMimeTypeFromPath('report.csv')).toBe('text/csv')
-    expect(getMimeTypeFromPath('unknown.bin')).toBe('application/octet-stream')
   })
 
   it('decompresses gzip project text files before returning content', async () => {

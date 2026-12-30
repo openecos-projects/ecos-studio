@@ -1,62 +1,30 @@
 <template>
   <article
-    v-bind="$attrs"
-    class="flow-signoff-card"
-    :class="{ 'flow-signoff-card--compact': inlineReview, 'is-eligible': eligible }"
+    class="flow-signoff-card flow-signoff-card--compact"
+    :class="{ 'is-eligible': eligible }"
     :aria-label="label('Signoff delivery milestone', '签核交付里程碑')"
   >
     <header>
       <span>{{ w('signoff') }}</span>
-      <i v-if="inlineReview" class="ri-shield-check-fill" aria-hidden="true" />
+      <i class="ri-shield-check-fill" aria-hidden="true" />
     </header>
-    <i v-if="!inlineReview" class="ri-shield-check-line" aria-hidden="true" />
     <strong>{{
       eligible
         ? label('Ready for review', '可进行签核审查')
         : label('Waiting for verification', '等待验证完成')
     }}</strong>
-    <p v-if="!inlineReview">
-      {{ label('Delivery review, not a runtime step', '交付审查节点，非运行步骤') }}
-    </p>
-    <button
-      type="button"
-      :disabled="!inlineReview && !eligible"
-      @click="inlineReview ? emit('review') : void exportSignoffPackage()"
-    >
+    <button type="button" @click="emit('review')">
       {{ label('Review & export', '审查与导出') }}
     </button>
   </article>
-  <SignoffPackageReviewDialog
-    v-if="!inlineReview"
-    :visible="signoffPackageReview.visible"
-    :loading="signoffPackageReview.loading"
-    :error="signoffPackageReview.error"
-    :result="signoffPackageReview.result"
-    @close="closeSignoffPackageReview"
-    @refresh="refreshSignoffPackageReview"
-    @export="confirmSignoffPackageExport"
-  />
 </template>
 
 <script setup lang="ts">
-import SignoffPackageReviewDialog from '@/components/SignoffPackageReviewDialog.vue'
-import { useSignoffPackageExport } from '@/composables/useSignoffPackageExport'
-import { useWorkspace } from '@/composables/useWorkspace'
-
 import { useWorkbenchI18n } from '@/components/workbench-v2/workbenchV2I18n'
 
 const { w, label } = useWorkbenchI18n()
-defineProps<{ eligible: boolean; inlineReview?: boolean }>()
+defineProps<{ eligible: boolean }>()
 const emit = defineEmits<{ review: [] }>()
-defineOptions({ inheritAttrs: false })
-const { currentProject, workspaceSession, showToast } = useWorkspace()
-const {
-  signoffPackageReview,
-  exportSignoffPackage,
-  closeSignoffPackageReview,
-  refreshSignoffPackageReview,
-  confirmSignoffPackageExport,
-} = useSignoffPackageExport({ currentProject, workspaceSession, showToast })
 </script>
 
 <style scoped>
@@ -67,11 +35,7 @@ const {
   align-items: center;
   justify-content: space-between;
   box-sizing: border-box;
-  width: var(--flow-step-width, 156px);
-  height: var(--flow-step-height, 164px);
-  padding: 8px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
   background: var(--bg-secondary);
   color: var(--text-primary);
   font-size: 10px;
@@ -119,18 +83,6 @@ const {
 .flow-signoff-card--compact button:hover {
   border-color: var(--accent-color);
 }
-header {
-  align-self: flex-start;
-  font-weight: 650;
-}
-i {
-  font-size: 28px;
-  color: var(--accent-color);
-}
-p {
-  margin: 0;
-  color: var(--text-secondary);
-}
 button {
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -138,10 +90,6 @@ button {
   background: transparent;
   color: var(--accent-color);
   cursor: pointer;
-}
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 button:focus-visible {
   outline: 2px solid var(--accent-color);

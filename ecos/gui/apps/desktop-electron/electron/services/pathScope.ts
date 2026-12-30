@@ -12,11 +12,6 @@ export function isPathWithinRoot(candidatePath: string, rootPath: string): boole
     (!isRelativePathOutsideRoot(relativePath) && !isAbsolute(relativePath))
   )
 }
-
-export function isSameOrAncestorPath(path: string, descendantPath: string): boolean {
-  return isPathWithinRoot(descendantPath, path)
-}
-
 // ECC follows symlinks before interpreting "..", even for future workspaces.
 export async function resolveWorkspaceFilesystemPath(
   projectRoot: string,

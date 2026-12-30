@@ -26,10 +26,10 @@ import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 // ============ 类型定义 ============
 
 /** 子流程步骤状态 */
-export type SubflowStatus = 'pending' | 'running' | 'completed' | 'failed'
+type SubflowStatus = 'pending' | 'running' | 'completed' | 'failed'
 
 /** 子流程步骤（UI 显示格式） */
-export interface SubflowStepItem {
+interface SubflowStepItem {
   id: string
   name: string
   description: string
@@ -39,7 +39,7 @@ export interface SubflowStepItem {
 }
 
 /** 子流程原始数据（从 JSON 文件读取） */
-export interface SubflowRawStep {
+interface SubflowRawStep {
   name: string
   state: string
   runtime: string
@@ -48,13 +48,10 @@ export interface SubflowRawStep {
 }
 
 /** 子流程数据结构 */
-export interface SubflowData {
+interface SubflowData {
   path: string
   steps: SubflowRawStep[]
 }
-
-/** 整体状态类型 */
-export type OverallStatus = 'pending' | 'running' | 'completed' | 'failed'
 
 // ============ 工具函数 ============
 
@@ -116,15 +113,6 @@ function convertSubflowToSteps(subflow: SubflowData): SubflowStepItem[] {
   }))
 }
 
-/**
- * 解析时间字符串，返回秒数
- */
-function parseTimeString(timeStr: string): number {
-  // 支持多种时间格式：如 "2.3s", "45.8s", "1m 23s", "0:0:5" 等
-  const match = timeStr.match(/(\d+\.?\d*)s?/)
-  return match ? parseFloat(match[1]) : 0
-}
-
 // ============ Composable ============
 
 /**
@@ -141,12 +129,10 @@ export function useSubflow() {
   // 状态
   const subflowSteps = ref<SubflowStepItem[]>([])
   const isLoading = ref(false)
-  const error = ref<string | null>(null)
   const activeStep = ref<WorkspaceFlowStep>()
   const currentStepTitle = computed(() =>
     activeStep.value ? getStepDisplayName(activeStep.value) : ui('Run Flow'),
   )
-  const currentStepEngine = ref('ECC Engine')
   let runtimeUpdateRevision = 0
   let stepExecutionActive = false
 
@@ -212,40 +198,14 @@ export function useSubflow() {
 
   // ============ 计算属性 ============
 
-  /** 已完成的步骤数 */
-  const completedSteps = computed(() => {
-    return subflowSteps.value.filter((s) => s.status === 'completed').length
-  })
-
-  /** 进度百分比 */
-  const progressPercent = computed(() => {
-    if (subflowSteps.value.length === 0) return 0
-    return (completedSteps.value / subflowSteps.value.length) * 100
-  })
-
-  /** 总耗时 */
-  const totalTime = computed(() => {
-    if (subflowSteps.value.length === 0) return '--'
-
-    const times = subflowSteps.value
-      .filter((s) => s.duration)
-      .map((s) => parseTimeString(s.duration!))
-
-    const total = times.reduce((a, b) => a + b, 0)
-    return total > 0 ? `${total.toFixed(1)}s` : '--'
-  })
-
   /** 整体状态 */
-  const overallStatus = computed<OverallStatus>(() => {
+  const overallStatus = computed<SubflowStatus>(() => {
     if (subflowSteps.value.length === 0) return 'pending'
     if (subflowSteps.value.some((s) => s.status === 'running')) return 'running'
     if (subflowSteps.value.every((s) => s.status === 'completed')) return 'completed'
     if (subflowSteps.value.some((s) => s.status === 'failed')) return 'failed'
     return 'pending'
   })
-
-  /** 总步骤数 */
-  const totalSteps = computed(() => subflowSteps.value.length)
 
   // ============ 方法 ============
 
@@ -257,7 +217,6 @@ export function useSubflow() {
     const expectedRuntimeRevision = runtimeUpdateRevision
     const isCurrent = () => workspaceLifecycle.isCurrentSession(sessionId)
     isLoading.value = true
-    error.value = null
 
     try {
       if (currentProject.value?.designTool !== 'frontend') {
@@ -303,9 +262,6 @@ export function useSubflow() {
 
       if (response.response === 'error') {
         console.warn('workspace subflow resolver failed:', response.message)
-        if (subflowSteps.value.length === 0) {
-          error.value = response.message[0] || 'Failed to resolve subflow path'
-        }
         return
       }
 
@@ -313,7 +269,6 @@ export function useSubflow() {
         console.warn('Subflow path is missing:', response.message)
         // Rerun removes artifacts before the first runtime event. Keep the
         // already-rendered skeleton until ECC republishes the reset subflow.
-        if (subflowSteps.value.length === 0) subflowSteps.value = []
         return
       }
 
@@ -348,9 +303,6 @@ export function useSubflow() {
     } catch (err) {
       if (!isCurrent()) return
       console.error('Failed to fetch subflow info:', err)
-      if (subflowSteps.value.length === 0) {
-        error.value = err instanceof Error ? err.message : String(err)
-      }
     } finally {
       if (isCurrent()) {
         isLoading.value = false
@@ -386,9 +338,7 @@ export function useSubflow() {
    */
   function clearSubflow(): void {
     subflowSteps.value = []
-    error.value = null
     activeStep.value = undefined
-    currentStepEngine.value = 'ECC Engine'
   }
 
   /**
@@ -396,7 +346,6 @@ export function useSubflow() {
    */
   function updateCurrentStep(stepEnum: WorkspaceFlowStep): void {
     activeStep.value = stepEnum
-    currentStepEngine.value = 'ECC Engine'
   }
 
   // 监听路由变化
@@ -449,7 +398,6 @@ export function useSubflow() {
     if (affectedStepNames.size > 0 && !affectedStepNames.has(currentStep.toLowerCase())) {
       return
     }
-    error.value = null
     resetSubflowForRerun(event.scope === 'step')
     isLoading.value = false
   })
@@ -626,24 +574,9 @@ export function useSubflow() {
   })
 
   return {
-    // 状态
     subflowSteps,
     isLoading,
-    error,
     currentStepTitle,
-    currentStepEngine,
-
-    // 计算属性
-    completedSteps,
-    progressPercent,
-    totalTime,
     overallStatus,
-    totalSteps,
-
-    // 方法
-    fetchSubflowInfo,
-    refreshCurrentSubflow,
-    clearSubflow,
-    updateCurrentStep,
   }
 }

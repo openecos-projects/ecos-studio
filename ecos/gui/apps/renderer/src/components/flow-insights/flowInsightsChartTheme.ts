@@ -88,16 +88,6 @@ export function flowInsightsSeriesPalette(tokens: FlowInsightsChartTokens): stri
   ]
 }
 
-export function deltaToneColor(
-  tokens: FlowInsightsChartTokens,
-  tone: 'improvement' | 'regression' | 'neutral' | 'structural' | 'missing',
-): string {
-  if (tone === 'improvement') return tokens.success
-  if (tone === 'regression') return tokens.danger
-  if (tone === 'structural') return tokens.warn
-  return tokens.textSecondary
-}
-
 export function buildFlowInsightsEchartsTheme(tokens: FlowInsightsChartTokens) {
   const mutedSplit = withAlpha(tokens.textSecondary, 0.16)
   return {

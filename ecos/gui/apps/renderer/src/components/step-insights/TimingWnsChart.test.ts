@@ -2,29 +2,21 @@
 
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import { buildStaOverviewModel } from '../flow-insights/flowInsightsData'
+import { timingOverview } from '../flow-insights/timingOverview.fixture'
 import TimingWnsChart from './TimingWnsChart.vue'
 
 describe('Timing corner chart', () => {
   it('switches setup/hold series between WNS and TNS without treating missing metrics as zero', async () => {
-    const rows = buildStaOverviewModel([
+    const rows = timingOverview([
       {
         corner: 'MAX_125/Cworst',
-        summary: {
-          summary: {
-            setup: { wns: -0.1, tns: -1.2, nvp: 3 },
-            hold: { wns: -0.02, tns: -0.08, nvp: 2 },
-          },
-        },
+        setup: { frequencyMhz: null, wns: -0.1, tns: -1.2, nvp: 3 },
+        hold: { wns: -0.02, tns: -0.08, nvp: 2 },
       },
       {
         corner: 'TYP_25/TYPICAL',
-        summary: {
-          summary: {
-            setup: { wns: 0.2, tns: 0, nvp: 0 },
-            hold: { wns: 0.1, tns: null, nvp: null },
-          },
-        },
+        setup: { frequencyMhz: null, wns: 0.2, tns: 0, nvp: 0 },
+        hold: { wns: 0.1, tns: null, nvp: null },
       },
     ]).corners
     const wrapper = mount(TimingWnsChart, {

@@ -8,7 +8,7 @@ import { onMounted, onUnmounted } from 'vue'
 import type { DesktopMenuEventId } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
 
-export type MenuEventId = DesktopMenuEventId
+type MenuEventId = DesktopMenuEventId
 
 type MenuEventHandler = () => void
 
@@ -36,18 +36,4 @@ export function useMenuEvents(handlers: Partial<Record<MenuEventId, MenuEventHan
   onUnmounted(() => {
     unsubscribe?.()
   })
-}
-
-/**
- * 监听单个菜单事件
- *
- * @example
- * ```ts
- * useMenuEvent('new_project', () => {
- *   showNewProjectDialog.value = true
- * })
- * ```
- */
-export function useMenuEvent(eventId: MenuEventId, handler: MenuEventHandler) {
-  useMenuEvents({ [eventId]: handler })
 }

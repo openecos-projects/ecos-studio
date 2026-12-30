@@ -1,17 +1,8 @@
 export * from '../backendProjectManagement'
 export * from './projectRuntimeFlowStates'
-export {
-  createProjectManifestDraft,
-  parseProjectManifest,
-  registerWorkspaceInManifest,
-  setQorBaselineInManifest,
-} from '@ecos-studio/shared'
-export type { ProjectManifest } from '@ecos-studio/shared'
 export type {
   ProjectFlowStatusHint,
   ProjectManagementProject,
-  ProjectSelectionState,
-  ProjectStage,
   ProjectStepCell,
   ProjectWorkspace,
 } from './model'
@@ -25,36 +16,22 @@ import {
   type ProjectWorkspaceFlowStatesById,
 } from '../backendProjectManagement'
 import { buildFrontendProjectManagementProject } from './frontendProjectManagement'
-import { buildFrontendProjectAnalysis } from '@/views/project-management/frontendProjectAnalysis'
-export { FRONTEND_FLOW_STEPS } from './frontendProjectManagement'
-import type {
-  ProjectManagementProject,
-  ProjectSelectionState,
-  ProjectWorkspaceAnalysisInputsById,
-} from './model'
-export type { ProjectWorkspaceAnalysisInputsById } from './model'
+import type { ProjectManagementProject, ProjectSelectionState } from './model'
 
 export function buildProjectManagementProject(
   project?: Project | null,
   manifest?: ProjectManifest | null,
   workspaceFlowStates: ProjectWorkspaceFlowStatesById = {},
   comparison: BackendProjectComparison | null = null,
-  workspaceAnalysisInputs: ProjectWorkspaceAnalysisInputsById = {},
 ): ProjectManagementProject {
   if (manifest?.project_type === 'frontend') {
-    return buildFrontendProjectManagementProject(
-      project,
-      manifest,
-      workspaceFlowStates,
-      workspaceAnalysisInputs,
-    )
+    return buildFrontendProjectManagementProject(project, manifest, workspaceFlowStates)
   }
   if (!manifest && project?.projectType === 'frontend') {
     return {
       ...buildBackendProjectManagementProject(project, null),
       projectType: 'frontend',
       flowSteps: ['prepare', 'review', 'elab', 'lint', 'sim'],
-      frontendAnalysis: buildFrontendProjectAnalysis([]),
     }
   }
   return {
@@ -65,7 +42,6 @@ export function buildProjectManagementProject(
       comparison,
     ),
     flowSteps: FLOW_STEPS,
-    frontendAnalysis: null,
   }
 }
 

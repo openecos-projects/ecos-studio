@@ -9,12 +9,9 @@
   --accent-soft: color-mix(in srgb, var(--accent-color) 8%, var(--bg-secondary));
   --bg-void: var(--bg-primary);
   --bg-elevated: var(--bg-secondary);
-  --ai-accent: var(--accent-ink);
-  --ai-soft: var(--accent-soft);
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-popover: 0 4px 12px rgba(15, 23, 42, 0.14);
   --topbar-bg: var(--bg-sidebar);
-  --topbar-text: var(--text-primary);
   --status-bar-height: 24px;
   --wafer-grid-color: var(--border-subtle);
   --font-mono: 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
@@ -60,7 +57,6 @@
   --hover-bg: #2d333e;
   --text-primary: #e8ecf2;
   --text-secondary: #98a2b3;
-  --text-tertiary: #6b7586;
   --accent-color: #4c8dff;
   --accent-solid: #2563eb;
   --border-color: #2e3440;
@@ -80,7 +76,6 @@
   --hover-bg: #e2e6ec;
   --text-primary: #181c24;
   --text-secondary: #525c6c;
-  --text-tertiary: #717c8e;
   --accent-color: #1d5fd6;
   --accent-solid: #1d5fd6;
   --border-color: #d5dae2;
@@ -99,7 +94,6 @@
   --hover-bg: #27303d;
   --text-primary: #e6edf3;
   --text-secondary: #8b949e;
-  --text-tertiary: #6e7681;
   --accent-color: #58a6ff;
   --accent-solid: #1f6feb;
   --border-color: #30363d;
@@ -118,7 +112,6 @@
   --hover-bg: #dce5f2;
   --text-primary: #142139;
   --text-secondary: #52637c;
-  --text-tertiary: #6c7d96;
   --accent-color: #1651ad;
   --accent-solid: #1651ad;
   --border-color: #d2dceb;
@@ -136,7 +129,6 @@
   --hover-bg: #32343c;
   --text-primary: #e4e5ea;
   --text-secondary: #9c9fa9;
-  --text-tertiary: #767a85;
   --accent-color: #14b8a6;
   --accent-solid: #0d9488;
   --border-color: #343640;
@@ -156,7 +148,6 @@
   --hover-bg: #dde5e5;
   --text-primary: #1e282e;
   --text-secondary: #56646d;
-  --text-tertiary: #707e87;
   --accent-color: #008975;
   --accent-solid: #008975;
   --border-color: #d4dddd;
@@ -176,7 +167,6 @@
   --hover-bg: #33302b;
   --text-primary: #ece8e1;
   --text-secondary: #a49d92;
-  --text-tertiary: #7c756b;
   --accent-color: #e59a38;
   --accent-solid: #b45309;
   --border-color: #35322d;
@@ -195,7 +185,6 @@
   --hover-bg: #dfd9ce;
   --text-primary: #221f1a;
   --text-secondary: #5d564c;
-  --text-tertiary: #797166;
   --accent-color: #b45309;
   --accent-solid: #b45309;
   --border-color: #d8d1c5;

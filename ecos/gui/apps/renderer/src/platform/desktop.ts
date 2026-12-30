@@ -16,10 +16,6 @@ function getGlobalWindow(): (Window & typeof globalThis) | undefined {
   return window
 }
 
-export function hasDesktopApi(): boolean {
-  return getGlobalWindow()?.ecosDesktop != null
-}
-
 export function getOptionalDesktopApi(): DesktopApi | null {
   return getGlobalWindow()?.ecosDesktop ?? null
 }

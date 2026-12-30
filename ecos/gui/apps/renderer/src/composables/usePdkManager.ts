@@ -185,6 +185,5 @@ export function usePdkManager() {
     pdkNameDraft,
     confirmPdkName,
     cancelPdkName,
-    getPdkById: (id: string) => importedPdks.value.find((pdk) => pdk.id === id),
   }
 }

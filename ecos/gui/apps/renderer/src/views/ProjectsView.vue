@@ -1231,10 +1231,7 @@ import { exclusiveDesignFilesReady } from '@/components/topModuleConfirmation'
 import { previewList } from './project-management/projectListPreview'
 import { resolveProjectManagementRouteFocus } from './project-management/projectRouteFocus'
 import { mapWithConcurrency } from './project-management/asyncConcurrency'
-import {
-  readFrontendProjectWorkspaceData,
-  type FrontendProjectWorkspaceData,
-} from './project-management/frontendProjectWorkspaceData'
+import { readFrontendProjectWorkspaceFlowStates } from './project-management/frontendProjectWorkspaceData'
 import { getDesktopApi } from '@/platform/desktop'
 import { readOptionalProjectTextFile } from '@/utils/projectFiles'
 import { useVisibleWorkspaceFlows } from '@/composables/useVisibleWorkspaceFlows'
@@ -1347,7 +1344,6 @@ const pendingDeleteProject = ref<Project | null>(null)
 const projectHistory = ref<Project[]>([])
 const projectManifests = ref<Record<string, ProjectManifest>>({})
 const workspaceFlowStates = ref<Record<string, ProjectWorkspaceFlowStatesById>>({})
-const frontendWorkspaceData = ref<Record<string, FrontendProjectWorkspaceData>>({})
 const comparisonProjectRoot = ref<string | null>(null)
 const showNewProjectDialog = ref(false)
 const projectRootError = ref('')
@@ -1708,7 +1704,6 @@ const projectCards = computed<ProjectCard[]>(() => {
         project.projectType === 'frontend'
           ? null
           : projectComparisonForProject(project.path),
-        frontendWorkspaceData.value[project.path]?.analysisInputs ?? {},
       ),
     }))
 
@@ -2959,20 +2954,19 @@ async function loadSelectedProjectWorkspaceData() {
   try {
     if (manifest.project_type === 'frontend') {
       comparisonProjectRoot.value = null
-      const data = await readFrontendProjectWorkspaceData(project.path, manifest)
+      const flowStates = await readFrontendProjectWorkspaceFlowStates(
+        project.path,
+        manifest,
+      )
       if (
         selectedProjectSummaryLoadGeneration !== loadGeneration ||
         selectedProjectId.value !== projectId ||
         projectManifests.value[project.path] !== manifest
       )
         return
-      frontendWorkspaceData.value = {
-        ...frontendWorkspaceData.value,
-        [project.path]: data,
-      }
       workspaceFlowStates.value = {
         ...workspaceFlowStates.value,
-        [project.path]: data.flowStates,
+        [project.path]: flowStates,
       }
       return
     }

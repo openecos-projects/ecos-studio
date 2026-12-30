@@ -100,29 +100,6 @@ export async function resolveProjectRouteContextForWorkspace(
   }
 }
 
-/**
- * Resolve the managed project that should own a workspace path.
- * Prefers an explicit context (tab/route); otherwise uses the parent directory
- * only when it already contains project.json (avoids inventing a project).
- */
-export async function resolveManagedProjectContext(options: {
-  preferred?: ProjectRouteContext | null
-  workspacePath: string
-}): Promise<ProjectRouteContext | null> {
-  const preferredRoot = normalizePath(options.preferred?.projectRoot ?? '')
-  if (preferredRoot) {
-    return {
-      projectRoot: preferredRoot,
-      projectName:
-        optionalString(options.preferred?.projectName) ||
-        basenamePath(preferredRoot) ||
-        undefined,
-    }
-  }
-
-  return await resolveProjectRouteContextForWorkspace(options.workspacePath)
-}
-
 export async function registerProjectManagedWorkspace(
   input: ProjectManagedWorkspaceRegistrationInput,
 ): Promise<void> {

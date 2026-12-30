@@ -15,7 +15,6 @@ it('filters the visible log, jumps to the mapped source error and opens diagnost
   const wrapper = mount(FlowLogPanel, {
     props: {
       activeStepName: 'place',
-      selectedNode: null,
       segments: [
         {
           stepName: 'place',
@@ -92,7 +91,6 @@ it('distinguishes an empty source from a filter with no matches and clears the f
   const wrapper = mount(FlowLogPanel, {
     props: {
       activeStepName: 'route',
-      selectedNode: null,
       segments: [],
       contentByKey: {},
       executionActive: true,

@@ -6,7 +6,6 @@ import type {
   ProjectManifest,
   ProjectManifestMutationRequest,
 } from '@ecos-studio/shared'
-import { EccJsonRpcError } from './frontendRpc/jsonRpcClient'
 import { isPathWithinRoot } from './pathScope'
 
 export class ProjectWorkspaceImportError extends Error {
@@ -156,39 +155,12 @@ export function projectWorkspaceImportFailure(
   return { status: 'failed', code: failure.code, message: failure.message }
 }
 
-const RUNTIME_IMPORT_FAILURE_CODES: ReadonlySet<string> = new Set([
-  'workspace_id_conflict',
-  'workspace_not_importable',
-  'workspace_path_conflict',
-])
-
 function translateManifestMutationError(error: unknown): ProjectWorkspaceImportError {
-  if (error instanceof EccJsonRpcError) {
-    if (RUNTIME_IMPORT_FAILURE_CODES.has(error.message)) {
-      return new ProjectWorkspaceImportError(
-        error.message as DesktopProjectManagementWorkspaceImportFailureCode,
-        rpcErrorMessage(error) || error.message,
-      )
-    }
-    return new ProjectWorkspaceImportError(
-      'project_invalid',
-      rpcErrorMessage(error) || error.message,
-    )
-  }
   const message = error instanceof Error ? error.message : String(error)
   return new ProjectWorkspaceImportError(
     'project_invalid',
     message || 'Workspace import failed.',
   )
-}
-
-function rpcErrorMessage(error: EccJsonRpcError): string {
-  const data = error.data
-  if (typeof data === 'object' && data !== null && 'message' in data) {
-    const message = (data as { message: unknown }).message
-    if (typeof message === 'string') return message
-  }
-  return ''
 }
 
 async function canonicalizeDirectory(

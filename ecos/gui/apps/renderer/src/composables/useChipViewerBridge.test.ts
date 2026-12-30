@@ -17,8 +17,6 @@ const api = vi.hoisted(() => ({
   onResumeFlow: vi.fn(),
   focusTarget: vi.fn(),
   setTheme: vi.fn(),
-  notifySnapshotUpdating: vi.fn(),
-  reloadSnapshot: vi.fn(),
 }))
 vi.mock('@/platform/desktop', () => ({
   getOptionalDesktopApi: () => ({ chipViewer: api }),
@@ -180,18 +178,6 @@ describe('useChipViewerBridge', () => {
     } as const
     await bridge.focusTarget(focus)
     expect(api.focusTarget).toHaveBeenCalledExactlyOnceWith(focus)
-    await bridge.notifySnapshotUpdating({
-      workspacePath: state.workspacePath,
-      step: 'Route',
-    })
-    await bridge.reloadSnapshot({ workspacePath: state.workspacePath })
-    expect(api.notifySnapshotUpdating).toHaveBeenCalledExactlyOnceWith({
-      workspacePath: state.workspacePath,
-      step: 'Route',
-    })
-    expect(api.reloadSnapshot).toHaveBeenCalledExactlyOnceWith({
-      workspacePath: state.workspacePath,
-    })
     wrapper.unmount()
   })
 

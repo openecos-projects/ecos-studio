@@ -2,27 +2,19 @@
 
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
-import { buildStaOverviewModel } from '../flow-insights/flowInsightsData'
+import { timingOverview } from '../flow-insights/timingOverview.fixture'
 import TimingKpis from './TimingKpis.vue'
 
-const overview = buildStaOverviewModel([
+const overview = timingOverview([
   {
     corner: 'MAX_125/Cworst',
-    summary: {
-      summary: {
-        setup: { wns: -0.2, tns: -1.2, nvp: 3, frequency_mhz: 382 },
-        hold: { wns: -0.1, tns: -0.2, nvp: 1 },
-      },
-    },
+    setup: { wns: -0.2, tns: -1.2, nvp: 3, frequencyMhz: 382 },
+    hold: { wns: -0.1, tns: -0.2, nvp: 1 },
   },
   {
     corner: 'MIN_m40/Cbest',
-    summary: {
-      summary: {
-        setup: { wns: -0.1, tns: -2.5, nvp: 6, frequency_mhz: 500 },
-        hold: { wns: -0.02, tns: -0.4, nvp: 5 },
-      },
-    },
+    setup: { wns: -0.1, tns: -2.5, nvp: 6, frequencyMhz: 500 },
+    hold: { wns: -0.02, tns: -0.4, nvp: 5 },
   },
 ])
 
@@ -43,12 +35,11 @@ describe('Timing summary KPIs', () => {
   )
 
   it('renders missing TNS as unavailable instead of zero', () => {
-    const missing = buildStaOverviewModel([
+    const missing = timingOverview([
       {
         corner: 'TT',
-        summary: {
-          summary: { setup: { wns: 0.2, tns: null }, hold: { wns: 0.1, tns: null } },
-        },
+        setup: { wns: 0.2, tns: null, nvp: null, frequencyMhz: null },
+        hold: { wns: 0.1, tns: null, nvp: null },
       },
     ])
     const wrapper = mount(TimingKpis, { props: { overview: missing } })

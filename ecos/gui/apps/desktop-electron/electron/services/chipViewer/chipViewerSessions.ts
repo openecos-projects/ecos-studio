@@ -6,7 +6,6 @@ import type {
   ChipViewerNotifyUpdatingRequest,
   ChipViewerOpenRequest,
   ChipViewerOpenResult,
-  ChipViewerReloadSnapshotRequest,
   ChipViewerSnapshotPaths,
   ChipViewerTheme,
 } from '@ecos-studio/shared'
@@ -146,15 +145,6 @@ export class ChipViewerSessions {
     )
   }
 
-  async notifySnapshotUpdating(request: ChipViewerNotifyUpdatingRequest): Promise<void> {
-    await Promise.all(
-      this.processes
-        .forWorkspace(request.workspacePath)
-        .filter((session) => session.server.connected)
-        .map((session) => this.notify(session, request)),
-    )
-  }
-
   private async notify(session: ViewerSession, request: ChipViewerNotifyUpdatingRequest) {
     await session.server.sendCommand(
       {
@@ -167,28 +157,6 @@ export class ChipViewerSessions {
     if (session.server.connected) {
       session.state.snapshotUpdating = true
       this.processes.publish(session.state)
-    }
-  }
-
-  async reloadSnapshot(request: ChipViewerReloadSnapshotRequest): Promise<void> {
-    this.assertCanChangeLayout(request.workspacePath)
-    const sessions = this.processes
-      .forWorkspace(request.workspacePath)
-      .filter((session) => session.server.connected)
-    const { step } = request
-    if (!step) {
-      await Promise.all(
-        sessions.map((session) => this.reload(session, session.state.step)),
-      )
-      return
-    }
-    const match = sessions.find(
-      (session) => eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
-    )
-    if (match) await this.reload(match, match.state.step)
-    else {
-      const session = sessions.find((entry) => entry.state.mode === 'view') ?? sessions[0]
-      if (session) await this.switchSnapshot(session, step)
     }
   }
 

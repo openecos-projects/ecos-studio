@@ -58,8 +58,7 @@ cargo build --release -p chip-viewer-native
 
 ## When Changing Native Integration
 
-- Check `ecos/gui/apps/desktop-electron/electron/services/chipViewerService.ts`
-  and `ecos/scripts/chip-viewer-native-wrapper.sh`.
+- Check `ecos/gui/apps/desktop-electron/electron/services/chipViewerService.ts`.
 - Verify both the Rust workspace and the Electron-side launch tests.
 
 ## Review Guidelines

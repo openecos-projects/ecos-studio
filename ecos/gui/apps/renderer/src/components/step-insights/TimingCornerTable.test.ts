@@ -6,7 +6,7 @@ import type {
   StaCornerRowModel,
   StaOverviewModel,
 } from '../flow-insights/flowInsightsData'
-import { buildStaOverviewModel } from '../flow-insights/flowInsightsData'
+import { timingOverview } from '../flow-insights/timingOverview.fixture'
 import TimingCornerTable from './TimingCornerTable.vue'
 
 describe('TimingCornerTable', () => {
@@ -39,24 +39,16 @@ describe('TimingCornerTable', () => {
   })
 
   it('traces worst WNS/TNS/frequency values and aggregate NVP contributors to their corners', () => {
-    const overview = buildStaOverviewModel([
+    const overview = timingOverview([
       {
         corner: 'MAX_125/Cworst',
-        summary: {
-          summary: {
-            setup: { wns: -0.2, tns: -1.2, nvp: 3, frequency_mhz: 393 },
-            hold: { wns: -0.1, tns: -0.4, nvp: 2 },
-          },
-        },
+        setup: { wns: -0.2, tns: -1.2, nvp: 3, frequencyMhz: 393 },
+        hold: { wns: -0.1, tns: -0.4, nvp: 2 },
       },
       {
         corner: 'MIN_m40/Cbest',
-        summary: {
-          summary: {
-            setup: { wns: -0.1, tns: -2.4, nvp: 5, frequency_mhz: 382 },
-            hold: { wns: 0.2, tns: -0.2, nvp: 0 },
-          },
-        },
+        setup: { wns: -0.1, tns: -2.4, nvp: 5, frequencyMhz: 382 },
+        hold: { wns: 0.2, tns: -0.2, nvp: 0 },
       },
     ])
     const wrapper = mount(TimingCornerTable, {
@@ -87,15 +79,11 @@ describe('TimingCornerTable', () => {
   })
 
   it('highlights all tied sources even for positive/zero slack but never missing metrics', () => {
-    const overview = buildStaOverviewModel(
+    const overview = timingOverview(
       ['MAX', 'MIN'].map((corner) => ({
         corner,
-        summary: {
-          summary: {
-            setup: { wns: 0.2, tns: 0, nvp: 0, frequency_mhz: 382 },
-            hold: { wns: 0.1, tns: null, nvp: null },
-          },
-        },
+        setup: { wns: 0.2, tns: 0, nvp: 0, frequencyMhz: 382 },
+        hold: { wns: 0.1, tns: null, nvp: null },
       })),
     )
     const wrapper = mount(TimingCornerTable, {

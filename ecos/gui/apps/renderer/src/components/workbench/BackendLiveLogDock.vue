@@ -1,6 +1,6 @@
 <template>
   <div class="backend-live-log-dock">
-    <FlowLogPanel v-bind="props" v-model:severity="severity" :selected-node="null" />
+    <FlowLogPanel v-bind="props" v-model:severity="severity" />
   </div>
 </template>
 

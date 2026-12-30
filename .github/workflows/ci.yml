@@ -52,8 +52,6 @@ jobs:
            steps.filter.outputs.ci == 'true')
         }}
       ci: ${{ steps.filter.outputs.ci }}
-      e2e: ${{ steps.filter.outputs.e2e }}
-      docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,7 +77,6 @@ jobs:
               - 'ecos/gui/package.json'
               - 'ecos/gui/pnpm-lock.yaml'
               - 'ecos/gui/pnpm-workspace.yaml'
-              - 'ecos/gui/tailwind.config.ts'
             packaging:
               - 'ecos/gui/apps/desktop-electron/electron-builder.yml'
               - 'ecos/gui/apps/desktop-electron/package.json'
@@ -106,11 +103,6 @@ jobs:
               - 'ecos-agent'
               - 'ecos/gui/apps/desktop-electron/e2e/**'
               - 'ecos/gui/apps/desktop-electron/vitest.e2e.config.ts'
-            docs_only:
-              - 'README.md'
-              - 'docs/**'
-              - 'ecos/README.md'
-              - 'ecos/docs/**'
 
       - name: Validate Change Classification
         env:
@@ -121,10 +113,9 @@ jobs:
           FILTER_BUILD: ${{ steps.filter.outputs.build }}
           FILTER_CI: ${{ steps.filter.outputs.ci }}
           FILTER_E2E: ${{ steps.filter.outputs.e2e }}
-          FILTER_DOCS_ONLY: ${{ steps.filter.outputs.docs_only }}
         run: |
           for key in FILTER_VERSION FILTER_GUI FILTER_PACKAGING FILTER_CHIP_VIEWER \
-                     FILTER_BUILD FILTER_CI FILTER_E2E FILTER_DOCS_ONLY; do
+                     FILTER_BUILD FILTER_CI FILTER_E2E; do
             case "${!key}" in
               true|false) ;;
               *)

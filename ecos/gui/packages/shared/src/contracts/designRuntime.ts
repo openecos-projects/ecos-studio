@@ -2,7 +2,6 @@ import type {
   EccFlowRunResult,
   EccFlowRunStepResult,
   EccRuntimeEvent,
-  EccRuntimeInterruptibility,
   EccWorkspaceCloseResult,
   EccWorkspaceCreateResult,
   EccWorkspaceInfoResult,
@@ -24,25 +23,7 @@ export interface DesignRuntimeHelloResult {
   version: number
 }
 
-export interface DesignRuntimePingResult {
-  ok: boolean
-}
-
-export interface DesignRuntimeShutdownResult {
-  ok: boolean
-  deferred?: boolean
-  shutdownBarrier?: {
-    cancelRequested?: boolean
-    interruptibility?: EccRuntimeInterruptibility
-    operationId: string
-    safeToStop?: boolean
-    state: string
-    step: string
-    workspaceId: string
-  }
-}
-
-export interface DesignRuntimeTargetRequest {
+interface DesignRuntimeTargetRequest {
   designTool: DesignTool
 }
 
@@ -105,11 +86,6 @@ export interface DesignRuntimeApi {
   frontend: {
     catalog(): Promise<Record<string, unknown>>
     validateConfig(payload: Record<string, unknown>): Promise<Record<string, unknown>>
-  }
-  rpc: {
-    hello(request: DesignRuntimeTargetRequest): Promise<DesignRuntimeHelloResult>
-    ping(request: DesignRuntimeTargetRequest): Promise<DesignRuntimePingResult>
-    shutdown(request: DesignRuntimeTargetRequest): Promise<DesignRuntimeShutdownResult>
   }
   workspace: {
     close(request: DesignRuntimeWorkspaceHandleRequest): Promise<EccWorkspaceCloseResult>

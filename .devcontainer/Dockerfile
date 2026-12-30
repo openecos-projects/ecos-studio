@@ -13,7 +13,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
     python3-dev \
     libgtk-3-dev \
     libgtk-3-bin \
-    libwebkit2gtk-4.1-dev \
     libcairo2-dev \
     libpango1.0-dev \
     libgdk-pixbuf-2.0-dev \
@@ -81,7 +80,7 @@ FROM base AS runtime
 WORKDIR /workspace
 COPY . /workspace
 
-# Init submodules (ip/, eda/, pdk/)
+# Initialize submodules
 RUN git submodule update --init --recursive || true
 
 # Install ecc

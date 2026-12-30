@@ -120,8 +120,8 @@ export class ProjectEccConfigService {
     const eccTomlPath = await resolveProjectEccTomlPath(request.projectRoot)
     const previous = writeChains.get(eccTomlPath) ?? Promise.resolve()
     const committed = previous.then(
-      () => this.writeSerialized(eccTomlPath, request),
-      () => this.writeSerialized(eccTomlPath, request),
+      () => this.writeSerialized(request),
+      () => this.writeSerialized(request),
     )
     writeChains.set(eccTomlPath, committed)
     try {
@@ -132,7 +132,6 @@ export class ProjectEccConfigService {
   }
 
   private async writeSerialized(
-    eccTomlPath: string,
     request: ProjectEccPdkConfigWriteRequest,
   ): Promise<ProjectEccPdkConfigReadResult> {
     const externalPaths = await this.resolveExternalPaths(request)

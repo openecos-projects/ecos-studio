@@ -1,26 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   clearLastActiveWorkspaceRoute,
-  clearWorkspaceManagementReturnRoute,
   consumeWorkspaceManagementReturnRoute,
   consumeWorkspaceWizardRequest,
-  beginWorkspaceCreation,
-  finishWorkspaceCreation,
   formatRetainedWorkspaceLabel,
   getLastActiveWorkspaceRoute,
   rememberLastActiveWorkspaceRoute,
   rememberWorkspaceManagementReturnRoute,
   requestWorkspaceWizard,
-  useWorkspaceCreation,
 } from './workspaceNavigation'
 
 describe('workspace navigation context', () => {
   beforeEach(() => {
     clearLastActiveWorkspaceRoute()
-    clearWorkspaceManagementReturnRoute()
+    consumeWorkspaceManagementReturnRoute()
     consumeWorkspaceWizardRequest()
-    const pendingCreation = useWorkspaceCreation().value
-    if (pendingCreation) finishWorkspaceCreation(pendingCreation.token)
   })
 
   it('round-trips the exact workspace route without sharing mutable query arrays', () => {
@@ -152,20 +146,5 @@ describe('workspace navigation context', () => {
       },
     })
     expect(consumeWorkspaceWizardRequest()).toBeNull()
-  })
-
-  it('allows one pending creation and ignores stale completion tokens', () => {
-    const firstToken = beginWorkspaceCreation('/work/demo/ws_0001')
-    expect(firstToken).toBeTypeOf('number')
-    expect(beginWorkspaceCreation('/work/demo/ws_0002')).toBeNull()
-
-    finishWorkspaceCreation(firstToken! + 1)
-    expect(useWorkspaceCreation().value).toEqual({
-      targetPath: '/work/demo/ws_0001',
-      token: firstToken,
-    })
-
-    finishWorkspaceCreation(firstToken!)
-    expect(useWorkspaceCreation().value).toBeNull()
   })
 })

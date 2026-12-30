@@ -1,8 +1,6 @@
 import { expect, it } from 'vitest'
-import {
-  buildProjectManagementProject,
-  createProjectManifestDraft,
-} from './projectManagement'
+import { createProjectManifestDraft } from '@ecos-studio/shared'
+import { buildProjectManagementProject } from './projectManagement'
 
 it.each(['backend', 'frontend'] as const)(
   'preserves the %s manifest identity alongside the selection path',

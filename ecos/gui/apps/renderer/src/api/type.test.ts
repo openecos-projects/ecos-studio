@@ -5,7 +5,6 @@ import {
   StepEnum,
   catalogAppliesToFlowStep,
   formatStepToolName,
-  getSidebarSteps,
   getStepMetadata,
   sameFlowStepName,
 } from './type'
@@ -59,13 +58,6 @@ describe('sameFlowStepName', () => {
       label: 'Post Floorplan',
       path: StepEnum.POST_FLOORPLAN,
     })
-    expect(getSidebarSteps().map((step) => step.path)).toEqual(
-      expect.arrayContaining([
-        StepEnum.PRE_FLOORPLAN,
-        StepEnum.MACRO_PLACEMENT,
-        StepEnum.POST_FLOORPLAN,
-      ]),
-    )
   })
 })
 

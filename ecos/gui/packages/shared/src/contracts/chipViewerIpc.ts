@@ -12,7 +12,7 @@ export type ChipViewerFocusTargetKind =
   | 'instance'
 export type ChipViewerBoundingBox = [number, number, number, number]
 
-export interface ChipViewerWorkspaceRequest {
+interface ChipViewerWorkspaceRequest {
   workspacePath: string
   step?: string
 }
@@ -29,8 +29,6 @@ export interface ChipViewerFocusTargetRequest extends ChipViewerWorkspaceRequest
   highlightNet?: string | null
   raiseWindow?: boolean
 }
-
-export type ChipViewerReloadSnapshotRequest = ChipViewerWorkspaceRequest
 
 export interface ChipViewerNotifyUpdatingRequest extends ChipViewerWorkspaceRequest {
   message?: string
@@ -117,15 +115,6 @@ export interface ChipViewerHello {
 export type ChipViewerEditEvent =
   | { type: 'edit_command'; command: Record<string, unknown> }
   | { type: 'edit_control'; request: Record<string, unknown> }
-
-export type ChipViewerWireEvent =
-  | ChipViewerEditEvent
-  | ChipViewerHello
-  | ({ type: 'state_changed' } & ChipViewerWireState)
-  | ({ type: 'selection_changed' } & ChipViewerWireSelection)
-  | { type: 'command_ack'; request_id: string; ok: boolean; error: string | null }
-  | { type: 'resume_flow'; step?: string | null }
-  | { type: 'closing' }
 
 export interface ChipViewerSnapshotPaths {
   manifest?: string | null

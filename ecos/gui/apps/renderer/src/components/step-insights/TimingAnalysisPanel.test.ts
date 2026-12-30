@@ -66,16 +66,6 @@ describe('TimingAnalysisPanel', () => {
     await wrapper.get('.timing-toolbar select').setValue('clk')
     expect(rows()).toEqual(ics55V2Corners)
     expect(chart.props('categories')).toEqual(rows())
-    await wrapper.setProps({ cornerSelector: 'select' })
-    const select = wrapper.get('.timing-corner-selector select')
-    expect(
-      select
-        .findAll('option')
-        .slice(1)
-        .map((option) => option.text()),
-    ).toEqual(ics55V2Corners)
-    await select.setValue('ML_125/RCbest')
-    expect(wrapper.emitted('select-corner')).toEqual([['ML_125/RCbest']])
   })
 
   it('requests one corner from summary tabs and keeps loading local to details', async () => {
@@ -117,10 +107,6 @@ describe('TimingAnalysisPanel', () => {
     const wrapper = mount(TimingAnalysisPanel, {
       props: {
         overview,
-        criticalPaths: {
-          setup: [],
-          hold: [],
-        },
       },
       global: {
         stubs: {
@@ -134,7 +120,7 @@ describe('TimingAnalysisPanel', () => {
     })
 
     expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
-    expect(wrapper.find('timing-critical-paths-stub').exists()).toBe(true)
+    expect(wrapper.find('timing-critical-paths-stub').exists()).toBe(false)
   })
 
   it('maps timing artifact errors to readable copy while retaining the code', () => {
@@ -162,7 +148,7 @@ describe('TimingAnalysisPanel', () => {
     expect(error.attributes('title')).toBe('Timing detail error: ARTIFACT_TOO_LARGE')
   })
 
-  it('shows an accessible corner selector and every exported setup/hold path', async () => {
+  it('shows the five worst setup and hold paths for the selected corner', () => {
     const paths = Array.from({ length: 40 }, (_, index) => ({
       id: `path-${index}`,
       corner: 'MAX_125/RCworst',
@@ -176,8 +162,6 @@ describe('TimingAnalysisPanel', () => {
         overview,
         pathsByCorner: [{ corner: 'MAX_125/RCworst', paths }],
         selectedCorner: 'MAX_125/RCworst',
-        cornerSelector: 'select',
-        criticalPathLimit: Number.POSITIVE_INFINITY,
       },
       global: {
         stubs: {
@@ -189,16 +173,11 @@ describe('TimingAnalysisPanel', () => {
         },
       },
     })
-    expect(wrapper.find('.timing-corner-selector').text()).toContain(
-      'Timing paths · corner',
-    )
     const model = wrapper
       .findComponent({ name: 'TimingCriticalPaths' })
       .props('criticalPaths')
-    expect(model.setup).toHaveLength(20)
-    expect(model.hold).toHaveLength(20)
-    await wrapper.find('.timing-corner-selector select').setValue('TYP_25/TYPICAL')
-    expect(wrapper.emitted('select-corner')).toEqual([['TYP_25/TYPICAL']])
+    expect(model.setup).toEqual(paths.slice(0, 5))
+    expect(model.hold).toEqual(paths.slice(20, 25))
   })
 
   it('distinguishes an empty path export from zero timing issues', () => {

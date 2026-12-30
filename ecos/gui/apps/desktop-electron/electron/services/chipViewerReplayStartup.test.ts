@@ -27,13 +27,11 @@ function createService(fail = false, options: Partial<ChipViewerServiceOptions> 
     if (fail) throw new Error('Native launch failed')
     return child
   })
-  const execFile = vi.fn(async () => ({ stderr: '', stdout: '' }))
   const service = new ChipViewerService({
     appPath: '/repo/ecos/gui/apps/desktop-electron',
     cwd: '/repo',
     isPackaged: false,
     env: { DISPLAY: ':99' },
-    execFile,
     fileExists: () => true,
     isExecutable: () => true,
     ensureDirectory: async () => undefined,
@@ -48,7 +46,7 @@ function createService(fail = false, options: Partial<ChipViewerServiceOptions> 
     },
     ...options,
   })
-  return { service, child, spawnProcess, execFile }
+  return { service, child, spawnProcess }
 }
 
 const request = { projectPath: '/workspace', step: 'replay', mode: 'replay' as const }
@@ -63,7 +61,7 @@ const progress = {
 }
 
 it('passes an isolated progress file to native and returns progress through isOpen until exit', async () => {
-  const { service, child, spawnProcess, execFile } = createService()
+  const { service, child, spawnProcess } = createService()
   const opening = service.open({ ...request, step: 'place' })
   await expect(service.open(request)).rejects.toThrow('Replay is already opening or open')
   await opening
@@ -75,7 +73,6 @@ it('passes an isolated progress file to native and returns progress through isOp
     expect.arrayContaining(['--mode', 'replay']),
     expect.any(Object),
   )
-  expect(execFile).not.toHaveBeenCalled()
   expect((await service.isOpen({ ...request, step: 'custom' })).open).toBe(true)
   const args = spawnProcess.mock.calls[0][1]
   const path = args[args.indexOf('--replay-progress-file') + 1]
@@ -99,7 +96,7 @@ it('launches packaged Replay with only the bundled viewer', async () => {
   const resourcesPath = '/opt/studio/resources'
   const viewer = join(resourcesPath, 'binaries', 'chip-viewer-native')
   const fileExists = vi.fn((path: string) => path === viewer)
-  const { service, spawnProcess, execFile } = createService(false, {
+  const { service, spawnProcess } = createService(false, {
     isPackaged: true,
     resourcesPath,
     fileExists,
@@ -111,7 +108,6 @@ it('launches packaged Replay with only the bundled viewer', async () => {
     expect.arrayContaining(['--mode', 'replay']),
     expect.any(Object),
   )
-  expect(execFile).not.toHaveBeenCalled()
 })
 
 it('cleans up progress and open state when launch fails', async () => {
@@ -161,7 +157,6 @@ it.skipIf(process.platform === 'win32')(
       await expect(missing.service.open(request)).rejects.toThrow(
         'cargo build --release -p chip-viewer-native',
       )
-      expect(missing.execFile).not.toHaveBeenCalled()
       expect(missing.spawnProcess).not.toHaveBeenCalled()
 
       await mkdir(dirname(viewerBinary), { recursive: true })
@@ -174,7 +169,6 @@ it.skipIf(process.platform === 'win32')(
       await expect(prebuilt.service.open(request)).resolves.toMatchObject({
         spawned: true,
       })
-      expect(prebuilt.execFile).not.toHaveBeenCalled()
       expect(prebuilt.spawnProcess).toHaveBeenCalledWith(
         viewerBinary,
         expect.arrayContaining(['--mode', 'replay']),

@@ -167,11 +167,6 @@ export function removePdkInstallationApi(installationId: string) {
   return getDesktopApi().pdkInventory.remove(installationId)
 }
 
-export async function getToolStatusApi(name: string): Promise<ToolInfo> {
-  const resource = await getDesktopApi().resources.get(resourceIdForTool(name))
-  return resourceToToolInfo(resource)
-}
-
 export function readMpcSpecApi(resourceId: string): Promise<MpcSpecReadResult> {
   return getDesktopApi().resources.readMpcSpec(resourceId)
 }
@@ -182,10 +177,6 @@ export function validatePdkApi(resourceId: string) {
 
 export function removePdkReferenceApi(resourceId: string) {
   return getDesktopApi().resources.removePdkReference(resourceId)
-}
-
-export function importPdkPathApi(path: string) {
-  return getDesktopApi().resources.importPdkPath({ path })
 }
 
 export function importLocalResourcePathApi(resourceId: string, path: string) {
@@ -234,10 +225,6 @@ export function updateToolApi(name: string) {
 
 export function uninstallToolApi(name: string) {
   return uninstallResourceApi(resourceIdForTool(name))
-}
-
-export function refreshRegistryApi() {
-  return getDesktopApi().resources.refreshRegistry()
 }
 
 export function checkResourceUpdatesApi(options?: {

@@ -17,7 +17,6 @@ const {
   toastAddMock,
   getDesktopApiMock,
   requestHomeRunArtifactResetMock,
-  clearHomeRunArtifactResetAwaitingBackendStartMock,
   notifyWorkspaceRerunPreparedMock,
   clearFlowExecutionActiveForWorkspaceMock,
   isFlowExecutionActiveForWorkspaceMock,
@@ -36,7 +35,6 @@ const {
   toastAddMock: vi.fn(),
   getDesktopApiMock: vi.fn(),
   requestHomeRunArtifactResetMock: vi.fn(),
-  clearHomeRunArtifactResetAwaitingBackendStartMock: vi.fn(),
   notifyWorkspaceRerunPreparedMock: vi.fn(),
   clearFlowExecutionActiveForWorkspaceMock: vi.fn(),
   isFlowExecutionActiveForWorkspaceMock: vi.fn(() => false),
@@ -101,8 +99,6 @@ vi.mock('./windowTitle', () => ({
 
 vi.mock('./homeRunArtifacts', () => ({
   requestHomeRunArtifactReset: requestHomeRunArtifactResetMock,
-  clearHomeRunArtifactResetAwaitingBackendStart:
-    clearHomeRunArtifactResetAwaitingBackendStartMock,
   notifyWorkspaceRerunPrepared: notifyWorkspaceRerunPreparedMock,
 }))
 
@@ -187,11 +183,9 @@ function createDesktopApiMock(overrides: Partial<DesktopApi> = {}): DesktopApi {
         throw new Error('not available in test')
       }),
       readOptionalProjectTextFile: vi.fn(),
-      readProjectTextFileTail: vi.fn(),
       readOptionalProjectTextFileTail: vi.fn(),
       readProjectBinaryFile: vi.fn(),
       writeProjectTextFile: vi.fn(),
-      listProjectDirectory: vi.fn(),
       pathExists: vi.fn(async () => false),
       discardFailedWorkspaceCreate: vi.fn(async () => false),
       deleteEngineeringSnapshot: vi.fn(async () => false),
@@ -273,8 +267,6 @@ describe('useWorkspace openProject', () => {
     lifecycle.closeSession()
     workspace.currentProject.value = null
     workspace.recentProjects.value = []
-    workspace.runtimeEventClient.value?.close()
-    workspace.runtimeEventClient.value = null
     workspace.runtimeEvents.value = []
     workspace.backendRuntimeEvents.value = []
     workspace.runtimeBackendConnecting.value = false

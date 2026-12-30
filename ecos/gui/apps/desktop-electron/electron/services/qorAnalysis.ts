@@ -375,25 +375,16 @@ function compareWorkspaceInput(
   return left.workspaceId.localeCompare(right.workspaceId)
 }
 
-export type * from './qorAnalysisTypes'
+export type { ProjectQorMetricRecord, ProjectQorWorkspaceInput } from './qorAnalysisTypes'
+
+export { normalizeQorMetrics, normalizeQorMetricRecords } from './qorMetricRecords'
 
 export {
-  PROJECT_QOR_SCORED_STEPS,
-  normalizeQorMetrics,
-  normalizeQorMetricRecords,
-} from './qorMetricRecords'
-
-export {
-  PROJECT_GATE_STEPS,
   resolveWorkspaceSignoffReadiness,
-  resolveWorkspaceSignoffComparisonContext,
   resolveWorkspaceTimingConstraints,
 } from './qorSignoffReadiness'
 
-export {
-  type ProjectQorStaTimingAnalysis,
-  normalizeStaTimingIssues,
-} from './qorTimingIssues'
+export { normalizeStaTimingIssues } from './qorTimingIssues'
 
 export {
   hasCurrentQorMetricsText,
@@ -408,5 +399,3 @@ export {
   normalizeQorHotspots,
   normalizeQorDetailDescriptors,
 } from './qorArtifactFacts'
-
-export { relativeFeatureSourcePath } from './qorArtifactValues'

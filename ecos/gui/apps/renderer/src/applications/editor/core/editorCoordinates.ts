@@ -7,23 +7,6 @@
  * 关系：`displayY = worldHeight - worldY`（对同一世界高度 `worldHeight`）。
  */
 
-export interface Vec2 {
-  x: number
-  y: number
-}
-
-/** Pixi 世界坐标 → 显示坐标系下的一点 */
-export function displayPointFromWorld(
-  worldX: number,
-  worldY: number,
-  worldHeight: number,
-): Vec2 {
-  return {
-    x: worldX,
-    y: worldHeight - worldY,
-  }
-}
-
 /**
  * DRC/EDA 轴对齐框（llx,lly,urx,ury 为显示坐标：左下原点、Y 向上）→ Pixi 世界 rect（左上 + 宽高，Y 向下）。
  * 与 `COORDINATES.md` 中的显示/世界 Y 轴翻转一致；`worldHeight` 为当前编辑器世界高度。

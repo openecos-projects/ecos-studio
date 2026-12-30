@@ -18,16 +18,6 @@ export interface FlowStatusNode {
   detail?: string
 }
 
-export interface FlowStatusSummary {
-  queued: number
-  running: number
-  succeeded: number
-  warning: number
-  failed: number
-  cancelled: number
-  skipped: number
-}
-
 export interface FlowNodeSelectionUpdate {
   runningNodeId: string | null
   selectedNodeId: string | null
@@ -60,20 +50,6 @@ export function flowNodeStatus(value: string | null | undefined): FlowNodeStatus
     default:
       return 'queued'
   }
-}
-
-export function flowStatusSummary(nodes: readonly FlowStatusNode[]): FlowStatusSummary {
-  const summary: FlowStatusSummary = {
-    queued: 0,
-    running: 0,
-    succeeded: 0,
-    warning: 0,
-    failed: 0,
-    cancelled: 0,
-    skipped: 0,
-  }
-  for (const node of nodes) summary[node.status] += 1
-  return summary
 }
 
 export function statusLabel(status: FlowNodeStatus): string {

@@ -5,25 +5,6 @@ import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi, getOptionalDesktopApi } from '@/platform/desktop'
 import { useWorkbenchI18n } from './workbenchV2I18n'
 
-export type CliFlowSelector =
-  | ['--resume']
-  | ['--only', string, '--force']
-  | ['--from' | '--to', string]
-  | ['--from', string, '--to', string]
-
-export function buildCliRunCommand(path: string, selector: CliFlowSelector): string {
-  const args = ['run', '--workspace', path, ...selector]
-  if (
-    args.some((arg) =>
-      Array.from(arg).some(
-        (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
-      ),
-    )
-  )
-    throw new Error('Invalid workspace path or step name.')
-  return `exec ecc ${args.map((arg) => "'" + arg.replace(/'/g, "'\\''") + "'").join(' ')}`
-}
-
 export function useWorkbenchRuns(path: Readonly<Ref<string | undefined>>) {
   const store = useBackgroundOperationStore()
   const { workspaceSession, backendRuntimeEvents, showToast } = useWorkspace()

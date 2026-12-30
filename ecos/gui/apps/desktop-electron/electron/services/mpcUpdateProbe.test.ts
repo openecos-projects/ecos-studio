@@ -12,11 +12,7 @@ vi.mock('./logger', () => ({
   electronLogger,
 }))
 
-import {
-  fetchGitHubBranchHead,
-  parseGitHubArchiveCommit,
-  parseGitHubRepo,
-} from './mpcUpdateProbe'
+import { fetchGitHubBranchHead, parseGitHubArchiveCommit } from './mpcUpdateProbe'
 
 const COMMIT_A = '1'.repeat(40)
 const COMMIT_B = '2'.repeat(40)
@@ -63,31 +59,6 @@ describe('parseGitHubArchiveCommit', () => {
     ['an empty string', ''],
   ])('returns null for %s', (_label, url) => {
     expect(parseGitHubArchiveCommit(url)).toBeNull()
-  })
-})
-
-describe('parseGitHubRepo', () => {
-  it.each([
-    `https://codeload.github.com/openecos-projects/mpc-frame/tar.gz/${COMMIT_A}`,
-    `https://github.com/openecos-projects/mpc-frame/archive/${COMMIT_A}.tar.gz`,
-    'https://github.com/openecos-projects/mpc-frame/archive/v0.1.0.tar.gz',
-    'https://github.com/openecos-projects/mpc-frame',
-  ])('locates the repository for %s', (url) => {
-    expect(parseGitHubRepo(url)).toEqual({
-      owner: 'openecos-projects',
-      repo: 'mpc-frame',
-    })
-  })
-
-  it.each([
-    ['a non-GitHub URL', 'https://example.com/mpc-frame.tar.gz'],
-    [
-      'a non-archive repository path',
-      'https://github.com/openecos-projects/mpc-frame/issues/1',
-    ],
-    ['an invalid URL', 'not a url'],
-  ])('returns null for %s', (_label, url) => {
-    expect(parseGitHubRepo(url)).toBeNull()
   })
 })
 

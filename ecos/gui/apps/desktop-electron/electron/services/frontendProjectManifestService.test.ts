@@ -246,7 +246,6 @@ describe('frontend project management on the main ECC runtime', () => {
       )
     const reader = new ProjectManagementReadService(
       manifestService,
-      undefined,
       readWorkspaceConfiguration,
     )
     expect((await reader.readManifest(root))?.project_type).toBe('frontend')

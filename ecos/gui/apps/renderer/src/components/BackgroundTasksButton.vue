@@ -184,7 +184,6 @@ import {
   resolveProjectRouteContextForWorkspace,
   workspaceRouteQueryFromProjectContext,
 } from '@/utils/projectManifestRegistration'
-import { useWorkspaceCreation } from '@/utils/workspaceNavigation'
 
 const router = useRouter()
 const { requestConfirmation } = useConfirmDialog()
@@ -192,7 +191,6 @@ const store = useBackgroundOperationStore()
 const notifications = useNotificationStore()
 const { currentProject, openProject, showToast } = useWorkspace()
 const { creations, finalizations, operations } = storeToRefs(store)
-const workspaceCreation = useWorkspaceCreation()
 const open = ref(false)
 const root = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
@@ -202,38 +200,14 @@ const retryingHandle = ref('')
 const topbarOverlayEvent = 'ecos-topbar-overlay-open'
 const designOwners = ref<Record<string, string>>({})
 
-type PresentedCreation = EccBackgroundWorkspaceCreation & {
-  local?: boolean
-  targetDirectory: string
-}
-const creationTasks = computed<PresentedCreation[]>(() => {
-  const projected = creations.value.filter(
+const creationTasks = computed(() =>
+  creations.value.filter(
     (
       creation,
     ): creation is EccBackgroundWorkspaceCreation & { targetDirectory: string } =>
       creation.status !== 'recovered' && Boolean(creation.targetDirectory),
-  )
-  const local = workspaceCreation.value
-  if (
-    !local ||
-    projected.some(
-      (creation) =>
-        normalizePath(creation.targetDirectory) === normalizePath(local.targetPath),
-    )
-  )
-    return projected
-  return [
-    ...projected,
-    {
-      creationId: `local:${local.token}`,
-      local: true,
-      stage: 'intent-recorded',
-      status: 'active',
-      targetDirectory: local.targetPath,
-      updatedAt: Date.now(),
-    },
-  ]
-})
+  ),
+)
 const taskCount = computed(
   () =>
     operations.value.length +

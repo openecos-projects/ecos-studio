@@ -223,7 +223,6 @@ it('restarts an already loaded runtime after a same-path ECC-FE package changes'
   const sidecar = new EccRpcSidecarProcess({
     command: process.execPath,
     commandArgs: [command],
-    managementRpc: true,
     envProvider: () =>
       service.createRuntimeEnv(process.env, {
         platform: process.platform,

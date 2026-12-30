@@ -11,7 +11,6 @@ import {
 } from './frontendWorkspaceReconfigure'
 import {
   parseParametersData,
-  transformConfigToParameters,
   transformParametersToConfig,
 } from '@/composables/useParameters'
 
@@ -110,7 +109,7 @@ describe('frontend workspace creation and reconfiguration', () => {
     expect(payload.filelist).toBe(config.filelist)
   })
 
-  it('preserves the design kind when loading and saving frontend parameters', () => {
+  it('preserves the design kind when loading frontend parameters', () => {
     const config = transformParametersToConfig(
       parseParametersData(
         JSON.stringify({
@@ -123,35 +122,35 @@ describe('frontend workspace creation and reconfiguration', () => {
         }),
       ),
     )
-    const saved = transformConfigToParameters(config)
-    expect(config.frontend.designKind).toBe('generic_rtl')
-    expect(saved).toMatchObject({
-      frontend_design_kind: 'generic_rtl',
-      input_filelist: '/rtl/design.f',
-      Clock: '',
+    expect(config.frontend).toMatchObject({
+      designKind: 'generic_rtl',
+      inputFilelist: '/rtl/design.f',
     })
-    expect(saved).not.toHaveProperty('core_id')
-    expect(saved).not.toHaveProperty('sim_program_names')
+    expect(config.clock).toBe('')
   })
 
-  it('round trips an RTL suite and validates design parameters', () => {
+  it('loads an RTL suite and validates design parameters', () => {
     const parameters = {
       'Design Tool': 'frontend',
       Design: 'counter',
       'Top module': 'counter',
-      frontend_design_kind: 'generic_rtl',
+      frontend_design_kind: 'generic_rtl' as const,
       testbench_suite: '/rtl/suite.json',
       testbench_strict: true,
       design_parameters: ['WIDTH=8'],
     }
-    const saved = transformConfigToParameters(
-      transformParametersToConfig(parseParametersData(JSON.stringify(parameters))),
+    const { frontend } = transformParametersToConfig(
+      parseParametersData(JSON.stringify(parameters)),
     )
-    expect(saved).toMatchObject(parameters)
+    expect(frontend).toMatchObject({
+      testbenchSuite: '/rtl/suite.json',
+      testbenchStrict: true,
+      designParameters: ['WIDTH=8'],
+    })
     const config = {
       frontend_design_kind: 'generic_rtl' as const,
       filelist: '/rtl/design.f',
-      parameters: { ...saved },
+      parameters: { ...parameters },
     }
     expect(frontendWorkspaceOptions(config, '/workspace').parameters).toMatchObject(
       parameters,
@@ -159,7 +158,7 @@ describe('frontend workspace creation and reconfiguration', () => {
     expect(
       genericRtlInputIssues({
         ...config,
-        parameters: { ...saved, design_parameters: ['WIDTH'] },
+        parameters: { ...parameters, design_parameters: ['WIDTH'] },
       }),
     ).toContain('Enter each design parameter as NAME=value.')
   })
@@ -265,11 +264,11 @@ describe('generated RTL stimulus', () => {
     const config = transformParametersToConfig(
       parseParametersData(JSON.stringify(parameters)),
     )
-    const saved = transformConfigToParameters(config)
-    expect(saved).toMatchObject(parameters)
     expect(
-      frontendWorkspaceOptions({ parameters: { ...saved }, rtl_list: ['dut.sv'] }, '/ws')
-        .parameters,
+      frontendWorkspaceOptions(
+        { parameters: { ...parameters }, rtl_list: ['dut.sv'] },
+        '/ws',
+      ).parameters,
     ).toMatchObject(parameters)
     expect(genericRtlConfigItems(config)).toEqual(
       expect.arrayContaining([

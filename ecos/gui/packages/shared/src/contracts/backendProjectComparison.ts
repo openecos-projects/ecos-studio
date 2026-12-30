@@ -433,7 +433,7 @@ export interface ProjectAnalysisSnapshot {
   timingConstraints: ProjectQorTimingConstraints
 }
 
-export interface ProjectComparisonIdentity {
+interface ProjectComparisonIdentity {
   projectId: string
   projectName: string
   designName: string
@@ -446,7 +446,7 @@ export interface ProjectRecommendation {
   reasons: string[]
 }
 
-export interface ProjectStepWorkspaceResult {
+interface ProjectStepWorkspaceResult {
   workspaceId: string
   status: ProjectStepStatus | 'not_applicable' | 'unavailable'
   metrics: ProjectQorMetricRecord[]
@@ -538,45 +538,6 @@ export interface BackendProjectExecutionInvalidatedEvent {
   generation: number
 }
 
-export type BackendProjectFindingsIssueCode =
-  | 'FINDINGS_ARTIFACT_INVALID_JSON'
-  | 'FINDINGS_ARTIFACT_TOO_LARGE'
-  | 'FINDINGS_READ_FAILED'
-  | 'ARTIFACT_REFERENCE_MISSING'
-  | 'ARTIFACT_REFERENCE_OUTSIDE_WORKSPACE'
-  | 'FINDINGS_SNAPSHOT_REVISION_CHANGED'
-  | 'FINDINGS_STEP_UNAVAILABLE'
-  | 'FINDINGS_WORKSPACE_UNAVAILABLE'
-
-export interface BackendProjectStepFindings {
-  engineeringWorkspaceId: string
-  projectWorkspaceId: string
-  step: FlowStep
-  workspaceRevision: number
-  currentWorkspaceRevision?: number
-  resultState?: 'current' | 'stale' | 'not-started' | 'pending-rerun'
-  artifactIssues?: Array<{
-    code: BackendProjectFindingsIssueCode
-    reference: string
-  }>
-  details: ProjectAnalysisStepSnapshot
-}
-
-export type BackendProjectStepFindingsResult =
-  | {
-      ok: true
-      projectComparisonContextId: string
-      generation: number
-      freshness: 'current' | 'last-committed'
-      data: BackendProjectStepFindings
-      issue?: ReadIssue
-    }
-  | {
-      ok: false
-      code: 'unknown-context' | BackendProjectFindingsIssueCode
-      detail?: string
-    }
-
 export interface BackendProjectComparisonApi {
   closeProject(request: { projectComparisonContextId: string }): Promise<void>
   selectProject(request: {
@@ -588,11 +549,6 @@ export interface BackendProjectComparisonApi {
   getExecutionSnapshot(request: {
     projectComparisonContextId: string
   }): Promise<BackendProjectExecutionSnapshotResult>
-  getStepFindings(request: {
-    projectComparisonContextId: string
-    projectWorkspaceId: string
-    step: string
-  }): Promise<BackendProjectStepFindingsResult>
   refreshComparison(request: {
     projectComparisonContextId: string
   }): Promise<BackendProjectComparisonQueryResult>

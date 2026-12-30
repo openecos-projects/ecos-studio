@@ -13,8 +13,6 @@ const {
   startStepOperationApi,
   waitForRuntimeOperation,
   currentProject,
-  markHomeRunArtifactResetAwaitingBackendStart,
-  clearHomeRunArtifactResetAwaitingBackendStart,
 } = vi.hoisted(() => ({
   ensureApiReady: vi.fn(() => Promise.resolve(true)),
   showToast: vi.fn(),
@@ -46,8 +44,6 @@ const {
   currentProject: {
     value: null as { path: string; designTool?: 'backend' | 'frontend' } | null,
   },
-  markHomeRunArtifactResetAwaitingBackendStart: vi.fn(),
-  clearHomeRunArtifactResetAwaitingBackendStart: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
@@ -71,11 +67,6 @@ vi.mock('@/api/flow', () => ({
   rtl2gdsApi,
   startFlowOperationApi,
   startStepOperationApi,
-}))
-
-vi.mock('./homeRunArtifacts', () => ({
-  markHomeRunArtifactResetAwaitingBackendStart,
-  clearHomeRunArtifactResetAwaitingBackendStart,
 }))
 
 import {
@@ -103,8 +94,6 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     startStepOperationApi.mockReset()
     waitForRuntimeOperation.mockReset()
     waitForRuntimeOperation.mockImplementation(() => new Promise<void>(() => undefined))
-    markHomeRunArtifactResetAwaitingBackendStart.mockReset()
-    clearHomeRunArtifactResetAwaitingBackendStart.mockReset()
     useResourceStalenessGuard().dismiss()
     workspaceSession.value = {
       sessionId: 'session-1',
@@ -248,7 +237,7 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     expect(startStepOperationApi).not.toHaveBeenCalled()
   })
 
-  it('does not use the backend rerun snapshot guard for synchronous frontend reruns', async () => {
+  it('clears the running state after a synchronous frontend rerun', async () => {
     currentProject.value = { path: '/work/frontend-demo', designTool: 'frontend' }
     rtl2gdsApi.mockResolvedValue({
       response: 'success',
@@ -259,10 +248,7 @@ describe('useFlowRunner desktop and design-tool routing', () => {
     const runner = useFlowRunner()
     await expect(runner.runAllFlow({ rerun: true })).resolves.toEqual({ rerun: true })
 
-    expect(markHomeRunArtifactResetAwaitingBackendStart).not.toHaveBeenCalled()
-    expect(clearHomeRunArtifactResetAwaitingBackendStart).toHaveBeenCalledWith(
-      '/work/frontend-demo',
-    )
+    expect(runner.isRunning.value).toBe(false)
   })
 
   it('waits for a frontend workspace session to become active before running', async () => {

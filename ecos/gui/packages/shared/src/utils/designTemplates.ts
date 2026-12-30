@@ -1,13 +1,11 @@
-import { isVerilogIdentifier } from './verilogIdentifier.ts'
-
 export type DesignTemplateId = 'gcd' | 'uart_tx' | 'alu_regfile'
 
-export interface DesignTemplateFile {
+interface DesignTemplateFile {
   readonly relativePath: string
   readonly content: string
 }
 
-export interface DesignTemplate {
+interface DesignTemplate {
   readonly id: DesignTemplateId
   readonly name: string
   readonly topModule: string
@@ -191,64 +189,4 @@ export const BUILTIN_DESIGN_TEMPLATES: readonly DesignTemplate[] = [
 
 export function getDesignTemplate(id: string): DesignTemplate | undefined {
   return BUILTIN_DESIGN_TEMPLATES.find((template) => template.id === id)
-}
-
-function declaresTopModule(source: string, topModule: string): boolean {
-  const code = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"/g, ' ')
-  const declarations = code.matchAll(
-    /(?:^|\s)module\s+([A-Za-z_][\w$]*)\s*(?:#\s*\([^;]*\)\s*)?(?:\([^;]*\)\s*)?;(?:(?!\bmodule\b)[\s\S])*?\bendmodule\b/g,
-  )
-  return Array.from(declarations).some((declaration) => declaration[1] === topModule)
-}
-
-function hasMatchingClock(
-  sdc: string,
-  clockPort: string,
-  expectedPeriod: number,
-): boolean {
-  const commands = sdc.replace(/\\\r?\n/g, ' ').split(/[\r\n;]+/)
-  for (const command of commands) {
-    const clock = command
-      .trim()
-      .match(
-        /^create_clock\s+(?:(-name\s+[\w$]+)\s+)?-period\s+([\d.eE+-]+)\s+(?:(-name\s+[\w$]+)\s+)?\[\s*get_ports\s+(?:\{([^}]+)\}|([^\s\]]+))\s*\]$/,
-      )
-    if (!clock) continue
-    const [, leadingName, periodText, trailingName, bracedPort, barePort] = clock
-    if ((leadingName && trailingName) || (bracedPort ?? barePort).trim() !== clockPort)
-      continue
-    const period = Number(periodText)
-    if (
-      Number.isFinite(period) &&
-      period > 0 &&
-      Math.abs(period / expectedPeriod - 1) <= 1e-6
-    ) {
-      return true
-    }
-  }
-  return false
-}
-
-/** Checks the module and clock declarations in the built-in starter file format. */
-export function validateDesignTemplate(template: DesignTemplate): boolean {
-  const { topModule, clockPort, frequencyMhz, files } = template
-  if (
-    !isVerilogIdentifier(topModule) ||
-    !isVerilogIdentifier(clockPort) ||
-    !Number.isFinite(frequencyMhz) ||
-    frequencyMhz <= 0
-  )
-    return false
-
-  return (
-    files.some(
-      (file) =>
-        file.relativePath.endsWith('.v') && declaresTopModule(file.content, topModule),
-    ) &&
-    files.some(
-      (file) =>
-        file.relativePath.endsWith('.sdc') &&
-        hasMatchingClock(file.content, clockPort, 1000 / frequencyMhz),
-    )
-  )
 }

@@ -174,24 +174,4 @@ export function registerChipViewerCommands(
       raiseWindow,
     })
   })
-
-  handle(channels.chipViewerNotifySnapshotUpdating, async (_event, value) => {
-    const input = record(value)
-    const step = input.step === undefined ? undefined : stepName(input.step)
-    const message = optionalText(input.message) ?? undefined
-    await service.notifySnapshotUpdating({
-      workspacePath: await authorizedRoot(input.workspacePath),
-      step,
-      message,
-    })
-  })
-
-  handle(channels.chipViewerReloadSnapshot, async (_event, value) => {
-    const input = record(value)
-    const step = input.step === undefined ? undefined : stepName(input.step)
-    await service.reloadSnapshot({
-      workspacePath: await authorizedRoot(input.workspacePath),
-      step,
-    })
-  })
 }

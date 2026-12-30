@@ -1,10 +1,6 @@
 <template>
-  <header class="flow-header" :class="{ 'is-minimal': minimalToolbar }">
-    <h2 v-if="!minimalToolbar">
-      <i class="ri-node-tree" aria-hidden="true" /> {{ t('flowWorkbenchTitle') }}
-    </h2>
-    <label
-      ><span v-if="!minimalToolbar">{{ t('flowZoom') }}</span>
+  <header class="flow-header is-minimal">
+    <label>
       <input
         type="range"
         :value="zoom"
@@ -41,8 +37,6 @@
     >
       +
     </button>
-    <FlowRunControl v-if="!minimalToolbar" />
-    <ReplayControl v-if="!minimalToolbar" />
     <button
       type="button"
       class="flow-fit"
@@ -52,44 +46,18 @@
     >
       <i class="ri-aspect-ratio-line" aria-hidden="true" />
     </button>
-    <button
-      v-if="!minimalToolbar"
-      class="flow-tool"
-      type="button"
-      @click="openStepConfigDialog()"
-    >
-      {{ t('flowConfig') }}
-    </button>
-    <button
-      v-if="!minimalToolbar"
-      class="flow-tool"
-      type="button"
-      :aria-pressed="Boolean(liveLogOpen)"
-      @click="$emit('toggle-log')"
-    >
-      {{ t('flowLiveLog') }}
-    </button>
   </header>
 </template>
 
 <script setup lang="ts">
 import { useI18n } from '@/i18n'
-import { openStepConfigDialog } from '@/composables/stepConfigDialogState'
-import FlowRunControl from '@/components/workbench/FlowRunControl.vue'
-import ReplayControl from '@/components/workbench/ReplayControl.vue'
-
 import { FLOW_ZOOM } from './useCenteredFlowViewport'
 
-withDefaults(
-  defineProps<{
-    zoom: number
-    minimumZoom: number
-    liveLogOpen?: boolean
-    minimalToolbar?: boolean
-  }>(),
-  { minimalToolbar: false },
-)
-defineEmits<{ zoom: [value: number]; fit: []; 'toggle-log': [] }>()
+defineProps<{
+  zoom: number
+  minimumZoom: number
+}>()
+defineEmits<{ zoom: [value: number]; fit: [] }>()
 const { t } = useI18n()
 </script>
 
@@ -111,10 +79,7 @@ const { t } = useI18n()
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  border-bottom: 1px solid var(--border-color);
-  padding: 5px 9px;
   min-height: 33px;
 }
 .flow-header.is-minimal {
@@ -129,14 +94,6 @@ const { t } = useI18n()
   border-radius: 8px;
   background: var(--bg-secondary);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
-}
-h2 {
-  font-size: 12px;
-  margin: 0;
-  color: var(--text-primary);
-}
-h2 i {
-  color: var(--accent-color);
 }
 label {
   display: flex;
@@ -163,12 +120,5 @@ input[type='range'] {
   padding-inline: 5px;
   white-space: nowrap;
   cursor: pointer;
-}
-.flow-tool[aria-pressed='true'] {
-  color: var(--accent-color);
-  border-color: var(--accent-color);
-}
-.flow-header h2 {
-  flex: 1;
 }
 </style>

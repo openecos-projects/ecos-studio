@@ -10,7 +10,7 @@
  */
 
 /** One ECC step's directory vocabulary across naming eras. */
-export interface EccStepDirectoryRow {
+interface EccStepDirectoryRow {
   /** The step name ECC persists in `home/flow.json` after the rename (`cts`). */
   readonly persisted: string
   /** The EDA tool the step runs on (`ecc` in `cts_ecc`). */
@@ -229,26 +229,6 @@ function directoryRow(step: string): { stage: string; row: EccStepDirectoryRow }
 }
 
 /**
- * Whether *step* names a step of the shared ECC catalog, under either
- * spelling. Steps outside it (`Floorplan`, `lec@synthesis`, dynamic ids) have
- * no pinned directory vocabulary; callers keep their own fallback for them.
- */
-export function isEccFlowStepName(step: string): boolean {
-  return ROW_BY_NAME.has(normalizeName(step))
-}
-
-/** The unindexed step-directory stem (`placement_dreamplace`). */
-export function eccStepDirectoryBase(step: string): string {
-  return directoryRow(step).row.base
-}
-
-/** The pre-rename stem (`place_dreamplace`); equals the base when it never moved. */
-export function eccStepLegacyDirectory(step: string): string {
-  const { row } = directoryRow(step)
-  return row.legacy[0] ?? row.base
-}
-
-/**
  * The canonical full-flow directory (`06_placement_dreamplace`): the base
  * prefixed with the step's rtl2gds chain position when it has one.
  */
@@ -305,34 +285,6 @@ export function resolveEccStepDirectory(
     return persistedSpelling ? row.base : (row.legacy[0] ?? row.base)
   }
   return eccStepDirectoryCanonical(step)
-}
-
-/**
- * The step name the ledger persists for a step (`cts`), mirroring the Python
- * owner's `StepDirectoryLayout.step_name`: ECC names per-step files after it
- * (`feature/cts.step.json`, `output/<design>_harden.gds`), and a pre-rename
- * tree kept the RPC-era spelling in those names (`CTS.step.json`,
- * `<design>_Harden.gds`).
- */
-export function resolveEccStepName(
-  step: string,
-  flowSteps?: readonly EccFlowStepDirectoryRecord[] | null,
-): string {
-  const found = ROW_BY_NAME.get(normalizeName(step))
-  const stage = found?.stage ?? step
-  const persisted = found?.row.persisted ?? step
-  const records = flowSteps ?? []
-  for (let index = records.length - 1; index >= 0; index -= 1) {
-    const record = records[index]
-    if (record && recordMatchesRow(record, stage, found?.row ?? { persisted })) {
-      return typeof record.name === 'string' && record.name !== ''
-        ? record.name
-        : persisted
-    }
-  }
-  if (records.length && records.some((record) => recordedDirectory(record)))
-    return persisted
-  return step
 }
 
 /** The `analysis` artifact trio of one step under its resolved directory. */

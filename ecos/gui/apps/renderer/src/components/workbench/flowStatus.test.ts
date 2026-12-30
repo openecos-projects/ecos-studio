@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   flowNodeStatus,
-  flowStatusSummary,
   formatPeakMemory,
   formatRuntime,
   initialSelectedNodeId,
@@ -28,7 +27,7 @@ describe('flow status presentation', () => {
     expect(flowNodeStatus('Unstart')).toBe('queued')
   })
 
-  it('summarizes every visible node without dropping compact states', () => {
+  it('selects the running node among mixed step states', () => {
     const nodes: FlowStatusNode[] = [
       { id: 'a', label: 'A', status: 'succeeded', runtime: '', peakMemoryMb: null },
       { id: 'w', label: 'W', status: 'warning', runtime: '', peakMemoryMb: null },
@@ -45,15 +44,6 @@ describe('flow status presentation', () => {
       { id: 'e', label: 'E', status: 'skipped', runtime: '', peakMemoryMb: null },
     ]
 
-    expect(flowStatusSummary(nodes)).toEqual({
-      queued: 1,
-      running: 1,
-      succeeded: 1,
-      warning: 1,
-      failed: 1,
-      cancelled: 1,
-      skipped: 1,
-    })
     expect(initialSelectedNodeId(nodes)).toBe('b')
     expect(runningFlowNodeId(nodes)).toBe('b')
     expect(runningFlowNodeId([{ ...nodes[0]!, status: 'succeeded' }])).toBeNull()

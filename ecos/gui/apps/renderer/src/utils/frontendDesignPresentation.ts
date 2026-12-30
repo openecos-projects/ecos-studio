@@ -87,24 +87,6 @@ export function genericRtlConfigItems(config: ConfigData, workspaceName?: string
   ]
 }
 
-export const genericRtlGuideItems = [
-  {
-    icon: 'ri-code-box-line',
-    title: 'Design sources',
-    text: 'Open Src to inspect and edit the selected RTL files.',
-  },
-  {
-    icon: 'ri-flow-chart',
-    title: 'RTL checks',
-    text: 'Run Prepare, RTL Review, Elaboration, and Lint to check the design.',
-  },
-  {
-    icon: 'ri-bug-line',
-    title: 'Diagnostics',
-    text: 'Use Problems and the Review/Lint results to locate issues, then rerun the affected steps.',
-  },
-]
-
 export interface FrontendDifftest {
   enabled?: boolean
   status?: string

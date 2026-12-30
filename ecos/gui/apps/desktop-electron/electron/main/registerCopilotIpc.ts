@@ -10,7 +10,6 @@ import type { CopilotCaller, CopilotService } from '../services/copilot/copilotS
 export type CopilotIpcService = Pick<
   CopilotService,
   | 'applyMacroProposal'
-  | 'applyWorkspaceRtlPatch'
   | 'runWorkspaceFastcheck'
   | 'applyRtlProposal'
   | 'runFastcheck'
@@ -27,7 +26,6 @@ export type CopilotIpcService = Pick<
   | 'createThread'
   | 'selectThread'
   | 'deleteThread'
-  | 'confirmProposal'
   | 'confirmProjectConfigProposal'
   | 'confirmTuningLaunchProposal'
   | 'dismissProposal'
@@ -250,17 +248,6 @@ export function registerCopilotIpc(
   handle: (channel: string, handler: Handler) => void,
   service: CopilotIpcService,
 ): void {
-  handle(channels.workspaceApplyRtlPatch, (event, value) => {
-    const r = record(value, ['projectRoot', 'relativePath', 'content', 'baseSha256'])
-    const baseSha256 = text(r.baseSha256, 64)
-    if (!/^[a-f0-9]{64}$/i.test(baseSha256)) return invalid()
-    return service.applyWorkspaceRtlPatch(caller(event), {
-      projectRoot: text(r.projectRoot, 4096),
-      relativePath: text(r.relativePath, 4096),
-      content: text(r.content, 2 ** 21, true),
-      baseSha256,
-    })
-  })
   handle(channels.workspaceRunFastcheck, (event, value) => {
     const r = record(value, ['projectRoot', 'files', 'top', 'overrides'])
     if (
@@ -390,9 +377,6 @@ export function registerCopilotIpc(
   )
   handle(channels.copilotDeleteThread, (event, value) =>
     service.deleteThread(caller(event), text(value, 64)),
-  )
-  handle(channels.copilotConfirmProposal, (event, value) =>
-    service.confirmProposal(caller(event), text(value, 64)),
   )
   handle(channels.copilotConfirmProjectConfigProposal, (event, value) =>
     service.confirmProjectConfigProposal(caller(event), text(value, 64)),

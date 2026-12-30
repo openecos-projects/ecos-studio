@@ -11,7 +11,7 @@ import {
 } from '../../../../../../../packages/shared/src/contracts/qualityAnalysis/fixture.testData'
 import { useI18n } from '@/i18n'
 import QualityPanel from './QualityPanel.vue'
-import { formatValue, slackPs } from './qualityLabels'
+import { formatValue } from './qualityLabels'
 import { desktopQualitySource } from './qualitySource'
 import { checklistProbe } from '@/components/layoutProbe'
 import { StepEnum } from '@/api/type'
@@ -442,6 +442,4 @@ it('distinguishes tiny negative slack, signed zero, unavailable values and measu
   expect(formatValue(null, 'ns')).toBe('—')
   expect(formatValue(-0, 'ns')).toBe('-0 ns')
   expect(formatValue(0, 'ns')).toBe('0 ns')
-  expect(slackPs(-1e-9)).toBe('-0.000001 ps')
-  expect(slackPs(null)).toBe('—')
 })
