@@ -90,6 +90,7 @@ type InvalidationListener = (
 ) => void
 
 export class BackendProjectComparisonService {
+  private readonly selections = new Map<number, symbol>()
   private readonly contextsByWindow = new Map<number, ProjectComparisonContext>()
   private readonly listeners = new Set<InvalidationListener>()
   private readonly execution: ProjectExecutionOverlay
@@ -107,6 +108,12 @@ export class BackendProjectComparisonService {
     windowId: number,
     request: { projectRootLocator: string },
   ): Promise<BackendProjectComparisonSelectResult> {
+    const selection = Symbol()
+    this.selections.set(windowId, selection)
+    const assertCurrent = () => {
+      if (this.selections.get(windowId) !== selection)
+        throw new Error('Project selection superseded.')
+    }
     const previous = this.contextsByWindow.get(windowId)
     if (previous) {
       this.contextsByWindow.delete(windowId)
@@ -119,6 +126,7 @@ export class BackendProjectComparisonService {
       const projectRoot = this.reader.resolveProjectRoot
         ? await this.reader.resolveProjectRoot(request.projectRootLocator)
         : await realpath(request.projectRootLocator)
+      assertCurrent()
       let context: ProjectComparisonContext | null = null
       let manifestChangedBeforeRead = false
       let watcherIssue: ReadIssue | null = null
@@ -142,9 +150,11 @@ export class BackendProjectComparisonService {
       }
       let manifest: ProjectManifest
       do {
+        assertCurrent()
         manifestChangedBeforeRead = false
         manifest = await this.readManifest(projectRoot)
       } while (manifestChangedBeforeRead)
+      assertCurrent()
       context = {
         qualityReads: new AbortController(),
         id: randomUUID(),
@@ -171,6 +181,7 @@ export class BackendProjectComparisonService {
       } catch {
         context.watcherIssue = autoRefreshIssue()
       }
+      assertCurrent()
       this.contextsByWindow.set(windowId, context)
       this.execution.register(windowId, context.id)
       return {
@@ -181,6 +192,8 @@ export class BackendProjectComparisonService {
     } catch (error) {
       await watcher?.close()
       return failure('invalid-project', error)
+    } finally {
+      if (this.selections.get(windowId) === selection) this.selections.delete(windowId)
     }
   }
 
@@ -303,6 +316,7 @@ export class BackendProjectComparisonService {
   }
 
   disposeWindow(windowId: number): void {
+    this.selections.delete(windowId)
     const context = this.contextsByWindow.get(windowId)
     this.contextsByWindow.delete(windowId)
     if (context) {
@@ -660,7 +674,9 @@ export class BackendProjectComparisonService {
         coalescedRequests: context.coalescedRequests,
         eventLoopDelayMs: roundMs(await eventLoopDelay),
         fileCount: readFileCount,
-        ipcPayloadBytes: Buffer.byteLength(JSON.stringify(result)),
+        ...(process.env.ECOS_ELECTRON_LOG_LEVEL?.trim().toLowerCase() === 'debug' && {
+          ipcPayloadBytes: Buffer.byteLength(JSON.stringify(result)),
+        }),
         readBytes,
         readMs: roundMs(readMs),
         totalMs: roundMs(performance.now() - startedAt),

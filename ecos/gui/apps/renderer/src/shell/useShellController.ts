@@ -84,7 +84,11 @@ export function useShellController(options: {
     )
     const [history, contexts] = await Promise.all([
       loadProjectHistory().catch(() => []),
-      Promise.all([...workspacePaths].map(resolveProjectRouteContextForWorkspace)),
+      Promise.all(
+        [...workspacePaths].map((path) =>
+          resolveProjectRouteContextForWorkspace(path).catch(() => null),
+        ),
+      ),
     ])
     if (revision !== storageRevision) return
     knownProjectRoots.value = [
@@ -99,7 +103,9 @@ export function useShellController(options: {
 
   function openProjectInHub(projectRoot: string): void {
     storageOpen.value = false
-    void router.push({ path: '/projects', query: { projectRoot } })
+    void router
+      .push({ path: '/projects', query: { projectRoot } })
+      .catch((error) => console.warn('Failed to open Projects:', error))
   }
 
   const flowSteps = computed(() => {
@@ -128,7 +134,10 @@ export function useShellController(options: {
 
   async function openActiveWorkspace(): Promise<void> {
     const project = currentProject.value
-    if (project) await openWorkspace(project)
+    if (project)
+      await openWorkspace(project).catch((error) =>
+        console.warn('Failed to open active workspace:', error),
+      )
   }
 
   async function openWorkspaceProjectHub(): Promise<void> {
@@ -179,12 +188,16 @@ export function useShellController(options: {
     storage: actions.openStorage,
   } satisfies Record<Exclude<StaticCommandId, ThemePresetId>, () => unknown>
 
-  function selectCommand({ action }: PaletteCommand): void {
+  async function selectCommand({ action }: PaletteCommand): Promise<void> {
     closeOverlay()
-    if (action.id === 'recent') void openWorkspace(action.project)
-    else if (action.id === 'workbench') void openWorkbench(action)
-    else if (isThemePresetId(action.id)) theme.setThemePreset(action.id)
-    else void handlers[action.id]()
+    try {
+      if (action.id === 'recent') await openWorkspace(action.project)
+      else if (action.id === 'workbench') await openWorkbench(action)
+      else if (isThemePresetId(action.id)) theme.setThemePreset(action.id)
+      else await handlers[action.id]()
+    } catch (error) {
+      console.warn('Shell command failed:', action.id, error)
+    }
   }
 
   function handleKeydown(event: KeyboardEvent): void {

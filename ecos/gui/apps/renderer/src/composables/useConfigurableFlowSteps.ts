@@ -1,9 +1,5 @@
-import { computed, onMounted, ref, type Ref } from 'vue'
-import {
-  buildWorkspaceKnobIndex,
-  workspaceParameterCatalogEntries,
-  type WorkspaceParameterCatalogEntry,
-} from '@ecos-studio/shared'
+import { computed, onMounted, ref, shallowRef, type Ref } from 'vue'
+import { loadWorkspaceParameterCatalog } from '@/api/workspaceParameterCatalog'
 import {
   catalogAppliesToFlowStep,
   formatStepToolName,
@@ -11,17 +7,16 @@ import {
   StepEnum,
 } from '@/api/type'
 import { runtimeConfigurationStep } from '@/components/step-config/stepConfigSession'
-import { getDesktopApi } from '@/platform/desktop'
 import { hasDedicatedWorkspaceEditor } from '@/utils/stepConfigParameterVisibility'
 import { configurableFlowStep } from './stepConfigDialogState'
 import type { BackendFlowStage } from './useBackendFlowStages'
 
 export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]>>) {
-  const catalog = ref<WorkspaceParameterCatalogEntry[] | null>(null)
-  const parameterCatalog = computed(() => catalog.value ?? [])
-  const knobToParamIndex = computed(() => buildWorkspaceKnobIndex(parameterCatalog.value))
+  const catalog = shallowRef<Awaited<ReturnType<typeof loadWorkspaceParameterCatalog>>>()
+  const parameterCatalog = computed(() => catalog.value?.entries ?? [])
+  const knobToParamIndex = computed(() => catalog.value?.knobToParamIndex ?? {})
   const catalogError = ref<string | null>(null)
-  const catalogLoading = computed(() => catalog.value === null)
+  const catalogLoading = ref(true)
   const configurableSteps = computed(() => {
     const seen = new Set<StepEnum>()
     return stages.value.flatMap((stage, index) => {
@@ -61,13 +56,11 @@ export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]
 
   onMounted(async () => {
     try {
-      const model = await getDesktopApi().workspaceCreationModel.get()
-      catalog.value = workspaceParameterCatalogEntries(model.discovery).filter(
-        (entry) => typeof entry.id === 'string',
-      )
+      catalog.value = await loadWorkspaceParameterCatalog()
     } catch (cause) {
       catalogError.value = cause instanceof Error ? cause.message : String(cause)
-      catalog.value = []
+    } finally {
+      catalogLoading.value = false
     }
   })
 

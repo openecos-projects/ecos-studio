@@ -610,35 +610,43 @@ export const useCopilotStore = defineStore('copilot', () => {
     }
   }
 
+  const pendingProposalActions = new Set<string>()
+  async function runProposalAction(key: string, action: () => Promise<void>) {
+    if (pendingProposalActions.has(key)) return
+    const source = workspace
+    pendingProposalActions.add(key)
+    try {
+      await action()
+    } catch (cause) {
+      if (source === workspace) error.value = errorMessage(cause)
+    } finally {
+      pendingProposalActions.delete(key)
+    }
+  }
+
   async function applyRtlProposal(p: CopilotRtlDiffProposal) {
     const api = getOptionalDesktopApi()?.copilot
     if (!api || p.status !== 'pending') return
-    try {
+    await runProposalAction(`rtl:${p.id}`, async () => {
       const result = await api.applyRtlProposal(p.id)
       p.status = result.ok ? 'applied' : 'conflict'
       if (!result.ok) p.conflictMessage = result.message
-    } catch (cause) {
-      error.value = errorMessage(cause)
-    }
+    })
   }
   async function runFastcheck(p: CopilotRtlDiffProposal) {
     const api = getOptionalDesktopApi()?.copilot
     if (!api) return
-    try {
+    await runProposalAction(`fastcheck:${p.id}`, async () => {
       p.fastcheck = await api.runFastcheck(p.id)
-    } catch (cause) {
-      error.value = errorMessage(cause)
-    }
+    })
   }
   async function applyMacroProposal(p: CopilotMacroPlacementProposal) {
     const api = getOptionalDesktopApi()?.copilot
     if (!api || p.status !== 'pending' || p.validation.blockingCount) return
-    try {
+    await runProposalAction(`macro:${p.id}`, async () => {
       await api.applyMacroProposal(p.id)
       p.status = 'applied'
-    } catch (cause) {
-      error.value = errorMessage(cause)
-    }
+    })
   }
   async function confirmAdoptCandidate(
     candidate: CopilotCandidateCard,

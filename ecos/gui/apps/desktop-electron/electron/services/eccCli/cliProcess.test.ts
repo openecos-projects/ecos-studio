@@ -51,6 +51,24 @@ describe('EccCliProcess', () => {
     },
   )
 
+  it.runIf(process.platform === 'linux')(
+    'starts a timeout-only CLI in its own process group',
+    async () => {
+      const cli = new EccCliProcess({
+        resolveLaunch: () => ({
+          command: process.execPath,
+          args: [
+            '-e',
+            `const stat = require('node:fs').readFileSync('/proc/self/stat','utf8'); console.log(process.pid, stat.split(' ')[4])`,
+          ],
+        }),
+      })
+      const result = await cli.run([], { timeoutMs: 5000 })
+      const [pid, group] = result.stdout.trim().split(' ')
+      expect(group).toBe(pid)
+    },
+  )
+
   it('times out a read process that ignores SIGTERM', async () => {
     const cli = new EccCliProcess({
       resolveLaunch: () => ({

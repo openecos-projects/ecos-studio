@@ -18,11 +18,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import type { WorkspaceConfig } from '@/types'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
 import FrontendProjectWizard from './FrontendProjectWizard.vue'
-import NewProjectWizard from './NewProjectWizard.vue'
+
+const NewProjectWizard = defineAsyncComponent(() => import('./NewProjectWizard.vue'))
 
 const props = defineProps<{
   initialConfig?: WorkspaceWizardInitialConfig

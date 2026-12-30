@@ -126,7 +126,16 @@ export function useProjectHub(options: {
     byRoot.value = { ...byRoot.value, [root]: meta }
   }
 
-  async function loadMeta(root: string) {
+  const pendingMeta = new Map<string, Promise<void>>()
+  function loadMeta(root: string) {
+    const pending = pendingMeta.get(root)
+    if (pending) return pending
+    const request = readMeta(root).finally(() => pendingMeta.delete(root))
+    pendingMeta.set(root, request)
+    return request
+  }
+
+  async function readMeta(root: string) {
     const previous = byRoot.value[root]
     const meta = await studioMetaApi.read(root)
     if (

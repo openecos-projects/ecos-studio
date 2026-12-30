@@ -446,7 +446,10 @@ async function readStepLogTail(
     }
     const bytes = buffer.subarray(start, length)
     if (bytes.includes(0)) throw new Error('Workspace step log must be UTF-8 text')
-    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    // A live writer may still be appending the final UTF-8 sequence.
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes, {
+      stream: true,
+    })
     return { found: true, fileName, content, truncated: offset > 0 }
   } finally {
     await handle.close()
@@ -579,7 +582,7 @@ export class StudioSourcesService implements StudioSourcesApi {
             mtimeMs: saved.mtimeMs,
           }
         } finally {
-          if (!renamed) await unlink(temporary)
+          if (!renamed) await unlink(temporary).catch(() => undefined)
         }
       },
     )

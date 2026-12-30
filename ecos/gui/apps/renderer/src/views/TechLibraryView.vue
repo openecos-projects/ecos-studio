@@ -241,10 +241,13 @@ function setSection(section: TechSection): void {
   selected.value = null
 }
 
+let loadGeneration = 0
 async function loadTech(): Promise<void> {
+  const generation = ++loadGeneration
   const projectPath = currentProject.value?.path
   if (!projectPath) {
     techData.value = null
+    isLoading.value = false
     error.value = 'Open a workspace to inspect its Tech Library.'
     return
   }
@@ -253,13 +256,17 @@ async function loadTech(): Promise<void> {
   error.value = ''
   try {
     const index = await getWorkspaceResourceIndexApi()
-    techData.value = await loadTechLibrary(index, { projectPath })
+    if (generation !== loadGeneration) return
+    const data = await loadTechLibrary(index, { projectPath })
+    if (generation !== loadGeneration) return
+    techData.value = data
     selectFirstVisibleRow()
   } catch (err) {
+    if (generation !== loadGeneration) return
     techData.value = null
     error.value = err instanceof Error ? err.message : String(err)
   } finally {
-    isLoading.value = false
+    if (generation === loadGeneration) isLoading.value = false
   }
 }
 

@@ -211,6 +211,8 @@ export class EccCliRuntimeService {
   private readonly projectionListeners = new Set<(generation: number) => void>()
   private readonly releasedListeners = new Set<(workspaceHandle: string) => void>()
   private catalog: Record<string, unknown> | null = null
+  private catalogRequest?: Promise<Record<string, unknown>>
+  private readonly opening = new Map<string, Promise<EccWorkspaceOpenResult>>()
   private contractCheck: Promise<void> | null = null
   private contractRuntimeId = 'ecc-cli-contract-1'
   private supportsWorkspaceExecution = false
@@ -503,6 +505,13 @@ export class EccCliRuntimeService {
   async describeWorkspaceSpec(): Promise<Record<string, unknown>> {
     await this.ensureContract()
     if (this.catalog) return this.catalog
+    this.catalogRequest ??= this.loadCatalog().finally(() => {
+      this.catalogRequest = undefined
+    })
+    return this.catalogRequest
+  }
+
+  private async loadCatalog(): Promise<Record<string, unknown>> {
     const [parameters, flows] = await Promise.all([
       this.cli.run(['param', 'list', '--all', '--plain']),
       this.cli.run(['flow', 'list', '--plain']),
@@ -784,6 +793,21 @@ export class EccCliRuntimeService {
       if (!legacyWorkspace || (error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw error
     }
+    const pending = this.opening.get(directory)
+    if (pending) return { ...(await pending), reused: true }
+    const opening = this.openCanonicalWorkspace(directory, legacyWorkspace)
+    this.opening.set(directory, opening)
+    try {
+      return await opening
+    } finally {
+      this.opening.delete(directory)
+    }
+  }
+
+  private async openCanonicalWorkspace(
+    directory: string,
+    legacyWorkspace: Awaited<ReturnType<typeof findLegacyWorkspaceReference>>,
+  ): Promise<EccWorkspaceOpenResult> {
     const existingHandle = this.handleByDirectory.get(directory)
     if (existingHandle)
       return { ...(await this.workspaceSession(existingHandle)), reused: true }
@@ -1833,7 +1857,12 @@ export class EccCliRuntimeService {
       return true
     }
     for (const projectRoot of this.knownProjectRoots) {
-      const manifest = await this.loadProjectManifest(projectRoot)
+      const manifest = await this.loadProjectManifest(projectRoot).catch((error) => {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') return null
+        throw error
+      })
+      if (!manifest) continue
       if (
         Object.values(manifest.runtime_processes ?? {}).some(
           (entry) => runtimeResourceId(entry.runtime_id) === resourceId,
@@ -2005,6 +2034,7 @@ export class EccCliRuntimeService {
         error instanceof Error ? error.message : String(error),
       )
     }
+    if (isTerminal(tracked.operation.state)) return { ...tracked.operation }
     const watcher = this.watchOperation(tracked)
     tracked.watcher = watcher
     tracked.poller = this.pollOperation(tracked)
@@ -2076,8 +2106,13 @@ export class EccCliRuntimeService {
   }
 
   private pollOperation(tracked: TrackedOperation): ReturnType<typeof setInterval> {
+    let inspecting = false
     const poller = setInterval(() => {
-      void this.inspectTrackedProcess(tracked)
+      if (inspecting) return
+      inspecting = true
+      void this.inspectTrackedProcess(tracked).finally(() => {
+        inspecting = false
+      })
     }, PROCESS_POLL_MS)
     poller.unref?.()
     return poller
@@ -2258,7 +2293,11 @@ export class EccCliRuntimeService {
     if (tracked.poller) clearInterval(tracked.poller)
     tracked.poller = null
     this.outcomes.unshift({ ...tracked.operation })
-    this.outcomes.splice(64)
+    for (const expired of this.outcomes.splice(64)) {
+      const entry = this.operations.get(expired.operationId)
+      if (entry && isTerminal(entry.operation.state))
+        this.operations.delete(expired.operationId)
+    }
     for (const resolveWait of tracked.waiters.splice(0))
       resolveWait({ ...tracked.operation })
     await this.refreshSessionRevision(tracked.session).catch(() => undefined)

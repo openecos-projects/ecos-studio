@@ -49,7 +49,12 @@ export function useChecklistEvidence() {
   }
 
   async function toggleFinding(findingId: string): Promise<void> {
-    if (expandedFindingId.value === findingId) {
+    const previous = expandedFindingId.value
+    if (previous && states.value[previous]?.status === 'loading') {
+      requestVersion++
+      delete states.value[previous]
+    }
+    if (previous === findingId) {
       expandedFindingId.value = null
       return
     }

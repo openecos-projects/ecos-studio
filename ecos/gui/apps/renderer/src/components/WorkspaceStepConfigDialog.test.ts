@@ -2,6 +2,7 @@
 
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, inject, ref, watch } from 'vue'
+import { invalidateWorkspaceParameterDisplayIndex } from '@/api/workspaceParameterCatalog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const testState = vi.hoisted(() => ({
@@ -219,6 +220,7 @@ import WorkspaceStepConfigDialog from './WorkspaceStepConfigDialog.vue'
 
 describe('WorkspaceStepConfigDialog', () => {
   beforeEach(() => {
+    invalidateWorkspaceParameterDisplayIndex()
     testState.flowState = 'not-started'
     testState.flowProjectionAvailable = undefined
     testState.initialLearningRate = null

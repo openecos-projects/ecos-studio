@@ -9,6 +9,7 @@ import {
   buildAutopilotDecisionCopilotPrompt,
   DEFAULT_AUTOPILOT_RTL_POLICY,
 } from '@ecos/ai-core/autopilot'
+import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 import { useCopilotStore } from '@/stores/copilotStore'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -35,6 +36,7 @@ vi.mock('@/composables/useWorkspace', () => ({
 }))
 afterEach(() => {
   activeEntry.value = undefined
+  invalidateProjectDiscovery()
   delete window.ecosDesktop
   readFlow.mockReset()
   vi.clearAllMocks()

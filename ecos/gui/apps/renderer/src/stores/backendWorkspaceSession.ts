@@ -4,7 +4,7 @@ import type {
   WorkspaceOverviewCore,
 } from '@ecos-studio/shared'
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { getDesktopApi } from '@/platform/desktop'
 import { registerRuntimeStepRenderTask } from '@/composables/runtimeStepRenderSync'
 
@@ -81,6 +81,9 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
           commit(await getDesktopApi().backendWorkspace.refreshOverview(), sequence)
         } catch {
           // Keep the last committed overview during transient background poll errors.
+          if (sequence === requestSequence && projection.value.status === 'refreshing') {
+            projection.value = { data: committed, status: 'ready' }
+          }
         }
       })().finally(() => {
         if (inFlightSilentRefresh === task) inFlightSilentRefresh = null
@@ -110,6 +113,7 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
     const workspaceKey = normalizeWorkspaceKey(path)
     if (workspaceKey !== workspacePath.value) {
       requestSequence += 1
+      inFlightSilentRefresh = null
       workspacePath.value = workspaceKey
       workspaceContextId.value = null
       generation.value = -1
@@ -138,6 +142,11 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
 
   function clear(): void {
     requestSequence += 1
+    inFlightSilentRefresh = null
+    unsubscribe?.()
+    unsubscribe = null
+    unregisterRenderTask?.()
+    unregisterRenderTask = null
     workspacePath.value = null
     workspaceContextId.value = null
     generation.value = -1
@@ -145,12 +154,9 @@ export const useBackendWorkspaceSession = defineStore('backendWorkspaceSession',
   }
 
   function dispose(): void {
-    unsubscribe?.()
-    unsubscribe = null
-    unregisterRenderTask?.()
-    unregisterRenderTask = null
     clear()
   }
+  onScopeDispose(dispose)
 
   function clearWorkspace(workspacePath: string): void {
     committedByWorkspace.delete(normalizeWorkspaceKey(workspacePath) ?? '')

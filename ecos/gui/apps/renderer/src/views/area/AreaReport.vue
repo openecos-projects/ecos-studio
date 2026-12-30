@@ -114,8 +114,8 @@ const waterfall = computed(() => {
     return {
       label,
       amount,
-      start: pct(start / w.totalDieAreaUm2),
-      size: pct(amount / w.totalDieAreaUm2),
+      start: pct(w.totalDieAreaUm2 > 0 ? start / w.totalDieAreaUm2 : 0),
+      size: pct(w.totalDieAreaUm2 > 0 ? amount / w.totalDieAreaUm2 : 0),
     }
   })
 })

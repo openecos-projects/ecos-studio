@@ -7,6 +7,7 @@ import type { ImportedPdk } from '../types'
 
 const importedPdks = ref<ImportedPdk[]>([])
 const isLoaded = ref(false)
+let loading: Promise<void> | undefined
 const pdkNameDialogVisible = ref(false)
 const pdkNameDraft = ref('')
 let resolvePdkName: ((name: string | null) => void) | null = null
@@ -81,8 +82,16 @@ export function usePdkManager() {
   const { showToast } = useWorkspace()
   const { t } = useI18n()
 
-  const loadPdks = async (force = false): Promise<void> => {
-    if (isLoaded.value && !force) return
+  const loadPdks = (force = false): Promise<void> => {
+    if (loading) return loading
+    if (isLoaded.value && !force) return Promise.resolve()
+    loading = readInventory().finally(() => {
+      loading = undefined
+    })
+    return loading
+  }
+
+  async function readInventory(): Promise<void> {
     try {
       const desktopApi = getDesktopApi()
       importedPdks.value = (await desktopApi.pdkInventory.list())
@@ -94,6 +103,12 @@ export function usePdkManager() {
     }
   }
 
+  async function reloadAfterMutation() {
+    // A read started before import/remove/locate may still see the old inventory.
+    if (loading) await loading
+    await loadPdks(true)
+  }
+
   const importPdk = async (): Promise<ImportedPdk | null> => {
     try {
       const desktopApi = getDesktopApi()
@@ -102,7 +117,7 @@ export function usePdkManager() {
       })
       if (!path) return null
       const linked = await importPath(path)
-      await loadPdks(true)
+      await reloadAfterMutation()
       if (linked.readiness === 'invalid' || linked.readiness === 'missing') {
         showToast({
           severity: 'error',
@@ -139,7 +154,7 @@ export function usePdkManager() {
   const importPdkByPath = async (path: string): Promise<ImportedPdk | null> => {
     try {
       const imported = await importPath(path)
-      await loadPdks(true)
+      await reloadAfterMutation()
       return imported
     } catch (error) {
       if (error === pdkImportCancelled) return null
@@ -158,7 +173,7 @@ export function usePdkManager() {
   const removePdk = async (installationId: string): Promise<void> => {
     const desktopApi = getDesktopApi()
     await desktopApi.pdkInventory.remove(installationId)
-    await loadPdks(true)
+    await reloadAfterMutation()
   }
 
   const locatePdk = async (installationId: string): Promise<void> => {
@@ -166,7 +181,7 @@ export function usePdkManager() {
     const path = await desktopApi.dialog.pickDirectory({ title: 'Locate PDK Root' })
     if (!path) return
     await desktopApi.pdkInventory.locate({ installationId, root: path })
-    await loadPdks(true)
+    await reloadAfterMutation()
   }
 
   const validatePdk = async (_installationId?: string): Promise<void> => {

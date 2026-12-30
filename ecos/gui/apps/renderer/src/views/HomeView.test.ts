@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { computed, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type {
   DesignRuntimeEvent,
@@ -151,6 +152,7 @@ vi.mock('@/api/studioMeta', () => ({ studioMetaApi: { read: vi.fn(), update: vi.
 vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({
     backendRuntimeEvents: events,
+    backendRuntimeEventVersion: computed(() => events.value.length),
     currentProject,
     openProject,
     showToast,
@@ -233,6 +235,7 @@ vi.mock('@/composables/useChecklistEvidence', () => ({
 }))
 
 beforeEach(() => {
+  invalidateProjectDiscovery()
   resetSharedFlowLogWorkspaceState()
   vi.unstubAllGlobals()
   manifest.value = null
@@ -1773,7 +1776,7 @@ it.each(['Open in Sources', 'Fork Verification Branch'])(
   },
 )
 
-it.each(['before save', 'during save'])(
+it.each(['before save', 'during save', 'during save via contextBridge'])(
   'refreshes the clock preview when the SDC changes %s',
   async (when) => {
     managedProject()
@@ -1800,9 +1803,11 @@ it.each(['before save', 'during save'])(
       } else {
         writeSource.mockImplementationOnce(async () => {
           readSource.mockResolvedValue(changed)
-          throw Object.assign(new Error('File changed on disk since it was loaded'), {
+          const failure = {
+            message: 'File changed on disk since it was loaded',
             code: 'STUDIO_SOURCE_WRITE_CONFLICT',
-          })
+          }
+          throw when === 'during save' ? Object.assign(new Error(), failure) : failure
         })
       }
       await dialog

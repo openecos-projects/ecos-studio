@@ -76,6 +76,15 @@ it('keeps the active handle open and advances its revision across reset and refr
   expect(lifecycle.session.value.workspaceRevision).toBe(5)
   expect(mocks.close).not.toHaveBeenCalled()
 })
+it('does not release a reused handle owned outside Project Hub', async () => {
+  mocks.open.mockResolvedValueOnce({
+    workspaceHandle: 'borrowed',
+    workspaceRevision: 1,
+    reused: true,
+  })
+  await actions.resetProjectHubWorkspaceFlow('/target')
+  expect(mocks.close).not.toHaveBeenCalled()
+})
 it('releases temporary handles on command failure and invalid revisions', async () => {
   mocks.open.mockResolvedValueOnce({ workspaceHandle: 'temp', workspaceRevision: 1 })
   mocks.execute.mockRejectedValueOnce(Error('failed'))

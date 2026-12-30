@@ -64,6 +64,14 @@ beforeEach(() => {
   viewMocks.bridge.mockReset()
 })
 
+it('leaves the global resource change subscription owned by the store', async () => {
+  viewMocks.store.cleanup.mockClear()
+  const wrapper = mount(PluginToolsView, { global: { stubs: { StorageDrawer: true } } })
+  await flushPromises()
+  wrapper.unmount()
+  expect(viewMocks.store.cleanup).not.toHaveBeenCalled()
+})
+
 function pdkResource(overrides: Partial<ResourceItem>): ResourceItem {
   return {
     id: 'pdk:ics55',

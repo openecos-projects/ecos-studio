@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import ProjectQorScoreChart from './ProjectQorScoreChart.vue'
 import type { ProjectQorTrendPoint } from '@ecos-studio/shared'
 
@@ -66,6 +66,39 @@ function mountCrowdedChart(count = 50) {
 }
 
 describe('ProjectQorScoreChart', () => {
+  it('measures a viewport added after mount and detaches on empty or unmount', async () => {
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    let resize!: (entries: { contentRect: { width: number; height: number } }[]) => void
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: typeof resize) {
+          resize = callback
+        }
+        observe = observe
+        disconnect = disconnect
+      },
+    )
+    const wrapper = mountChart([])
+    try {
+      expect(observe).not.toHaveBeenCalled()
+      await wrapper.setProps({ trendPoints: TREND_POINTS })
+      expect(observe).toHaveBeenCalledWith(wrapper.get('.qor-chart-viewport').element)
+      resize([{ contentRect: { width: 960, height: 240 } }])
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('svg').attributes('viewBox')).toBe('0 0 400.00 100')
+      await wrapper.setProps({ trendPoints: [] })
+      expect(disconnect).toHaveBeenCalledOnce()
+      await wrapper.setProps({ trendPoints: TREND_POINTS })
+      expect(observe).toHaveBeenCalledTimes(2)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+    expect(disconnect).toHaveBeenCalledTimes(2)
+  })
+
   it('plots one lollipop per workspace', () => {
     expect(mountChart().findAll('.qor-lollipop')).toHaveLength(3)
   })

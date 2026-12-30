@@ -835,6 +835,7 @@ describe('ProjectManagementReadService', () => {
       )
     }
     const service = createReadService()
+    const load = vi.spyOn(service['projectManifestReader'], 'load')
 
     await expect(
       service.readStepAnalysisSummaries({
@@ -851,6 +852,7 @@ describe('ProjectManagementReadService', () => {
         ]),
       ),
     })
+    expect(load).toHaveBeenCalledOnce()
   })
 
   it('keeps valid current artifacts when another artifact is unavailable', async () => {

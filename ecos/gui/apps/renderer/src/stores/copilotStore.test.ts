@@ -42,6 +42,9 @@ function setup() {
     copilot: {
       getStatus: vi.fn(async () => structuredClone(status)),
       sendMessage: vi.fn(async () => ({ runId: `r${++calls}` })),
+      applyRtlProposal: vi.fn(),
+      applyMacroProposal: vi.fn(),
+      runFastcheck: vi.fn(),
       abort: vi.fn(),
       onEvent: vi.fn((callback) => {
         listener = callback
@@ -137,6 +140,29 @@ describe('Copilot renderer store', () => {
     store.disconnect()
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
+
+  it.each(['applyRtlProposal', 'applyMacroProposal', 'runFastcheck'] as const)(
+    'guards duplicate %s and ignores failures from the previous workspace',
+    async (method) => {
+      const { store, api } = setup()
+      store.setWorkspace('/a')
+      const proposal = {
+        id: 'p1',
+        status: 'pending',
+        validation: { blockingCount: 0 },
+      } as never
+      api.copilot[method].mockRejectedValue(Error('old workspace'))
+      const pending = store[method](proposal)
+      const duplicate = store[method](proposal)
+      store.setWorkspace('/b')
+      await Promise.all([pending, duplicate])
+      expect(api.copilot[method]).toHaveBeenCalledOnce()
+      expect(store.error).toBe('')
+      await store[method](proposal)
+      expect(api.copilot[method]).toHaveBeenCalledTimes(2)
+      expect(store.error).toBe('old workspace')
+    },
+  )
 
   it('opens the viewer and captures inside the active workspace', async () => {
     const { store, api } = setup()

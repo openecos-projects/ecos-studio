@@ -79,6 +79,22 @@ describe('GdsLayoutDialog', () => {
     })
   })
 
+  it('allows retry after the native picker rejects', async () => {
+    desktopMock.dialog.pickFiles.mockRejectedValueOnce(Error('picker unavailable'))
+    const wrapper = mount(GdsLayoutDialog, {
+      props: { visible: true, workspacePath: '', showToast: vi.fn() },
+      global: { stubs: { Dialog: { template: '<div><slot /></div>' } } },
+    })
+    const button = wrapper
+      .findAll('button')
+      .find((item) => item.text().includes('Choose GDS File'))!
+    await button.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('picker unavailable')
+    expect(button.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('disables quick-open Harden button when no Harden GDS exists yet', async () => {
     desktopMock.gdsViewer!.findStepGds.mockResolvedValue({
       gdsPath: null,

@@ -1,51 +1,59 @@
 import {
   buildWorkspaceDisplayKeyIndex,
+  buildWorkspaceKnobIndex,
   workspaceParameterCatalogEntries,
+  type WorkspaceCreationModel,
 } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
 
-/**
- * Renderer-side consumption of the ECC workspace parameter catalog. The
- * display-key index (display_key -> ECC spec key) drives the wizard's
- * display-key -> spec-key mapping in `backendWorkspaceOptions`. Results are
- * cached briefly: the catalog is static for a given ECC runtime version and
- * this loader may run on every workspace create/update.
- *
- * Degradation: returns null when the desktop bridge is unavailable, the
- * request fails, or the catalog carries no display_key fields (old ECC);
- * callers then fall back to the built-in mapping.
- */
-
 const CACHE_TTL_MS = 5 * 60 * 1000
 
-let cachedIndex: { index: Record<string, string>; at: number } | null = null
-let inflight: Promise<Record<string, string> | null> | null = null
-
-async function fetchDisplayKeyIndex(): Promise<Record<string, string> | null> {
-  try {
-    const model = await getDesktopApi().workspaceCreationModel.get({})
-    const index = buildWorkspaceDisplayKeyIndex(
-      workspaceParameterCatalogEntries(model?.discovery),
-    )
-    return Object.keys(index).length > 0 ? index : null
-  } catch {
-    return null
+function catalogFromModel(model: WorkspaceCreationModel) {
+  const entries = workspaceParameterCatalogEntries(model.discovery).filter(
+    (entry) => typeof entry.id === 'string',
+  )
+  return {
+    model,
+    entries,
+    displayKeyIndex: buildWorkspaceDisplayKeyIndex(entries),
+    knobToParamIndex: buildWorkspaceKnobIndex(entries),
   }
 }
 
+type Catalog = ReturnType<typeof catalogFromModel>
+let cached: { catalog: Catalog; at: number } | null = null
+let inflight: Promise<Catalog> | null = null
+
+export function invalidateWorkspaceParameterDisplayIndex(): void {
+  cached = null
+  inflight = null
+}
+
+// Only the context-free discovery request is shared. Wizard models depend on
+// their flow, PDK and project inputs and must not populate this cache.
+export async function loadWorkspaceParameterCatalog(options: { force?: boolean } = {}) {
+  if (inflight) return inflight
+  if (!options.force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.catalog
+  }
+  const request = getDesktopApi().workspaceCreationModel.get({}).then(catalogFromModel)
+  inflight = request
+  try {
+    const catalog = await request
+    if (inflight === request) cached = { catalog, at: Date.now() }
+    return catalog
+  } finally {
+    if (inflight === request) inflight = null
+  }
+}
 export async function loadWorkspaceParameterDisplayIndex(
   options: { force?: boolean } = {},
 ): Promise<Record<string, string> | null> {
-  if (!options.force && cachedIndex && Date.now() - cachedIndex.at < CACHE_TTL_MS) {
-    return cachedIndex.index
-  }
-  inflight ??= fetchDisplayKeyIndex().then((index) => {
-    if (index) cachedIndex = { index, at: Date.now() }
-    return index
-  })
   try {
-    return await inflight
-  } finally {
-    inflight = null
+    const { displayKeyIndex } = await loadWorkspaceParameterCatalog(options)
+    return Object.keys(displayKeyIndex).length ? displayKeyIndex : null
+  } catch {
+    // The wizard falls back to its built-in mapping on older or unavailable ECC.
+    return null
   }
 }

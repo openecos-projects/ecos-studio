@@ -3,6 +3,7 @@ import { effectScope, nextTick, ref } from 'vue'
 import type { LocationQuery } from 'vue-router'
 import { expect, it, vi } from 'vitest'
 import { buildProjectManagementProject } from '@/utils/projectManagement'
+import { studioMetaApi } from '@/api/studioMeta'
 import { useProjectHub } from './useProjectHub'
 
 vi.mock('@/api/studioMeta', () => ({
@@ -31,6 +32,8 @@ it('focuses the tab for the matched project and manages the parameter diff pair 
     }),
   )!
   try {
+    await Promise.all([hub.loadMeta('/design/gcd'), hub.loadMeta('/design/gcd')])
+    expect(studioMetaApi.read).toHaveBeenCalledTimes(1)
     expect(hub.tab.value).toBe('overview')
     expect(hub.paramDiffPair.value).toEqual({ a: 'ws_a', b: 'ws_b' })
 

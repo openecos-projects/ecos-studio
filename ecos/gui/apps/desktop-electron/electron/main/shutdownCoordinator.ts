@@ -15,7 +15,12 @@ import {
   type ShutdownBlockerSummary,
   type ShutdownScope,
 } from './shutdownBlockers'
+import { electronLogger } from '../services/logger'
 import { ShutdownAcceptedWork } from './shutdownAcceptedWork'
+
+export function logShutdownFailure(error: unknown): void {
+  electronLogger.warn('[shutdown] Shutdown request failed', error)
+}
 
 interface ShutdownCoordinatorOptions {
   approve(scope: ShutdownScope): void | Promise<void>
@@ -34,6 +39,7 @@ interface ShutdownCoordinatorOptions {
   promptInitial(blockers: ShutdownBlockerSummary): Promise<'wait' | 'cancel'>
   requestRendererCleanup(attemptId: string, windowIds: number[]): void
   waitForRuntimeIdle?(workspaceHandles?: readonly string[]): Promise<void>
+  cleanupTimeoutMs?: number
   setTimeout?: typeof setTimeout
   clearTimeout?: typeof clearTimeout
 }
@@ -47,6 +53,7 @@ interface Attempt {
   state: DesktopShutdownStatus['state']
   blockers: ShutdownBlockerSummary
   issue?: string
+  cleanupTimer?: ReturnType<typeof setTimeout>
   forceCleanupResolve?: () => void
 }
 
@@ -70,17 +77,23 @@ export class ShutdownCoordinator {
 
   beginAcceptedWork(windowId: number): () => void {
     return this.acceptedWork.begin(windowId, () => {
-      void this.notifyBlockersChanged()
+      void this.notifyBlockersChanged().catch(logShutdownFailure)
     })
   }
 
   windowClosed(windowId: number): void {
-    if (
-      this.attempt?.scope.kind === 'window' &&
-      this.attempt.scope.windowId === windowId
-    ) {
+    const attempt = this.attempt
+    if (attempt?.scope.kind === 'window' && attempt.scope.windowId === windowId) {
+      this.clearCleanupTimer(attempt)
       this.attempt = null
       this.emit()
+    } else if (
+      attempt?.scope.kind === 'application' &&
+      attempt.pendingCleanup.has(windowId)
+    ) {
+      void this.completeRendererCleanup(attempt.id, windowId, true).catch(
+        logShutdownFailure,
+      )
     }
   }
 
@@ -151,8 +164,10 @@ export class ShutdownCoordinator {
     const attempt = this.attempt
     if (!attempt || !['draining', 'force-eligible', 'error'].includes(attempt.state))
       return
-    const blockers = await this.inspect(attempt.scope)
-    if (this.attempt !== attempt) return
+    const { state, scope } = attempt
+    const blockers = await this.inspect(scope)
+    if (this.attempt !== attempt || attempt.state !== state || attempt.scope !== scope)
+      return
     attempt.blockers = blockers
     this.emit()
     if (!hasShutdownBlockers(blockers)) {
@@ -176,15 +191,21 @@ export class ShutdownCoordinator {
     if (attempt.state !== 'cleaning-renderers') return
     if (!attempt.pendingCleanup.has(windowId)) return
     if (!ok) {
-      attempt.state = 'error'
-      attempt.issue = boundedShutdownIssue(issue || 'Renderer cleanup failed.')
-      this.emit()
+      this.fail(attempt, issue || 'Renderer cleanup failed.')
       return
     }
     attempt.pendingCleanup.delete(windowId)
     if (attempt.pendingCleanup.size > 0) return
-    const blockers = await this.inspect(attempt.scope)
-    if (this.attempt !== attempt || attempt.state !== 'cleaning-renderers') return
+    const { pendingCleanup, scope } = attempt
+    const blockers = await this.inspect(scope)
+    if (
+      this.attempt !== attempt ||
+      attempt.state !== 'cleaning-renderers' ||
+      attempt.scope !== scope ||
+      attempt.pendingCleanup !== pendingCleanup
+    )
+      return
+    this.clearCleanupTimer(attempt)
     attempt.blockers = blockers
     if (hasShutdownBlockers(attempt.blockers)) {
       this.enterDraining()
@@ -195,6 +216,7 @@ export class ShutdownCoordinator {
 
   async cancelShutdown(): Promise<void> {
     if (this.attempt?.state === 'forcing' || this.attempt?.state === 'approved') return
+    if (this.attempt) this.clearCleanupTimer(this.attempt)
     this.attempt = null
     this.forcePromptOpen = false
     this.emit()
@@ -223,13 +245,15 @@ export class ShutdownCoordinator {
     if (attempt) {
       if (scope.kind === 'application' && attempt.scope.kind === 'window') {
         attempt.scope = scope
+        // Retire window-only replies before inspecting application-wide blockers.
+        if (attempt.state === 'cleaning-renderers') {
+          this.clearCleanupTimer(attempt)
+          this.enterDraining()
+          await this.notifyBlockersChanged()
+          return
+        }
         attempt.blockers = await this.inspect(scope)
         if (this.attempt !== attempt) return
-        if (attempt.state === 'cleaning-renderers') {
-          const windowIds = this.options.listWindowIds()
-          attempt.pendingCleanup = new Set(windowIds)
-          this.options.requestRendererCleanup(attempt.id, windowIds)
-        }
         this.emit()
       }
       if (attempt.state === 'error') {
@@ -304,6 +328,9 @@ export class ShutdownCoordinator {
       )
         return
       if (result === 'force') await this.forceQuit()
+    } catch (error) {
+      if (this.attempt !== attempt || attempt.state !== 'forcing') throw error
+      this.fail(attempt, error instanceof Error ? error.message : String(error))
     } finally {
       this.forcePromptOpen = false
     }
@@ -312,19 +339,12 @@ export class ShutdownCoordinator {
   private async forceQuit(): Promise<void> {
     const attempt = this.attempt
     if (!attempt) return
+    this.clearCleanupTimer(attempt)
     attempt.state = 'forcing'
     attempt.blockers = await this.inspect(attempt.scope)
     this.emit()
-    try {
-      await this.options.markCreationsUnfinished(this.windowScope(attempt.scope))
-    } catch (error) {
-      attempt.state = 'error'
-      attempt.issue = boundedShutdownIssue(
-        error instanceof Error ? error.message : String(error),
-      )
-      this.emit()
-      return
-    }
+    // Recovery evidence is mandatory, unlike the bounded best-effort drain below.
+    await this.options.markCreationsUnfinished(this.windowScope(attempt.scope))
 
     const projection =
       this.options.currentOperationProjection?.() ??
@@ -337,12 +357,7 @@ export class ShutdownCoordinator {
         operation.interruptibility !== 'deferred' &&
         operation.interruptibility !== 'forbidden',
     )
-    const windowIds =
-      attempt.scope.kind === 'application'
-        ? this.options.listWindowIds()
-        : attempt.scope.windowId === undefined
-          ? []
-          : [attempt.scope.windowId]
+    const windowIds = this.cleanupWindowIds(attempt.scope)
     attempt.pendingCleanup = new Set(windowIds)
     const rendererCleanup = new Promise<void>((resolve) => {
       attempt.forceCleanupResolve = resolve
@@ -353,19 +368,19 @@ export class ShutdownCoordinator {
       this.handleOwners,
       attempt.scope,
     )
-    const backendQuiescence = Promise.allSettled(
+    const bestEffort = Promise.allSettled(
       operations.map((operation) =>
         this.options.cancelOperation(operation.workspaceHandle, operation.operationId),
       ),
     ).then(() =>
-      Promise.all([
+      Promise.allSettled([
+        rendererCleanup,
         this.acceptedWork
           .wait(attempt.scope)
           .then(() => this.options.flushRuntimeState?.()),
         this.options.waitForRuntimeIdle?.(workspaceHandles),
       ]),
     )
-    const bestEffort = Promise.all([rendererCleanup, backendQuiescence])
     const schedule = this.options.setTimeout ?? setTimeout
     let deadline: ReturnType<typeof setTimeout> | null = null
     try {
@@ -382,15 +397,31 @@ export class ShutdownCoordinator {
     await this.approve()
   }
 
+  private cleanupWindowIds(scope: ShutdownScope): number[] {
+    if (scope.kind === 'application') return this.options.listWindowIds()
+    return scope.windowId === undefined ? [] : [scope.windowId]
+  }
+
+  private clearCleanupTimer(attempt: Attempt): void {
+    if (attempt.cleanupTimer === undefined) return
+    const clear = this.options.clearTimeout ?? clearTimeout
+    clear(attempt.cleanupTimer)
+    attempt.cleanupTimer = undefined
+  }
+
+  private fail(attempt: Attempt, issue: string): void {
+    this.clearCleanupTimer(attempt)
+    attempt.state = 'error'
+    attempt.issue = boundedShutdownIssue(issue)
+    this.emit()
+  }
+
   private async beginRendererCleanup(): Promise<void> {
     const attempt = this.attempt
-    if (!attempt || attempt.state === 'cleaning-renderers') return
-    const windowIds =
-      attempt.scope.kind === 'application'
-        ? this.options.listWindowIds()
-        : attempt.scope.windowId === undefined
-          ? []
-          : [attempt.scope.windowId]
+    if (!attempt) return
+    this.clearCleanupTimer(attempt)
+    attempt.issue = undefined
+    const windowIds = this.cleanupWindowIds(attempt.scope)
     attempt.forceEligible = true
     attempt.state = 'cleaning-renderers'
     attempt.pendingCleanup = new Set(windowIds)
@@ -399,6 +430,12 @@ export class ShutdownCoordinator {
       await this.approve()
       return
     }
+    const schedule = this.options.setTimeout ?? setTimeout
+    attempt.cleanupTimer = schedule(() => {
+      if (this.attempt === attempt && attempt.state === 'cleaning-renderers') {
+        this.fail(attempt, 'Renderer cleanup timed out.')
+      }
+    }, this.options.cleanupTimeoutMs ?? 5_000)
     this.options.requestRendererCleanup(attempt.id, windowIds)
   }
 

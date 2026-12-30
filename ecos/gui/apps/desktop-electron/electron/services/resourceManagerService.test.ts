@@ -2390,6 +2390,55 @@ describe('ResourceManagerService', () => {
     expect(env.PATH?.split(':')).toEqual([slangRoot, '/usr/bin'])
   })
 
+  it('serializes runtime migration and caches only the parsed manifest until its stamp changes', async () => {
+    const root = await createTempDir('ecos-runtime-manifest-')
+    const dirs = testResourceDirs(root)
+    const path = join(dirs.resourcesDir, 'manifest.json')
+    await writeTestManifest(root, {})
+    const manifestWriter = vi.fn(async (file: string, content: string) =>
+      writeFile(file, content),
+    )
+    const service = new ResourceManagerService({ ...dirs, manifestWriter })
+    const env = (PATH: string) =>
+      service.createRuntimeEnv({ PATH }, { platform: 'linux' })
+    const [first, second] = await Promise.all([env('/one'), env('/two')])
+    expect(manifestWriter).toHaveBeenCalledOnce()
+    expect(first.PATH).toBe('/one')
+    expect(second.PATH).toBe('/two')
+    first.PATH = 'mutated'
+    const migrated = await readFile(path, 'utf8')
+    expect(JSON.parse(migrated).schema_version).toBe(3)
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      expect((await env('/one')).PATH).toBe('/one')
+      await env('/one')
+      expect(parse.mock.calls.filter(([text]) => text === migrated)).toHaveLength(0)
+      await writeFile(path, migrated + '\n')
+      await env('/one')
+      expect(parse).toHaveBeenCalledWith(migrated + '\n')
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('cancels an unused HTTP error stream before reporting a failed asset', async () => {
+    const root = await createTempDir('ecos-http-stream-')
+    const registryPath = join(root, 'registry.json')
+    await writeYosysRegistry(registryPath, {
+      url: 'https://example.com/asset.tar',
+      version: '0.61',
+    })
+    const cancel = vi.fn()
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      registryUrl: `file://${registryPath}`,
+      fetchImpl: async () =>
+        new Response(new ReadableStream({ cancel }), { status: 404 }),
+    })
+    await expect(service.installResource('tool:yosys', '0.61')).rejects.toThrow('404')
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('preserves pre-resolved ECC runtime env when no Resource Manager manifest exists', async () => {
     const root = await createTempDir('ecos-resources-')
     const service = new ResourceManagerService({

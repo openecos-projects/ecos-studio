@@ -1,7 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { DesignRuntimeEvent, DesktopApi } from '@ecos-studio/shared'
+import { shallowRef } from 'vue'
+import {
+  createProjectManifestDraft,
+  registerWorkspaceInManifest,
+  type DesignRuntimeEvent,
+  type DesktopApi,
+} from '@ecos-studio/shared'
 import type { Project } from '@/types'
+import { readProjectHubRoute } from '@/components/project-hub/projectHubRoute'
+import { withWorkspaceHandle } from '@/components/project-hub/workspaceCliActions'
+import { useProjectSourceGuard } from '@/components/project-sources/useProjectSourceGuard'
+import { buildProjectManagementProject } from '@/utils/projectManagement'
+import { normalizePath } from './recentProjects'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 
 const {
@@ -76,8 +87,8 @@ vi.mock('@/platform/desktop', () => ({
   getDesktopApi: getDesktopApiMock,
 }))
 
-vi.mock('@/api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api')>()),
+vi.mock('@/api/workspace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/workspace')>()),
   closeWorkspaceApi: closeWorkspaceApiMock,
   loadWorkspaceApi: loadWorkspaceApiMock,
   createWorkspaceApi: createWorkspaceApiMock,
@@ -113,6 +124,7 @@ vi.mock('@/utils/projectManifestRegistration', () => ({
 }))
 
 import { useWorkspace } from './useWorkspace'
+import { watchRuntimeEvents } from './watchRuntimeEvents'
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
 import { useNotificationStore } from '@/stores/notificationStore'
@@ -201,6 +213,7 @@ function createDesktopApiMock(overrides: Partial<DesktopApi> = {}): DesktopApi {
       removeDesignFile: vi.fn(),
     },
     runtime: {
+      workspace: { open: vi.fn(), refreshConfig: vi.fn(), close: vi.fn() },
       events: { onEvent: runtimeEventBridge.onEvent },
     },
     ecc: {
@@ -321,6 +334,37 @@ describe('useWorkspace openProject', () => {
       offAll: vi.fn(),
       connect: vi.fn(),
       close: vi.fn(),
+    })
+  })
+
+  it('versions every push past the event cap without invalidating the DAG for logs', async () => {
+    const workspace = await openWorkspaceAndConnectRuntimeEvents()
+    const buffer = workspace.backendRuntimeEvents.value
+    const consume = vi.fn()
+    const stop = watchRuntimeEvents(
+      workspace.backendRuntimeEvents,
+      workspace.backendRuntimeEventVersion,
+      consume,
+    )
+    const start = workspace.backendRuntimeEventVersion.value
+    const nonLog = workspace.backendNonLogEventVersion.value
+    for (let i = 0; i < 201; ++i) {
+      onRuntimeEvent?.(
+        backendProtocolEvent('step.log', { step: 'place' }, { eventId: `log-${i}` }),
+      )
+    }
+    stop()
+    expect(consume).toHaveBeenCalledTimes(201)
+    expect(consume).toHaveBeenLastCalledWith([buffer.at(-1)])
+    expect(workspace.backendRuntimeEvents.value).toBe(buffer)
+    expect(buffer).toHaveLength(200)
+    expect(workspace.backendRuntimeEventVersion.value).toBe(start + 201)
+    expect(workspace.backendNonLogEventVersion.value).toBe(nonLog)
+    onRuntimeEvent?.(backendProtocolEvent('step.started', { step: 'place' }))
+    expect(workspace.backendRuntimeEventVersion.value).toBe(start + 202)
+    expect(workspace.backendNonLogEventVersion.value).toBe(nonLog + 1)
+    expect(buffer.at(-1)).toMatchObject({
+      event: { payload: { sourceType: 'step.started' } },
     })
   })
 
@@ -2783,6 +2827,273 @@ describe('useWorkspace openProject', () => {
       payload: { creationId: 'creation-background' },
     })
   })
+
+  it.each(['restore', 'open'])(
+    'keeps a shared restore handle alive until the winning %s closes it',
+    async (winner) => {
+      const workspace = useWorkspace()
+      const path = '/work/shared'
+      const result = {
+        response: 'success',
+        data: { directory: path, workspace_handle: 'shared-handle' },
+        message: [],
+      }
+      const first = Promise.withResolvers<typeof result>()
+      const second = Promise.withResolvers<typeof result>()
+      const registration = Promise.withResolvers<string>()
+      vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValue(path)
+      vi.mocked(desktopApi.workspace.registerProjectRoot).mockReturnValueOnce(
+        registration.promise,
+      )
+      loadWorkspaceApiMock
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+
+      const stale = useWorkspace().loadRecentProjects()
+      await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledOnce())
+      const latest =
+        winner === 'restore'
+          ? workspace.loadRecentProjects()
+          : workspace.openProject({
+              id: path,
+              name: 'shared',
+              path,
+              lastOpened: new Date(),
+            })
+      await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledTimes(2))
+      first.resolve(result)
+      // Coalesced IPC calls can deliver the same handle in separate turns.
+      if (winner === 'open') await stale
+      second.resolve(result)
+      await stale
+      await vi.waitFor(() =>
+        expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledWith(path),
+      )
+      expect.soft(closeWorkspaceApiMock).not.toHaveBeenCalled()
+      registration.resolve(path)
+      await latest
+      expect(workspace.workspaceSession.value.workspaceId).toBe('shared-handle')
+      expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+      await workspace.closeProject()
+      expect(closeWorkspaceApiMock).toHaveBeenCalledOnce()
+      expect(closeWorkspaceApiMock).toHaveBeenCalledWith('shared-handle', 'backend')
+    },
+  )
+
+  function sourceGuardFor(path: string) {
+    const manifest = registerWorkspaceInManifest(
+      createProjectManifestDraft({ rootPath: '/work', name: 'demo', designName: 'demo' }),
+      { projectRoot: '/work', workspacePath: path },
+    )
+    const project = buildProjectManagementProject(null, manifest)
+    return useProjectSourceGuard({
+      project: shallowRef(project),
+      selectedWorkspace: shallowRef(project.workspaces[0]!),
+      route: shallowRef(readProjectHubRoute({ hubTab: 'sources' })),
+      disabled: shallowRef(false),
+      normalizePath,
+      confirmRefresh: async () => true,
+      onRefresh: async () => {},
+      onError: (error) => {
+        throw error
+      },
+    })
+  }
+
+  it('refreshes sources on the active handle and advances its revision', async () => {
+    const path = '/work/shared'
+    const lifecycle = useWorkspaceLifecycle()
+    const session = lifecycle.beginSession({
+      workspaceId: 'active',
+      projectRoot: path,
+      workspaceRevision: 1,
+    })
+    lifecycle.activateSession(session.sessionId)
+    const runtime = desktopApi.runtime.workspace
+    vi.mocked(runtime.refreshConfig).mockResolvedValueOnce({
+      directory: path,
+      refreshed: true,
+      workspaceRevision: 2,
+    })
+
+    await sourceGuardFor(path).refresh()
+    expect(runtime.open).not.toHaveBeenCalled()
+    expect(runtime.refreshConfig).toHaveBeenCalledExactlyOnceWith({
+      designTool: 'backend',
+      workspaceHandle: 'active',
+      expectedWorkspaceRevision: 1,
+      force: true,
+    })
+    expect(lifecycle.session.value.workspaceRevision).toBe(2)
+    expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['Project Hub', 'succeeds'],
+    ['Project Hub', 'fails'],
+    ['source refresh', 'succeeds'],
+    ['source refresh', 'fails'],
+  ])(
+    'keeps the %s handle until same-directory activation %s',
+    async (action, outcome) => {
+      const workspace = useWorkspace()
+      const path = '/work/shared'
+      const handle = { workspaceHandle: 'shared-handle', workspaceRevision: 1 }
+      const command = Promise.withResolvers<void>()
+      const registration = Promise.withResolvers<string>()
+      vi.mocked(desktopApi.runtime.workspace.open).mockResolvedValueOnce({
+        directory: path,
+        ...handle,
+        reused: false,
+      })
+      loadWorkspaceApiMock.mockResolvedValueOnce({
+        response: 'success',
+        data: { directory: path, ...handle, reused: true },
+      })
+      vi.mocked(desktopApi.workspace.registerProjectRoot).mockReturnValueOnce(
+        registration.promise,
+      )
+
+      const execute = vi.fn(async () => {
+        await command.promise
+        return { directory: path, refreshed: true, workspaceRevision: 2 }
+      })
+      const runtime = desktopApi.runtime.workspace
+      vi.mocked(runtime.refreshConfig).mockImplementationOnce(execute)
+      const temporary =
+        action === 'source refresh'
+          ? sourceGuardFor(path).refresh()
+          : withWorkspaceHandle(path, execute)
+      await vi.waitFor(() =>
+        expect(execute).toHaveBeenCalledWith(
+          action === 'source refresh'
+            ? {
+                designTool: 'backend',
+                workspaceHandle: handle.workspaceHandle,
+                expectedWorkspaceRevision: handle.workspaceRevision,
+                force: true,
+              }
+            : handle,
+        ),
+      )
+      const opening = workspace.openProject(
+        { id: path, name: 'shared', path, lastOpened: new Date() },
+        { quiet: true },
+      )
+      await vi.waitFor(() =>
+        expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledWith(path),
+      )
+      command.resolve()
+      await temporary
+      expect.soft(runtime.close).not.toHaveBeenCalled()
+      expect.soft(closeWorkspaceApiMock).not.toHaveBeenCalled()
+
+      const succeeds = outcome === 'succeeds'
+      registration.resolve(succeeds ? path : '')
+      expect(await opening).toBe(succeeds)
+      if (succeeds) {
+        expect(workspace.workspaceSession.value).toMatchObject({
+          state: 'active',
+          workspaceId: handle.workspaceHandle,
+        })
+        expect(closeWorkspaceApiMock).not.toHaveBeenCalled()
+        await workspace.closeProject()
+      }
+      expect(closeWorkspaceApiMock).toHaveBeenCalledExactlyOnceWith(
+        handle.workspaceHandle,
+        'backend',
+      )
+    },
+  )
+
+  it('releases a shared handle once when neither open commits', async () => {
+    const workspace = useWorkspace()
+    const path = '/work/shared'
+    const project = { id: path, name: 'shared', path, lastOpened: new Date() }
+    const registration = Promise.withResolvers<string>()
+    vi.mocked(desktopApi.workspace.registerProjectRoot)
+      .mockReturnValueOnce(registration.promise)
+      .mockResolvedValueOnce('')
+    const data = { directory: path, workspace_handle: 'shared-handle' }
+    loadWorkspaceApiMock
+      .mockResolvedValueOnce({ response: 'success', data })
+      .mockResolvedValueOnce({ response: 'success', data: { ...data, reused: true } })
+
+    const stale = workspace.openProject(project)
+    await vi.waitFor(() =>
+      expect(desktopApi.workspace.registerProjectRoot).toHaveBeenCalledOnce(),
+    )
+    const latest = workspace.openProject(project, { quiet: true })
+    await vi.waitFor(() => expect(loadWorkspaceApiMock).toHaveBeenCalledTimes(2))
+    registration.resolve(path)
+    expect(await Promise.all([stale, latest])).toEqual([false, false])
+    expect(closeWorkspaceApiMock).toHaveBeenCalledOnce()
+    expect(closeWorkspaceApiMock).toHaveBeenCalledWith('shared-handle', 'backend')
+  })
+
+  it.each(['open', 'create', 'restore'])(
+    'releases a late %s handle without replacing the foreground workspace',
+    async (first) => {
+      const workspace = useWorkspace()
+      const project = {
+        id: '/work/open',
+        name: 'open',
+        path: '/work/open',
+        lastOpened: new Date(),
+      }
+      const config = {
+        directory: '/work/new',
+        pdk: 'ics55',
+        pdk_root: '/pdk/ics55',
+        parameters: { design: 'new', top_module: 'top', clock: 'clk' },
+        origin_def: '',
+        origin_verilog: '',
+        rtl_list: [],
+      }
+      const success = (directory: string) => ({
+        response: 'success',
+        data: { directory, workspace_handle: `handle:${directory}` },
+        message: [],
+      })
+      let finish!: (value: unknown) => void
+      const deferred = new Promise((resolve) => {
+        finish = resolve
+      })
+      const lateCreate = first === 'create'
+      if (first === 'restore')
+        vi.mocked(desktopApi.workspace.getBoundPath).mockResolvedValueOnce(project.path)
+      if (lateCreate) {
+        createWorkspaceApiMock.mockReturnValueOnce(deferred)
+        loadWorkspaceApiMock.mockResolvedValueOnce(success(project.path))
+      } else {
+        loadWorkspaceApiMock.mockReturnValueOnce(deferred)
+        createWorkspaceApiMock.mockResolvedValueOnce(success(config.directory))
+      }
+      const pending = lateCreate
+        ? workspace.newProject(config)
+        : first === 'restore'
+          ? workspace.loadRecentProjects()
+          : workspace.openProject(project)
+      await vi.waitFor(() =>
+        expect(
+          lateCreate ? createWorkspaceApiMock : loadWorkspaceApiMock,
+        ).toHaveBeenCalledOnce(),
+      )
+      expect(
+        await (lateCreate
+          ? workspace.openProject(project)
+          : workspace.newProject(config)),
+      ).toBe(true)
+      const stale = lateCreate ? config.directory : project.path
+      const winner = lateCreate ? project.path : config.directory
+      finish(success(stale))
+      await pending
+      expect(workspace.currentProject.value?.path).toBe(winner)
+      expect(workspace.workspaceSession.value.workspaceId).toBe(`handle:${winner}`)
+      expect(settingsData.get('current_project_path')).toBe(winner)
+      expect(closeWorkspaceApiMock).toHaveBeenCalledWith(`handle:${stale}`, 'backend')
+    },
+  )
 
   it('rejects a duplicate workspace creation while the first request is pending', async () => {
     const workspace = useWorkspace()

@@ -109,6 +109,9 @@ import { validateEcosError } from '@ecos/error-core'
 import desktopErrors from '../../../../contracts/desktop-errors.v1.json'
 import { registerIpc, serializeIpcError, type DesktopBridgeServices } from './registerIpc'
 import { workspaceWindowRegistry } from '../services/workspaceWindowRegistry'
+import { BackendProjectComparisonService } from '../services/backendProjectComparisonService'
+import { representativeProjectComparisonFixture } from '../services/backendProjectComparison.fixture'
+import { ProjectComparisonFileWatcher } from '../services/projectComparisonFileWatcher'
 import { ProjectScopeService } from '../services/projectScopeService'
 import { runWithWindowScope } from '../services/windowScopeContext'
 
@@ -1001,6 +1004,25 @@ describe('registerIpc', () => {
 
     expect(services.shutdownCoordinator.beginAcceptedWork).toHaveBeenCalledWith(7)
     expect(finish).toHaveBeenCalledOnce()
+    expect(
+      services.backendProjectComparisonService.invalidateWorkspace,
+    ).toHaveBeenCalledExactlyOnceWith('/work/demo')
+  })
+
+  it.each([
+    desktopApiIpcChannels.projectManagementImportWorkspace,
+    desktopApiIpcChannels.projectManagementRepairConsistency,
+    desktopApiIpcChannels.projectEccConfigWrite,
+    desktopApiIpcChannels.areaEstimateApplyProjectCoreUtil,
+  ])('balances accepted work for %s even on invalid input', async (channel) => {
+    const { handlers, services } = registerHandlers()
+    const finish = vi.fn()
+    services.shutdownCoordinator.beginAcceptedWork.mockReturnValueOnce(finish)
+    await handlers.get(channel)!({ sender: { id: 7 } }, null)
+    expect(
+      services.shutdownCoordinator.beginAcceptedWork,
+    ).toHaveBeenCalledExactlyOnceWith(7)
+    expect(finish).toHaveBeenCalledOnce()
   })
 
   it('imports macro location files through the workspace service', async () => {
@@ -1081,6 +1103,95 @@ describe('registerIpc', () => {
       'context-1',
     )
   })
+
+  it.each(['read root', 'fallback'])(
+    'keeps the latest comparison context and watcher after a late %s grant',
+    async (scope) => {
+      const { handlers, services } = registerHandlers()
+      const sender = Object.assign(new EventEmitter(), { id: 7 })
+      const close = vi.fn(async () => undefined)
+      const comparison = new BackendProjectComparisonService(
+        {
+          resolveProjectRoot: async (root) => root,
+          readManifest: async (root) => ({
+            ...representativeProjectComparisonFixture(root).manifest,
+            workspaces: [],
+          }),
+          readEngineeringSnapshot: vi.fn(),
+        },
+        (callbacks) =>
+          Object.assign(new ProjectComparisonFileWatcher(callbacks), {
+            startProject: vi.fn(),
+            reconcile: vi.fn(),
+            close,
+          }),
+      )
+      onTestFinished(() => comparison.disposeWindow(sender.id))
+      services.backendProjectComparisonService.selectProject.mockImplementation(
+        comparison.selectProject.bind(comparison),
+      )
+      services.backendProjectComparisonService.getComparison.mockImplementation(
+        comparison.getComparison.bind(comparison),
+      )
+      const delayed = Promise.withResolvers<string>()
+      const { registerProjectReadRoot, registerProjectManagementReadRoot } =
+        services.workspaceService
+      const grant =
+        scope === 'fallback' ? registerProjectManagementReadRoot : registerProjectReadRoot
+      if (scope === 'fallback')
+        registerProjectReadRoot.mockRejectedValueOnce(new Error('unrelated'))
+      grant.mockReturnValueOnce(delayed.promise)
+      registerProjectReadRoot.mockResolvedValue('/projects/b')
+      const select = handlers.get(
+        desktopApiIpcChannels.backendProjectComparisonSelectProject,
+      )!
+      const pending = select({ sender }, { projectRootLocator: '/projects/a' })
+      await vi.waitFor(() => expect(grant).toHaveBeenCalledWith('/projects/a'))
+      const latest = await select({ sender }, { projectRootLocator: '/projects/b' })
+      expect(latest).toMatchObject({ ok: true })
+      delayed.resolve('/projects/a')
+      await expect(pending).resolves.toMatchObject({ ok: false, code: 'invalid-project' })
+      await expect(
+        handlers.get(desktopApiIpcChannels.backendProjectComparisonGetComparison)?.(
+          { sender },
+          latest,
+        ),
+      ).resolves.toMatchObject({ ok: true })
+      expect(close).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['close', 'destroyed'])(
+    'cancels pending comparison authorization on %s before fallback',
+    async (action) => {
+      const { handlers, services } = registerHandlers()
+      const sender = Object.assign(new EventEmitter(), { id: 7 })
+      const delayed = Promise.withResolvers<string>()
+      services.workspaceService.registerProjectReadRoot.mockReturnValueOnce(
+        delayed.promise,
+      )
+      const pending = handlers.get(
+        desktopApiIpcChannels.backendProjectComparisonSelectProject,
+      )?.({ sender }, { projectRootLocator: '/projects/a' })
+      await vi.waitFor(() =>
+        expect(services.workspaceService.registerProjectReadRoot).toHaveBeenCalledOnce(),
+      )
+      if (action === 'destroyed') sender.emit('destroyed')
+      else
+        await handlers.get(desktopApiIpcChannels.backendProjectComparisonCloseProject)?.(
+          { sender },
+          { projectComparisonContextId: 'context-1' },
+        )
+      delayed.reject(new Error('unrelated'))
+      await expect(pending).resolves.toMatchObject({ ok: false, code: 'invalid-project' })
+      expect(
+        services.workspaceService.registerProjectManagementReadRoot,
+      ).not.toHaveBeenCalled()
+      expect(
+        services.backendProjectComparisonService.selectProject,
+      ).not.toHaveBeenCalled()
+    },
+  )
 
   it('grants a read root for Project Comparison without replacing the active root', async () => {
     const { handlers, services } = registerHandlers()
@@ -2281,6 +2392,98 @@ describe('registerIpc', () => {
     expect(JSON.stringify(failure)).not.toContain('hidden-message')
   })
 
+  it('keeps only public ECC identifiers in projected messages and reads plain failures', () => {
+    const message =
+      'ECC_CLI_PLATFORM_UNSUPPORTED: set ECC_TIMING_ESTIMATE_BIN or ECC_AREA_ESTIMATE_BIN'
+    const dto = serializeIpcError(
+      {
+        code: 'ECC_CLI_PLATFORM_UNSUPPORTED',
+        message: `${message} ECC_TIMING_ESTIMATE_BIN-hidden ECC_pat_hiddenvalue token=hidden`,
+      },
+      'request',
+    )
+    expect(dto.code).toBe('ECC_CLI_PLATFORM_UNSUPPORTED')
+    expect(dto.message).toContain(message)
+    expect(dto.ecos_error.message).toBe(dto.message)
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
+  it('keeps sanitized partial results and supplies the missing upstream request id', () => {
+    const dto = serializeIpcError(
+      {
+        code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+        details: {
+          stage: 'post_synth_sta',
+          cellCount: 12,
+          stderr: 'hidden',
+          password: 'hidden',
+        },
+        ecos_error: {
+          schema_version: 1,
+          occurrence_id: 'err_12345678',
+          code: 'resource.wall_timeout',
+          category: 'resource',
+          retry_mode: 'with_resources',
+          retryable: false,
+          message: 'ECC_TIMING_ESTIMATE_TIMEOUT: check ECC_TIMING_ESTIMATE_BIN',
+        },
+      },
+      'request',
+    )
+    expect(dto).toMatchObject({
+      code: 'ECC_TIMING_ESTIMATE_TIMEOUT',
+      message: 'ECC_TIMING_ESTIMATE_TIMEOUT: check ECC_TIMING_ESTIMATE_BIN',
+      details: { stage: 'post_synth_sta', cellCount: 12 },
+      ecos_error: { code: 'resource.wall_timeout', request_id: 'request' },
+    })
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
+  it('projects full diagnostic records nested under ecos_error', () => {
+    const diagnostic = {
+      schema_version: 2,
+      occurrence_id: 'diag_12345678',
+      fingerprint: `v2:${'a'.repeat(32)}`,
+      scope: 'step',
+      category: 'domain_gate',
+      code: 'operation.compilation_failed',
+      severity: 'error',
+      confidence: 'confirmed',
+      origin: 'native',
+      producer: {
+        component: 'ecc',
+        adapter: 'synth',
+        tool: 'yosys',
+        tool_version: '1',
+        rule_id: 'synth.failed',
+        rule_version: 1,
+        rule_maturity: 'canonical',
+      },
+      outcome: {
+        execution: 'failed',
+        domain: 'unknown',
+        gate: 'fail',
+        integrity: 'verified',
+      },
+      correlation: {},
+      termination_refs: [],
+      relations: [],
+      summary: 'Synthesis failed token=hidden',
+      facts: {},
+      evidence: [],
+      actions: [],
+      privacy_tags: {
+        sensitivity: 'project',
+        data_types: ['runtime'],
+        allowed_purposes: ['local_diagnostics'],
+        handling: ['display'],
+      },
+    }
+    const dto = serializeIpcError({ ecos_error: { diagnostic } }, 'request')
+    expect(dto.diagnostic?.summary).toContain('Synthesis failed')
+    expect(JSON.stringify(dto)).not.toContain('hidden')
+  })
+
   it('preserves legacy cancellation codes alongside the canonical envelope', () => {
     const failure = serializeIpcError(
       Object.assign(new Error('cancelled'), {
@@ -2968,8 +3171,14 @@ describe('registerIpc', () => {
     await expect(
       invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'unknown' }),
     ).resolves.toMatchObject({ ok: false })
+    await expect(
+      invoke(desktopApiIpcChannels.chipViewerOpen, { ...open, editDomain: 'macro' }),
+    ).resolves.toMatchObject({ ok: false })
     await invoke(desktopApiIpcChannels.chipViewerOpen, open)
     expect(api.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(open))
+    const routing = { ...open, editDomain: 'routing' }
+    await invoke(desktopApiIpcChannels.chipViewerOpen, routing)
+    expect(api.open).toHaveBeenLastCalledWith(routing)
   })
 
   it('routes viewer state and selection only to live web contents authorized for the workspace', async () => {
@@ -4157,6 +4366,12 @@ describe('registerIpc', () => {
       expect(services.eccRuntimeService.openWorkspace).toHaveBeenCalledOnce(),
     )
 
+    realpathMock.mockResolvedValueOnce('/work/demo').mockResolvedValueOnce('/work/demo')
+    const sameWindow = openBackendWorkspace(
+      handlers,
+      { sender: ownerSender },
+      { directory: '/alias' },
+    )
     await expect(
       openBackendWorkspace(
         handlers,
@@ -4169,10 +4384,36 @@ describe('registerIpc', () => {
     })
 
     finishOpen?.({ directory: '/work/demo', workspaceHandle: 'workspace-handle-1' })
+    await expect(sameWindow).resolves.toMatchObject({
+      workspaceHandle: 'workspace-handle-1',
+    })
+    expect(ownerSender.listenerCount('destroyed')).toBe(1)
     await expect(firstOpen).resolves.toMatchObject({
       workspaceHandle: 'workspace-handle-1',
     })
     expect(services.eccRuntimeService.openWorkspace).toHaveBeenCalledOnce()
+  })
+
+  it('releases a failed shared open claim so another window can retry', async () => {
+    const { handlers, services } = registerHandlers()
+    const request = { directory: '/work/demo' }
+    const owner = { sender: { id: 7 } }
+    const runtime = services.eccRuntimeService
+    realpathMock
+      .mockResolvedValueOnce(request.directory)
+      .mockResolvedValueOnce(request.directory)
+    runtime.openWorkspace.mockRejectedValueOnce(new Error('open failed'))
+    const failed = await Promise.all([
+      openBackendWorkspace(handlers, owner, request),
+      openBackendWorkspace(handlers, owner, request),
+    ])
+    for (const result of failed)
+      expect(result).toMatchObject({ ok: false, error: { message: 'open failed' } })
+    expect(runtime.openWorkspace).toHaveBeenCalledOnce()
+    runtime.openWorkspace.mockResolvedValueOnce({ workspaceHandle: 'retry' })
+    await expect(
+      openBackendWorkspace(handlers, { sender: { id: 8 } }, request),
+    ).resolves.toMatchObject({ workspaceHandle: 'retry' })
   })
 
   it('loads bounded Operation logs only for the window that owns the handle', async () => {
@@ -4417,6 +4658,21 @@ describe('registerIpc', () => {
     expect(
       services.backendProjectComparisonService.invalidateExecution,
     ).toHaveBeenCalledTimes(3)
+
+    listener?.({
+      type: 'operation.completed',
+      method: 'flow',
+      operationId: 'operation-2',
+    })
+    listener?.(stepProgress('operation-2', 'Floorplan', 5))
+    const invalidate = services.backendProjectComparisonService.invalidateExecution
+    expect(invalidate).toHaveBeenCalledTimes(4)
+    for (let i = 3; i <= 257; i++) listener?.(stepProgress(`operation-${i}`, 'Synth', i))
+    invalidate.mockClear()
+    listener?.(stepProgress('operation-2', 'Floorplan', 258))
+    expect(invalidate).not.toHaveBeenCalled()
+    listener?.(stepProgress('operation-1', 'Floorplan', 259))
+    expect(invalidate).toHaveBeenCalledOnce()
   })
 
   it('does not invalidate Project execution snapshots for progress events without a step', () => {
@@ -5198,6 +5454,9 @@ describe('registerIpc', () => {
 
     await explicitClose
 
+    expect(services.shutdownCoordinator.untrackWorkspaceHandle).toHaveBeenCalledWith(
+      'workspace-handle-1',
+    )
     expect(services.eccRuntimeService.closeWorkspace).not.toHaveBeenCalled()
     expect(services.eccRuntimeService.releaseWorkspace).toHaveBeenCalledWith({
       workspaceHandle: 'workspace-handle-1',
@@ -5357,6 +5616,7 @@ describe('registerIpc', () => {
       { sender },
       { cols: 80, rows: 24 },
     )
+    services.shellService.kill.mockRejectedValueOnce(new Error('shell already exited'))
     sender.emit('destroyed')
 
     await vi.waitFor(() => {

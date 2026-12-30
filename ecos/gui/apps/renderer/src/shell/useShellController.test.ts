@@ -115,6 +115,23 @@ async function mountController() {
 }
 
 describe('shell controller', () => {
+  it('handles rejected navigation for both active workspace and palette commands', async () => {
+    currentProject.value = demo
+    const { controller, router, select } = await mountController()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const push = vi.spyOn(router, 'push').mockRejectedValue(Error('cannot navigate'))
+    try {
+      await controller.openActiveWorkspace()
+      select('projects')
+      await flushPromises()
+      expect(push).toHaveBeenCalledTimes(2)
+      expect(warn).toHaveBeenCalledTimes(2)
+    } finally {
+      warn.mockRestore()
+      push.mockRestore()
+    }
+  })
+
   it('opens storage from the tools command and routes a selected project to the hub', async () => {
     currentProject.value = demo
     recentProjects.value = [demo]

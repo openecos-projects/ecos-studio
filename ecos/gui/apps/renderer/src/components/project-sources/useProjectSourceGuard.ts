@@ -5,6 +5,7 @@ import type {
   ProjectWorkspace,
 } from '@/utils/projectManagement'
 import { readProjectHubRoute } from '../project-hub/projectHubRoute'
+import { withWorkspaceHandle } from '../project-hub/workspaceCliActions'
 
 export function useProjectSourceGuard(options: {
   project: Ref<ProjectManagementProject>
@@ -12,7 +13,6 @@ export function useProjectSourceGuard(options: {
   route: Ref<ReturnType<typeof readProjectHubRoute>>
   disabled: Ref<boolean>
   normalizePath: (path: string) => string
-  activeWorkspacePath: () => string
   onError: (error: unknown) => void
   onRefresh: () => Promise<void>
   confirmRefresh: () => Promise<boolean>
@@ -81,30 +81,20 @@ export function useProjectSourceGuard(options: {
       workspaceKey.value !== key
     )
       return
-    const designTool = 'backend'
     updating.value = true
     try {
-      const runtime = getDesktopApi().runtime.workspace
-      const session = await runtime.open({ designTool, directory: target.workspacePath })
-      try {
-        const result = await runtime.refreshConfig({
-          designTool,
-          workspaceHandle: session.workspaceHandle,
-          expectedWorkspaceRevision: session.workspaceRevision,
+      await withWorkspaceHandle(target.workspacePath, async (handle) => {
+        const result = await getDesktopApi().runtime.workspace.refreshConfig({
+          designTool: 'backend',
+          workspaceHandle: handle.workspaceHandle,
+          expectedWorkspaceRevision: handle.workspaceRevision,
           force: true,
         })
         if (!result.refreshed) throw new Error('Workspace refresh did not complete')
-        refreshedVersions.set(key, version)
-        if (workspaceKey.value === key) diffOpen.value = false
-      } finally {
-        if (
-          !session.reused &&
-          normalizePath(options.activeWorkspacePath()) !==
-            normalizePath(target.workspacePath)
-        ) {
-          await runtime.close({ designTool, workspaceHandle: session.workspaceHandle })
-        }
-      }
+        return result
+      })
+      refreshedVersions.set(key, version)
+      if (workspaceKey.value === key) diffOpen.value = false
       if (project.value.path === root) await options.onRefresh()
     } catch (error) {
       options.onError(error)

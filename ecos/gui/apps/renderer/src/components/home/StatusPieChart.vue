@@ -32,6 +32,8 @@ import * as echarts from 'echarts/core'
 import { PieChart } from 'echarts/charts'
 import { TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { getActivePinia } from 'pinia'
+import { useThemeStore } from '@/stores/themeStore'
 import type { DashboardPieSlice } from './dashboardData'
 
 echarts.use([PieChart, TooltipComponent, CanvasRenderer])
@@ -44,6 +46,7 @@ const props = defineProps<{
   showLabels?: boolean
 }>()
 
+const theme = getActivePinia() ? useThemeStore() : null
 const chartElement = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 let resizeObserver: ResizeObserver | null = null
@@ -59,21 +62,26 @@ function colorForSlice(slice: DashboardPieSlice): string {
   return slice.color ?? colorForTone(slice.tone)
 }
 
+function disposeChart() {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  chart?.dispose()
+  chart = null
+}
+
 async function renderChart(): Promise<void> {
   await nextTick()
   const target = chartElement.value
   if (!target || !props.slices.length) {
-    chart?.dispose()
-    chart = null
-    resizeObserver?.disconnect()
-    resizeObserver = null
+    disposeChart()
     return
   }
-  chart ??= echarts.init(target)
+  chart ??= echarts.init(target, theme?.themeName === 'dark' ? 'dark' : undefined)
   resizeObserver ??= new ResizeObserver(() => chart?.resize())
   resizeObserver.observe(target)
   chart.setOption(
     {
+      backgroundColor: 'transparent',
       animationDuration: 180,
       color: props.slices.map(colorForSlice),
       series: [
@@ -109,10 +117,14 @@ watch(
   { deep: true, immediate: true },
 )
 
-onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  chart?.dispose()
-})
+watch(
+  () => theme?.themeName,
+  () => {
+    disposeChart()
+    void renderChart()
+  },
+)
+onBeforeUnmount(disposeChart)
 </script>
 
 <style scoped>

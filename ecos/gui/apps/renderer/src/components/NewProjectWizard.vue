@@ -3998,6 +3998,14 @@ function setProjectMode(mode: ProjectMode) {
   }
 }
 
+function reportWizardError(error: unknown) {
+  showToast({
+    severity: 'error',
+    summary: t('error'),
+    detail: error instanceof Error ? error.message : String(error),
+  })
+}
+
 async function selectProjectFromHistory(project: Project) {
   if (lockProjectContext.value) return
   const projectRoot = normalizePath(project.path)
@@ -4031,8 +4039,15 @@ async function selectProjectParentPath() {
   syncNewProjectRoot()
 }
 
-function browseProjectDirectory(title: 'pickProjectRoot' | 'pickProjectParent') {
-  return getDesktopApi().dialog.pickDirectory({ title: t(title) })
+async function browseProjectDirectory(
+  title: 'pickProjectRoot' | 'pickProjectParent' | 'pickExternalPdk',
+) {
+  try {
+    return await getDesktopApi().dialog.pickDirectory({ title: t(title) })
+  } catch (error) {
+    reportWizardError(error)
+    return null
+  }
 }
 
 async function useDesignTemplate(id: DesignTemplateId) {
@@ -4123,13 +4138,13 @@ async function ensurePdksLoaded() {
   pdksLoading = loadAndSelectPdks()
   try {
     await pdksLoading
+    hasLoadedPdks.value = true
   } finally {
     pdksLoading = null
   }
 }
 
 async function loadAndSelectPdks() {
-  hasLoadedPdks.value = true
   await loadPdks(true)
   const requirement = config.value.pdk_requirement
   const awaitingProjectId =
@@ -4462,9 +4477,11 @@ async function handleValidatePdk(id: string): Promise<void> {
 }
 
 async function handleImportPdk() {
-  const pdk = await doImportPdk()
-  if (pdk) {
-    selectPdk(pdk, { userInitiated: true })
+  try {
+    const pdk = await doImportPdk()
+    if (pdk) selectPdk(pdk, { userInitiated: true })
+  } catch (error) {
+    reportWizardError(error)
   }
 }
 
@@ -4478,13 +4495,20 @@ async function handleImportDeclaredProjectPdk() {
     if (imported && generation === projectEccPdkLoadGeneration) {
       selectPdk(imported, { userInitiated: true })
     }
+  } catch (error) {
+    reportWizardError(error)
   } finally {
     isImportingDeclaredPdk.value = false
   }
 }
 
 async function handleRemovePdk(id: string) {
-  await removePdk(id)
+  try {
+    await removePdk(id)
+  } catch (error) {
+    reportWizardError(error)
+    return
+  }
   if (selectedPdkId.value === id) {
     selectedPdkId.value = ''
     config.value.pdk = ''
@@ -4500,7 +4524,12 @@ async function handleRemovePdk(id: string) {
 }
 
 async function handleLocatePdk(id: string) {
-  await locatePdk(id)
+  try {
+    await locatePdk(id)
+  } catch (error) {
+    reportWizardError(error)
+    return
+  }
   const located = importedPdks.value.find((pdk) => pdk.id === id)
   if (located) selectPdk(located)
 }
@@ -4544,9 +4573,7 @@ async function scanExternalPdkPaths() {
 }
 
 async function handleAddExternalPdkPath() {
-  const directory = await getDesktopApi().dialog.pickDirectory({
-    title: t('pickExternalPdk'),
-  })
+  const directory = await browseProjectDirectory('pickExternalPdk')
   if (!directory) return
   if (externalPdkPaths.value.includes(directory)) return
   externalPdkPathsEdited = true
@@ -5055,7 +5082,7 @@ watch(currentStep, (step) => {
   if (step !== 2) return
   if (!topModuleDiscovery.value && !designSourceSummary.value)
     void refreshTopModuleDiscovery()
-  void ensurePdksLoaded()
+  void ensurePdksLoaded().catch(reportWizardError)
   if (
     !isLoadingProjectEccPdk.value &&
     loadedEccPdkProjectRoot.value !== projectContext.value.project_root
@@ -5086,25 +5113,36 @@ watch(
 )
 
 watch(
-  () => [
-    filelistPath.value,
-    config.value.origin_verilog,
-    config.value.rtl_list.join('|'),
-    importedDesignSource.value,
-    config.value.parameters.design,
-    projectManifestTopModule.value,
-    mpcDesignProject.value,
-    currentDesignInputFingerprint(),
+  [
+    () => config.value.parameters.design,
+    filelistPath,
+    () => config.value.origin_verilog,
+    () => config.value.rtl_list.join('|'),
+    importedDesignSource,
+    projectManifestTopModule,
+    mpcDesignProject,
+    currentDesignInputFingerprint,
   ],
-  () => {
+  ([name, ...inputs], [previousName, ...previous], onCleanup) => {
     if (
-      designSourceSummary.value ||
-      config.value.origin_verilog ||
-      mpcDesignProject.value ||
-      currentStep.value >= 2 ||
-      topModuleDiscovery.value
+      !designSourceSummary.value &&
+      !config.value.origin_verilog &&
+      !mpcDesignProject.value &&
+      currentStep.value < 2 &&
+      !topModuleDiscovery.value
     )
+      return
+    const onlyNameChanged =
+      name !== previousName && inputs.every((value, index) => value === previous[index])
+    if (!onlyNameChanged) {
       void refreshTopModuleDiscovery()
+      return
+    }
+    const token = ++topModuleDiscoveryToken
+    const timer = setTimeout(() => {
+      if (token === topModuleDiscoveryToken) void refreshTopModuleDiscovery()
+    }, 250)
+    onCleanup(() => clearTimeout(timer))
   },
   { immediate: true },
 )

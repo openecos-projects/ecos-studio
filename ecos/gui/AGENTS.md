@@ -10,6 +10,16 @@ files.
 - `apps/renderer/src/` owns the Vue UI, Pinia state, and desktop API consumers.
 - `packages/shared/src/` is the canonical source for IPC channels, desktop API
   contracts, events, and serialized cross-process types.
+- `packages/ai-core/`, `packages/ai-ui/`, `packages/error-core/`, and
+  `packages/error-ui/` are [mirrored kits](packages/README.md). Do not edit
+  them locally. `scripts/kit-ownership.test.mjs` checks versions, schema
+  constants, file lists, and SHA-256 hashes against the kit sync manifests.
+- `apps/renderer/src/i18n/shared/` is also mirrored. Sync it from upstream rather
+  than editing it locally. `apps/renderer/src/i18n/glossaryAlignment.test.ts`
+  verifies the mirror and checks terminology across locales.
+- `scripts/architecture-guard.test.mjs` checks workspace dependency layers,
+  process boundaries, and import cycles. Only `apps/desktop-electron/` may
+  import Electron.
 
 ## Runtime Boundaries
 
@@ -65,12 +75,20 @@ pnpm --filter @ecos-studio/desktop-electron exec vitest run electron/path/to/fil
 - Build: `pnpm run build`
 - Environment diagnostics: `pnpm run doctor`
 - Electron smoke: `pnpm run desktop:build && pnpm run desktop:smoke`
-- E2E Desktop Flow (real app journey against the built app; requires the local EDA
-  toolchain and PDK, see below): `pnpm run desktop:build && pnpm run desktop:e2e`
+- Full desktop E2E suite: `pnpm run desktop:build && pnpm run desktop:e2e`
+
+After building the desktop app, use these scripts for narrower E2E runs:
+
+- `pnpm run desktop:e2e:contracts` — ECC CLI contracts only.
+- `pnpm run desktop:e2e:gui-fast` — CLI contracts and GUI workflows (CI's `gui-p0` journey).
+- `pnpm run desktop:e2e:native-editing` — Chip Viewer IPC, manual macro placement,
+  and wire/PDN editing (CI's separate `e2e-native-editing` job).
+- `pnpm run desktop:e2e:p0` — a local subset combining CLI, GUI, and native
+  editing tests, not the CI `gui-p0` selection.
 
 The E2E Desktop Flow suite under `apps/desktop-electron/e2e/` drives the real
-application through the preload bridge: it creates a project and workspace and
-runs the full rtl2gds flow, then gates the produced workspace with ECC's
+application through the preload bridge. The `rtl2gds` journey creates a project
+and workspace, runs the full flow, and optionally checks the result with ECC's
 signoff-lit suite. It needs a working toolchain environment
 (`CHIPCOMPILER_OSS_CAD_DIR`, `CHIPCOMPILER_ECC_SIZER_ROOT`,
 `CHIPCOMPILER_KEPLER_FORMAL_ROOT`) and an unzipped ICS55 PDK. Useful overrides:

@@ -25,6 +25,7 @@ vi.mock('./useWorkspace', () => ({
     workspaceSession: testState.workspaceSession,
     resourceVersions: ref({ all: 0, flow: 0, logs: 0 }),
     backendRuntimeEvents: testState.runtimeEvents,
+    backendRuntimeEventVersion: () => testState.runtimeEvents?.value.length,
   }),
 }))
 

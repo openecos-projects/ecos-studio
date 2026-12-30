@@ -124,18 +124,17 @@ async function save() {
     emit('refresh')
   } catch (error) {
     if (!mounted || projectRoot !== props.projectRoot) return
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      error.code === 'STUDIO_SOURCE_WRITE_CONFLICT'
-    ) {
+    const failure = typeof error === 'object' && error !== null ? error : null
+    if (failure && 'code' in failure && failure.code === 'STUDIO_SOURCE_WRITE_CONFLICT') {
       refreshAfterConflict()
       return
     }
     saveError.value =
       label('Could not save the timing file.', '无法保存时序文件。') +
       ' ' +
-      (error instanceof Error ? error.message : String(error))
+      (failure && 'message' in failure && typeof failure.message === 'string'
+        ? failure.message
+        : String(error))
   } finally {
     saving.value = false
   }

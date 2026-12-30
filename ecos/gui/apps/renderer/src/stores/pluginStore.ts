@@ -176,10 +176,19 @@ export const usePluginStore = defineStore('plugin', () => {
     }
   }
 
-  function _subscribeResourceProgress(resourceId: string): void {
+  function _subscribeResourceProgress(resourceId: string) {
     _sseConnections.get(resourceId)?.close()
-
-    const conn = subscribeResourceProgress(
+    let closeTimer: ReturnType<typeof setTimeout> | undefined
+    const conn = {
+      close() {
+        if (_sseConnections.get(resourceId) !== conn) return
+        clearTimeout(closeTimer)
+        _sseConnections.delete(resourceId)
+        subscription?.close()
+        _clearResourceProgress(resourceId)
+      },
+    }
+    const subscription = subscribeResourceProgress(
       resourceId,
       (progress) => {
         if (
@@ -188,8 +197,6 @@ export const usePluginStore = defineStore('plugin', () => {
           progress.phase === 'cancelled'
         ) {
           conn.close()
-          _sseConnections.delete(resourceId)
-          _clearResourceProgress(progress.resourceId)
           if (progress.phase === 'done' || progress.phase === 'cancelled') {
             delete resourceErrors.value[progress.resourceId]
           } else {
@@ -210,12 +217,19 @@ export const usePluginStore = defineStore('plugin', () => {
 
         _queueResourceProgress(progress)
       },
-      () => {
-        _clearProgressTimer(resourceId)
-        _sseConnections.delete(resourceId)
-      },
+      () => conn.close(),
     )
     _sseConnections.set(resourceId, conn)
+    return (started: boolean) => {
+      if (_sseConnections.get(resourceId) !== conn) return
+      if (!started) return conn.close()
+      // A 'started' reply can precede the terminal progress event. Allow queued
+      // events to drain, but release the listener even if that event is lost.
+      closeTimer = setTimeout(() => {
+        conn.close()
+        void fetchTools({ silent: true })
+      }, 1000)
+    }
   }
 
   async function loadMirrorPreference() {
@@ -233,10 +247,13 @@ export const usePluginStore = defineStore('plugin', () => {
   ): Promise<void> {
     delete resourceErrors.value[resourceId]
     _setResourceStatus(resourceId, 'installing')
-    _subscribeResourceProgress(resourceId)
+    const finish = _subscribeResourceProgress(resourceId)
+    let started = false
     try {
-      if (mirrorMode) await installResourceApi(resourceId, version, mirrorMode)
-      else await installResourceApi(resourceId, version)
+      const result = mirrorMode
+        ? await installResourceApi(resourceId, version, mirrorMode)
+        : await installResourceApi(resourceId, version)
+      started = result?.status === 'started'
       _cancelledResources.delete(resourceId)
       const pendingRefresh = _terminalRefreshes.get(resourceId)
       if (pendingRefresh) {
@@ -244,9 +261,6 @@ export const usePluginStore = defineStore('plugin', () => {
         await pendingRefresh
       }
     } catch (e) {
-      _sseConnections.get(resourceId)?.close()
-      _sseConnections.delete(resourceId)
-      _clearResourceProgress(resourceId)
       if (_cancelledResources.has(resourceId)) {
         _cancelledResources.delete(resourceId)
         delete resourceErrors.value[resourceId]
@@ -259,15 +273,19 @@ export const usePluginStore = defineStore('plugin', () => {
             : `Failed to install ${_resourceName(resourceId)}`,
         )
       }
+    } finally {
+      finish(started)
     }
   }
 
   async function updateResource(resourceId: string): Promise<void> {
     delete resourceErrors.value[resourceId]
     _setResourceStatus(resourceId, 'installing')
-    _subscribeResourceProgress(resourceId)
+    const finish = _subscribeResourceProgress(resourceId)
+    let started = false
     try {
-      await updateResourceApi(resourceId)
+      const result = await updateResourceApi(resourceId)
+      started = result?.status === 'started'
       _cancelledResources.delete(resourceId)
       const pendingRefresh = _terminalRefreshes.get(resourceId)
       if (pendingRefresh) {
@@ -275,9 +293,6 @@ export const usePluginStore = defineStore('plugin', () => {
         await pendingRefresh
       }
     } catch (e) {
-      _sseConnections.get(resourceId)?.close()
-      _sseConnections.delete(resourceId)
-      _clearResourceProgress(resourceId)
       if (_cancelledResources.has(resourceId)) {
         _cancelledResources.delete(resourceId)
         delete resourceErrors.value[resourceId]
@@ -290,6 +305,8 @@ export const usePluginStore = defineStore('plugin', () => {
             : `Failed to update ${_resourceName(resourceId)}`,
         )
       }
+    } finally {
+      finish(started)
     }
   }
 
@@ -309,15 +326,16 @@ export const usePluginStore = defineStore('plugin', () => {
     const resource = _resourceById(resourceId)
     const prevStatus = resource?.status
     const prevError = resource?.error ?? null
+    if (resource)
+      _setResourceStatus(
+        resourceId,
+        resource.type === 'tool' ? 'uninstalling' : 'removing',
+      )
     try {
       if (resource?.source === 'managed' || resource?.source === 'imported') {
         await removePdkInstallationApi(resourceId)
       } else {
         await uninstallResourceApi(resourceId)
-      }
-      if (resource) {
-        resource.status = resource.type === 'tool' ? 'uninstalling' : 'removing'
-        resource.error = null
       }
       await fetchTools({ silent: true })
     } catch (e) {

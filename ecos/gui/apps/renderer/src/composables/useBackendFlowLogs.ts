@@ -21,6 +21,7 @@ import { resolveProjectPathAccess } from '@/utils/projectFs'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
 import { isFlowExecutionActiveForWorkspace } from './useFlowRunner'
 import { useWorkspace } from './useWorkspace'
+import { watchRuntimeEvents } from './watchRuntimeEvents'
 import { isObsoleteBackendFlowStep } from './backendFlowProjection'
 
 export interface FlowLogSegment {
@@ -264,7 +265,12 @@ function eventMatchesWorkspace(
 }
 
 export function useBackendFlowLogs() {
-  const { backendRuntimeEvents, currentProject, workspaceSession } = useWorkspace()
+  const {
+    backendRuntimeEvents,
+    backendRuntimeEventVersion,
+    currentProject,
+    workspaceSession,
+  } = useWorkspace()
   const backgroundOperations = useBackgroundOperationStore()
   const handledEventIds = new Set<string>()
   const handledEventObjects = new WeakSet<object>()
@@ -672,11 +678,12 @@ export function useBackendFlowLogs() {
     },
     { immediate: true },
   )
-  watch(backendRuntimeEvents, (events) => consumeRuntimeEvents(events), {
-    deep: true,
-    flush: 'sync',
-    immediate: true,
-  })
+  watchRuntimeEvents(
+    backendRuntimeEvents,
+    backendRuntimeEventVersion,
+    consumeRuntimeEvents,
+    { replay: true },
+  )
   watch(
     () => activeOperation.value?.flow?.steps,
     (steps, previousSteps) => {

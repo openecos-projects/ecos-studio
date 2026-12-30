@@ -1,5 +1,6 @@
 import { ref, computed, getCurrentInstance, onUnmounted, watch } from 'vue'
 import { useWorkspace } from './useWorkspace'
+import { watchRuntimeEvents } from './watchRuntimeEvents'
 import { STEP_METADATA, getStepMetadata } from '@/api/type'
 import { readWorkspaceFlowResourceApi } from '@/api/workspaceResources'
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle'
@@ -155,8 +156,13 @@ async function readFrontendFlowWithRetry(
  * 负责从 flow.json 加载流程步骤并管理状态
  */
 export function useFlowStages() {
-  const { currentProject, resourceVersions, runtimeEvents, workspaceSession } =
-    useWorkspace()
+  const {
+    currentProject,
+    resourceVersions,
+    runtimeEvents,
+    runtimeEventVersion,
+    workspaceSession,
+  } = useWorkspace()
   const workspaceLifecycle = useWorkspaceLifecycle()
 
   // 动态加载的流程步骤
@@ -432,7 +438,7 @@ export function useFlowStages() {
     )
   }
 
-  function consumeRuntimeEvents(events: readonly unknown[] = runtimeEvents.value): void {
+  function consumeRuntimeEvents(events: readonly unknown[]): void {
     for (const event of events) processRuntimeEvent(event)
   }
 
@@ -533,10 +539,8 @@ export function useFlowStages() {
     },
   )
 
-  watch(runtimeEvents, (events) => consumeRuntimeEvents(events), {
-    deep: true,
-    flush: 'sync',
-    immediate: true,
+  watchRuntimeEvents(runtimeEvents, runtimeEventVersion, consumeRuntimeEvents, {
+    replay: true,
   })
 
   watch(

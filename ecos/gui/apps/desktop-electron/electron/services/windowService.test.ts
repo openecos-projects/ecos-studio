@@ -16,6 +16,7 @@ function createWindowDouble(isMaximized = false) {
   return {
     close: vi.fn(),
     closeListeners,
+    isDestroyed: vi.fn(() => false),
     isMaximized: vi.fn(() => isMaximized),
     listeners,
     maximize: vi.fn(),
@@ -43,6 +44,7 @@ function createWindowDouble(isMaximized = false) {
     setTitle: vi.fn(),
     unmaximize: vi.fn(),
     webContents: {
+      isDestroyed: vi.fn(() => false),
       send: vi.fn(),
     },
   }
@@ -65,6 +67,19 @@ describe('windowService', () => {
 
     expect(maximizedWindow.unmaximize).toHaveBeenCalledTimes(1)
     expect(maximizedWindow.maximize).not.toHaveBeenCalled()
+  })
+
+  it('skips initial and subsequent sends after window or web contents destruction', () => {
+    const window = createWindowDouble()
+    window.webContents.isDestroyed.mockReturnValue(true)
+    const dispose = bindWindowEvents(window, { onCloseRequest: vi.fn() })
+    window.listeners.get('resize')?.()
+    window.webContents.isDestroyed.mockReturnValue(false)
+    window.isDestroyed.mockReturnValue(true)
+    window.listeners.get('maximize')?.()
+    window.listeners.get('unmaximize')?.()
+    expect(window.webContents.send).not.toHaveBeenCalled()
+    dispose()
   })
 
   it('bridges resize and maximize state changes to renderer event channels', () => {

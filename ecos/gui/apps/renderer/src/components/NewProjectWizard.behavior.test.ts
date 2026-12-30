@@ -280,6 +280,32 @@ describe('NewProjectWizard behavior', () => {
     wrapper.unmount()
   })
 
+  it('debounces HDL discovery for project-name edits without delaying the source load', async () => {
+    const wrapper = mountNewWorkspace({ parameters: {}, rtl_list: ['/project/chip.v'] })
+    const wizard = wrapper.vm as unknown as {
+      currentStep: number
+      projectContext: { project_name: string }
+    }
+    try {
+      wizard.currentStep = 2
+      await flushPromises()
+      wizardMocks.discoverHdlModules.mockClear()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      wizard.projectContext.project_name = 'chip'
+      await vi.advanceTimersByTimeAsync(150)
+      wizard.projectContext.project_name = 'chip2'
+      await vi.advanceTimersByTimeAsync(249)
+      expect(wizardMocks.discoverHdlModules).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(wizardMocks.discoverHdlModules).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ designName: 'chip2' }),
+      )
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   const templateRoot = '/projects/my-starter'
   const templateRtl = `${templateRoot}/rtl/gcd.v`
   const templateSdc = `${templateRoot}/constraints/design.sdc`
@@ -1373,6 +1399,29 @@ describe('NewProjectWizard behavior', () => {
     wizard.projectContext.project_root = '/projects/new'
     await flushPromises()
     expect(wizard.externalPdkPaths).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('retries PDK discovery on returning to step two after a rejected load', async () => {
+    const wrapper = mount(NewProjectWizard, {
+      props: { initialConfig: { standaloneWorkspace: true } },
+      global: { stubs: { DesignFileTransfer: true, ...primevueStubs } },
+    })
+    await flushPromises()
+    const wizard = wrapper.vm as unknown as {
+      currentStep: number
+      hasLoadedPdks: boolean
+    }
+    wizardMocks.loadPdks.mockClear().mockRejectedValueOnce(Error('inventory unavailable'))
+    wizard.currentStep = 2
+    await flushPromises()
+    expect(wizard.hasLoadedPdks).toBe(false)
+    wizard.currentStep = 1
+    await flushPromises()
+    wizard.currentStep = 2
+    await flushPromises()
+    expect(wizardMocks.loadPdks).toHaveBeenCalledTimes(2)
+    expect(wizard.hasLoadedPdks).toBe(true)
     wrapper.unmount()
   })
 

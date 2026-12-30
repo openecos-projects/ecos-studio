@@ -6,7 +6,7 @@ import {
 } from '@ecos-studio/shared'
 import { disconnectRunnerClients } from '../services/aiRunner/runnerClient'
 import { confirmWindowClose } from '../services/windowService'
-import { ShutdownCoordinator } from './shutdownCoordinator'
+import { logShutdownFailure, ShutdownCoordinator } from './shutdownCoordinator'
 import type { ShutdownScope } from './shutdownBlockers'
 
 interface RuntimeHost {
@@ -54,10 +54,15 @@ export function createShutdownCoordinator(
     disconnectRunnerClients,
     approve: async (scope) => {
       if (scope.kind === 'application') {
-        await disposeCopilot?.()
-        await disposeViewer?.()
+        for (const dispose of [disposeCopilot, disposeViewer]) {
+          try {
+            await dispose?.()
+          } catch (error) {
+            logShutdownFailure(error)
+          }
+        }
         for (const window of BrowserWindow.getAllWindows()) {
-          confirmWindowClose(window)
+          if (!window.isDestroyed()) confirmWindowClose(window)
         }
         app.quit()
         return
@@ -74,7 +79,15 @@ export function createShutdownCoordinator(
     forceTerminate: (workspaceHandles) => runtime.forceShutdown(workspaceHandles),
     flushRuntimeState: () => runtime.flushPendingState(),
     listWindowIds: () =>
-      BrowserWindow.getAllWindows().map((window) => window.webContents.id),
+      BrowserWindow.getAllWindows()
+        .filter(
+          (window) =>
+            !window.isDestroyed() &&
+            !window.webContents.isDestroyed() &&
+            !window.webContents.isLoadingMainFrame() &&
+            !window.webContents.isCrashed(),
+        )
+        .map((window) => window.webContents.id),
     markCreationsUnfinished: (windowIds) => journal.markActiveUnfinished(windowIds),
     operationProjection: async () =>
       withoutDetachedFlows(await runtime.reconcileOperationProjection()),
@@ -114,7 +127,11 @@ export function createShutdownCoordinator(
     },
     requestRendererCleanup: (attemptId, windowIds) => {
       for (const window of BrowserWindow.getAllWindows()) {
-        if (windowIds.includes(window.webContents.id)) {
+        if (
+          !window.isDestroyed() &&
+          !window.webContents.isDestroyed() &&
+          windowIds.includes(window.webContents.id)
+        ) {
           window.webContents.send(desktopApiEventChannels.shutdownCleanupRequested, {
             attemptId,
           })
@@ -124,16 +141,15 @@ export function createShutdownCoordinator(
     waitForRuntimeIdle: (workspaceHandles) => runtime.waitForIdle(workspaceHandles),
   })
 
-  runtime.onOperationProjectionInvalidated(() => {
-    void coordinator.notifyBlockersChanged()
-  })
-  journal.onInvalidated(() => {
-    void coordinator.notifyBlockersChanged()
-  })
+  const notify = () => {
+    void coordinator.notifyBlockersChanged().catch(logShutdownFailure)
+  }
+  runtime.onOperationProjectionInvalidated(notify)
+  journal.onInvalidated(notify)
   app.on('before-quit', (event) => {
     if (coordinator.isApplicationApproved()) return
     event.preventDefault()
-    void coordinator.requestApplicationQuit()
+    void coordinator.requestApplicationQuit().catch(logShutdownFailure)
   })
   return coordinator
 }

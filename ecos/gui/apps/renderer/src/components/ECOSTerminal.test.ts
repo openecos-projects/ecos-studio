@@ -46,7 +46,7 @@ const testState = vi.hoisted(() => {
       parent.append(this.element)
     }
 
-    write() {}
+    readonly write = vi.fn()
 
     readonly writeln = vi.fn()
 
@@ -60,8 +60,14 @@ const testState = vi.hoisted(() => {
     clearDecorations: vi.fn(),
     desktopApi: {
       shell: {
-        onData: vi.fn(() => () => undefined),
-        onExit: vi.fn(() => () => undefined),
+        onData: vi.fn(
+          (_callback: (event: { sessionId: string; data: string }) => void) => () =>
+            undefined,
+        ),
+        onExit: vi.fn(
+          (_callback: (event: { sessionId: string; exitCode: number }) => void) => () =>
+            undefined,
+        ),
         createSession: vi.fn(),
         resize: vi.fn(),
         write: vi.fn(),
@@ -168,6 +174,114 @@ describe('ECOSTerminal directory navigation', () => {
     expect(testState.FakeTerminal.instances[1].focus).toHaveBeenCalled()
     expect(shell.kill).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('preserves a new active tab while another tab is waiting for its PTY to stop', async () => {
+    const wrapper = mountTerminal(true)
+    await flushPromises()
+    const shell = testState.desktopApi.shell
+    let finish!: () => void
+    shell.kill.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    )
+    await wrapper.get('.terminal-session-delete').trigger('click')
+    shell.createSession.mockResolvedValueOnce({ sessionId: 'new', shell: '/bin/zsh' })
+    await wrapper.get('.terminal-actions button').trigger('click')
+    await flushPromises()
+    finish()
+    await flushPromises()
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(1)
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('zsh')
+    expect(wrapper.emitted('collapse')).toBeUndefined()
+    wrapper.unmount()
+    expect(shell.kill).toHaveBeenLastCalledWith('new')
+  })
+
+  it('bounds both startup data and the number of pending PTYs', async () => {
+    const shell = testState.desktopApi.shell
+    let start!: (value: unknown) => void
+    shell.createSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        start = resolve
+      }),
+    )
+    const wrapper = mountTerminal(true)
+    await flushPromises()
+    const data = shell.onData.mock.lastCall![0]
+    data({ sessionId: 'shell', data: 'evicted' })
+    for (let i = 0; i < 32; i++) data({ sessionId: `unknown-${i}`, data: 'buffered' })
+    const output = 'x'.repeat(512 * 1024) + 'tail'
+    data({ sessionId: 'shell', data: output })
+    start({ sessionId: 'shell', shell: '/bin/bash' })
+    await flushPromises()
+    const written = testState.FakeTerminal.instances[0].write.mock.calls[0][0] as string
+    expect(written.length).toBeLessThan(output.length)
+    expect(written.endsWith('tail')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('drops pre-start output on exit', async () => {
+    const shell = testState.desktopApi.shell
+    let start!: (value: unknown) => void
+    shell.createSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        start = resolve
+      }),
+    )
+    const wrapper = mountTerminal(true)
+    await flushPromises()
+    const data = shell.onData.mock.lastCall![0]
+    data({ sessionId: 'shell', data: 'stale' })
+    shell.onExit.mock.lastCall![0]({ sessionId: 'shell', exitCode: 0 })
+    data({ sessionId: 'shell', data: 'fresh' })
+    start({ sessionId: 'shell', shell: '/bin/bash' })
+    await flushPromises()
+    expect(testState.FakeTerminal.instances[0].write).toHaveBeenCalledExactlyOnceWith(
+      'fresh',
+      expect.any(Function),
+    )
+    wrapper.unmount()
+  })
+
+  it('cancels pending layout work without scheduling new frames during teardown', async () => {
+    const wrapper = mountTerminal()
+    const schedule = vi.fn(() => 23)
+    const cancel = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', schedule)
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    try {
+      await wrapper.setProps({ expanded: true })
+      await flushPromises()
+      const count = schedule.mock.calls.length
+      wrapper.unmount()
+      expect(cancel).toHaveBeenCalledWith(23)
+      expect(schedule).toHaveBeenCalledTimes(count)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('kills a late PTY without replaying buffered data or focusing a disposed terminal', async () => {
+    const shell = testState.desktopApi.shell
+    let start!: (value: unknown) => void
+    shell.createSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        start = resolve
+      }),
+    )
+    const wrapper = mountTerminal(true)
+    await flushPromises()
+    shell.onData.mock.lastCall![0]({ sessionId: 'late', data: 'buffered' })
+    const terminal = testState.FakeTerminal.instances[0]
+    wrapper.unmount()
+    start({ sessionId: 'late', shell: '/bin/bash' })
+    await flushPromises()
+    expect(shell.kill).toHaveBeenCalledExactlyOnceWith('late')
+    expect(terminal.write).not.toHaveBeenCalled()
+    expect(terminal.focus).not.toHaveBeenCalled()
+    expect(terminal.dispose).toHaveBeenCalledOnce()
   })
 
   it('shows a startup failure without listing a different directory', async () => {

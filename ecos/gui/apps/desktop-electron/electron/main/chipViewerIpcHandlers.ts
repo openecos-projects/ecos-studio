@@ -1,3 +1,4 @@
+import { resolveChipViewerEditDomain } from '../services/chipViewer/chipViewerEditDomain'
 import { registerChipViewerVisualIpc } from './registerChipViewerVisualIpc'
 import { realpath } from 'node:fs/promises'
 import {
@@ -114,12 +115,9 @@ export function registerChipViewerCommands(
     const { mode } = input
     if (mode !== undefined && mode !== 'view' && mode !== 'edit' && mode !== 'replay')
       invalid()
-    if (
-      input.editDomain !== undefined &&
-      !['none', 'macro', 'pdn', 'routing'].some((domain) => domain === input.editDomain)
-    )
-      invalid()
     const step = stepName(input.step)
+    const editDomain = resolveChipViewerEditDomain(step, mode)
+    if (input.editDomain !== undefined && input.editDomain !== editDomain) invalid()
     const theme = input.theme === undefined ? undefined : themeName(input.theme)
     const includeWorkspaceState = optionalBoolean(input.includeWorkspaceState)
     const projectPath = await authorizedRoot(input.projectPath)
@@ -127,6 +125,7 @@ export function registerChipViewerCommands(
       projectPath,
       step,
       mode,
+      ...(input.editDomain === undefined ? {} : { editDomain }),
       ...(theme === undefined ? {} : { theme }),
       ...(includeWorkspaceState === undefined ? {} : { includeWorkspaceState }),
     }

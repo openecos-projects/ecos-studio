@@ -38,6 +38,7 @@ const testState = vi.hoisted(() => ({
     lastOpened: new Date('2026-09-04T00:00:00.000Z'),
   },
   route: { fullPath: '/workspace/projects', path: '/workspace/projects', query: {} },
+  routerReplace: vi.fn(),
   routerPush: vi.fn(),
   showToast: vi.fn(),
   registerProjectRoot: vi.fn(async (path: string) => path),
@@ -63,7 +64,7 @@ const testState = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => reactive(testState.route),
-  useRouter: () => ({ push: testState.routerPush, replace: vi.fn() }),
+  useRouter: () => ({ push: testState.routerPush, replace: testState.routerReplace }),
 }))
 vi.mock('../composables/useWorkspace', async () => {
   const { computed } = await import('vue')
@@ -393,6 +394,46 @@ describe('ProjectsView background lifecycle integration', () => {
       }
     },
   )
+
+  it('waits for search input to settle before reading metadata for other projects', async () => {
+    const { studioMetaApi } = await import('@/api/studioMeta')
+    const read = vi.spyOn(studioMetaApi, 'read')
+    vi.mocked(loadProjectHistory).mockResolvedValue([
+      historyProject(1),
+      historyProject(2),
+    ])
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      read.mockClear()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const input = wrapper.get('input[aria-label="Search projects or workspaces"]')
+      await input.setValue('pro')
+      await vi.advanceTimersByTimeAsync(100)
+      await input.setValue('project')
+      await vi.advanceTimersByTimeAsync(149)
+      expect(read).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(read).toHaveBeenCalledExactlyOnceWith('/projects/project-2')
+    } finally {
+      wrapper.unmount()
+      read.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads each project manifest only once on mount', async () => {
+    vi.mocked(readProjectManagementManifest).mockClear()
+    const wrapper = mountHub()
+    try {
+      await flushPromises()
+      expect(readProjectManagementManifest).toHaveBeenCalledExactlyOnceWith(
+        '/projects/demo',
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
 
   it('opens RTL Studio for the backend project from its Sources tab', async () => {
     const wrapper = mountHub()
@@ -875,6 +916,22 @@ describe('ProjectsView background lifecycle integration', () => {
       label: 'Completed',
       state: 'success',
     })
+  })
+
+  it('stays on /projects if the workspace is unavailable and there is no return route', async () => {
+    testState.route.fullPath = testState.route.path = '/projects'
+    testState.openProject.mockResolvedValue(false)
+    const wrapper = mountHub()
+    await flushPromises()
+    testState.routerReplace.mockClear()
+    await wrapper.get('button[aria-label="Open workspace ws_0001"]').trigger('click')
+    await flushPromises()
+    expect(testState.openProject).toHaveBeenCalledOnce()
+    expect(testState.routerReplace).not.toHaveBeenCalledWith('/workspace/home')
+    expect(testState.routerPush).not.toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/workspace/home' }),
+    )
+    wrapper.unmount()
   })
 
   it('keeps opening after the Project Management route is normalized', async () => {

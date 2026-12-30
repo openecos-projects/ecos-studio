@@ -254,6 +254,10 @@ const acceptedWorkChannels = new Set<string>([
   desktopApiIpcChannels.studioSourcesWriteFile,
   desktopApiIpcChannels.studioSourcesScaffoldTemplate,
   desktopApiIpcChannels.projectManifestMutate,
+  desktopApiIpcChannels.projectManagementImportWorkspace,
+  desktopApiIpcChannels.projectManagementRepairConsistency,
+  desktopApiIpcChannels.projectEccConfigWrite,
+  desktopApiIpcChannels.areaEstimateApplyProjectCoreUtil,
   desktopApiIpcChannels.workspaceSaveFrontendSources,
   desktopApiIpcChannels.workspaceRestoreFrontendRevision,
   desktopApiIpcChannels.workspaceExportFrontendRevision,
@@ -1073,7 +1077,10 @@ export function registerIpc(
     }
   >()
   const workspaceHandleClosePromises = new Map<string, Promise<unknown>>()
-  const backendWorkspaceOpenClaims = new Map<string, IpcMainInvokeEvent['sender']>()
+  const backendWorkspaceOpenClaims = new Map<
+    string,
+    { sender: IpcMainInvokeEvent['sender']; opening: Promise<unknown> }
+  >()
   const executionProgressSignatures = new Map<string, string>()
   /** Last runtime.ready per tool and directory, replayed when a handle subscribes. */
   const lastReadyByDirectory = new Map<string, EccRuntimeEvent>()
@@ -1251,6 +1258,14 @@ export function registerIpc(
   }
 
   const invalidateExecutionForRuntimeEvent = (payload: EccRuntimeEvent): void => {
+    if (
+      payload.type === 'operation.completed' ||
+      payload.type === 'operation.failed' ||
+      payload.type === 'operation.cancelled'
+    ) {
+      executionProgressSignatures.delete(payload.operationId)
+      return
+    }
     if (payload.type !== 'runtime.protocol') return
     const event = payload.event
     if (event.type !== 'execution.progress') return
@@ -1262,6 +1277,9 @@ export function registerIpc(
     const signature = `${String(event.payload.state ?? '')}:${event.payload.step}`
     if (executionProgressSignatures.get(event.operationId) === signature) return
     executionProgressSignatures.set(event.operationId, signature)
+    if (executionProgressSignatures.size > 256) {
+      executionProgressSignatures.delete(executionProgressSignatures.keys().next().value!)
+    }
     services.backendProjectComparisonService.invalidateExecution()
   }
 
@@ -1370,23 +1388,20 @@ export function registerIpc(
   const detachTrackedWorkspaceHandle = async (
     workspaceHandle: string,
   ): Promise<unknown> => {
-    const existingClose = workspaceHandleClosePromises.get(workspaceHandle)
-    if (existingClose) {
-      return await existingClose
-    }
-
     const subscription = workspaceHandleSubscriptions.get(workspaceHandle)
-    if (subscription) {
-      workspaceHandleSubscriptions.delete(workspaceHandle)
-      if (typeof subscription.sender.off === 'function') {
-        subscription.sender.off('destroyed', subscription.onDestroyed)
-      }
+    if (!subscription) return
+    workspaceHandleSubscriptions.delete(workspaceHandle)
+    services.shutdownCoordinator?.untrackWorkspaceHandle(workspaceHandle)
+    if (typeof subscription.sender.off === 'function') {
+      subscription.sender.off('destroyed', subscription.onDestroyed)
     }
+    const existingClose = workspaceHandleClosePromises.get(workspaceHandle)
+    if (existingClose) return await existingClose
 
     // Backend release is lifecycle-aware: active work is retained, then an
     // unreferenced Session closes only after terminal snapshot finalization.
     const closePromise =
-      subscription?.designTool === 'backend'
+      subscription.designTool === 'backend'
         ? services.eccRuntimeService.releaseWorkspace({ workspaceHandle })
         : Promise.resolve({ ok: true })
     const trackedClosePromise = closePromise.finally(() => {
@@ -1747,12 +1762,25 @@ export function registerIpc(
     return result
   })
 
+  const comparisonSelections = new Map<number, symbol | null>()
   handle(
     desktopApiIpcChannels.backendProjectComparisonSelectProject,
     async (event, request) => {
       if (!isRecord(request) || typeof request.projectRootLocator !== 'string') {
         throw new Error('Backend project comparison selection is invalid.')
       }
+      const windowId = event.sender.id
+      if (!comparisonSelections.has(windowId)) {
+        event.sender.once?.('destroyed', () => comparisonSelections.delete(windowId))
+      }
+      const selection = Symbol()
+      comparisonSelections.set(windowId, selection)
+      const isCurrent = () => comparisonSelections.get(windowId) === selection
+      const superseded = {
+        ok: false,
+        code: 'invalid-project',
+        detail: 'Project selection superseded.',
+      } as const
       let projectRoot: string | undefined
       try {
         try {
@@ -1761,16 +1789,19 @@ export function registerIpc(
           if (!isNodeErrorWithCode(error, 'PROJECT_ROOT_NOT_REGISTERED')) {
             throw error
           }
+          if (!isCurrent()) return superseded
           projectRoot = await services.workspaceService.registerProjectRoot(
             request.projectRootLocator,
           )
         }
         if (!projectRoot) {
+          if (!isCurrent()) return superseded
           try {
             projectRoot = await services.workspaceService.registerProjectReadRoot(
               request.projectRootLocator,
             )
           } catch {
+            if (!isCurrent()) return superseded
             // Project Management browses projects independently of the active
             // workspace, so fall back to a dedicated read scope when the
             // selected project does not declare the active workspace.
@@ -1781,6 +1812,7 @@ export function registerIpc(
           }
         }
       } catch (error) {
+        if (!isCurrent()) return superseded
         // Neither read scope grant succeeded (for example the project manifest
         // is invalid); surface that as a selection result instead of an IPC
         // failure.
@@ -1790,12 +1822,10 @@ export function registerIpc(
           detail: error instanceof Error ? error.message : String(error),
         }
       }
-      return await services.backendProjectComparisonService.selectProject(
-        event.sender.id,
-        {
-          projectRootLocator: projectRoot,
-        },
-      )
+      if (!isCurrent()) return superseded
+      return await services.backendProjectComparisonService.selectProject(windowId, {
+        projectRootLocator: projectRoot,
+      })
     },
   )
 
@@ -1805,8 +1835,10 @@ export function registerIpc(
       if (!isRecord(request) || typeof request.projectComparisonContextId !== 'string') {
         throw new Error('Backend project comparison close request is invalid.')
       }
+      const windowId = event.sender.id
+      if (comparisonSelections.has(windowId)) comparisonSelections.set(windowId, null)
       await services.backendProjectComparisonService.closeProject(
-        event.sender.id,
+        windowId,
         request.projectComparisonContextId,
       )
     },
@@ -2670,8 +2702,9 @@ export function registerIpc(
           content as string,
         )
       }
+      const workspaceRoot = await services.workspaceService.getProjectRoot()
       invalidateBackendWorkspaceForSender(event.sender)
-      services.backendProjectComparisonService.invalidateWorkspace(path as string)
+      services.backendProjectComparisonService.invalidateWorkspace(workspaceRoot)
     },
   )
 
@@ -3365,17 +3398,7 @@ export function registerIpc(
             normalizeWorkspacePath(runtimeRequest.directory),
           )
         : runtimeRequest.directory
-    if (
-      designTool === 'backend' &&
-      (workspaceOwnedByAnotherSender(event.sender, openDirectory) ||
-        backendWorkspaceOpenClaims.has(openDirectory))
-    ) {
-      throw new Error('Workspace Runtime Session is owned by another window.')
-    }
-    if (designTool === 'backend') {
-      backendWorkspaceOpenClaims.set(openDirectory, event.sender)
-    }
-    try {
+    const open = async () => {
       const existingHandle =
         designTool === 'backend'
           ? workspaceHandleForSender(event.sender, openDirectory)
@@ -3396,10 +3419,25 @@ export function registerIpc(
           trackWorkspaceHandle(event.sender, workspaceHandle, directory, designTool)
       }
       return result
+    }
+    if (designTool === 'frontend') return open()
+
+    // Only the first caller opens, tracks and releases the directory claim.
+    const active = backendWorkspaceOpenClaims.get(openDirectory)
+    const claim = active?.sender
+    if (
+      (claim !== undefined && claim !== event.sender) ||
+      workspaceOwnedByAnotherSender(event.sender, openDirectory)
+    ) {
+      throw new Error('Workspace Runtime Session is owned by another window.')
+    }
+    if (active) return active.opening
+    const opening = open()
+    backendWorkspaceOpenClaims.set(openDirectory, { sender: event.sender, opening })
+    try {
+      return await opening
     } finally {
-      if (backendWorkspaceOpenClaims.get(openDirectory) === event.sender) {
-        backendWorkspaceOpenClaims.delete(openDirectory)
-      }
+      backendWorkspaceOpenClaims.delete(openDirectory)
     }
   })
 
@@ -3780,7 +3818,7 @@ export function registerIpc(
     let exited = false
     const onDestroyed = (): void => {
       if (!sessionId) return
-      void killShellSession(sessionId)
+      void killShellSession(sessionId).catch(() => undefined)
     }
 
     const create = () =>

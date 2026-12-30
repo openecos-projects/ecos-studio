@@ -5,6 +5,7 @@ import type { DesignRuntimeEvent, EccBackgroundOperation } from '@ecos-studio/sh
 const state = vi.hoisted(() => ({
   currentProject: null as Ref<{ path: string } | null> | null,
   backendRuntimeEvents: null as Ref<DesignRuntimeEvent[]> | null,
+  backendNonLogEventVersion: null as Ref<number> | null,
   operation: null as EccBackgroundOperation | null,
   session: {
     clear: vi.fn(),
@@ -72,6 +73,7 @@ vi.mock('./useWorkspace', () => ({
   useWorkspace: () => ({
     currentProject: state.currentProject,
     backendRuntimeEvents: state.backendRuntimeEvents,
+    backendNonLogEventVersion: state.backendNonLogEventVersion,
   }),
 }))
 
@@ -103,6 +105,7 @@ describe('useBackendFlowStages runtime projection', () => {
   beforeEach(() => {
     state.currentProject = ref({ path: '/project/ws-a' })
     state.backendRuntimeEvents = ref([])
+    state.backendNonLogEventVersion = ref(0)
     state.operation = null
     state.session.projection.status = 'ready'
     state.session.projection.data.flow.status = 'ready'
@@ -126,6 +129,18 @@ describe('useBackendFlowStages runtime projection', () => {
     expect(useBackendFlowStages().flowProjectionAvailable.value).toBe(available)
   })
 
+  it('does not rebuild the DAG on log pushes, but consumes the next non-log event', () => {
+    const flow = useBackendFlowStages()
+    const before = flow.projectedSteps.value
+    state.backendRuntimeEvents!.value.push(runtimeEvent('step.log'))
+    expect(flow.projectedSteps.value).toBe(before)
+    state.backendRuntimeEvents!.value.push(
+      runtimeEvent('step.started', { step: 'Synthesis' }),
+    )
+    state.backendNonLogEventVersion!.value++
+    expect(flow.projectedSteps.value).not.toBe(before)
+  })
+
   it('lets a real step-start event replace the optimistic first step', () => {
     const flow = useBackendFlowStages()
     expect(flow.dynamicFlowStages.value.map((step) => step.label)).not.toContain(
@@ -145,6 +160,7 @@ describe('useBackendFlowStages runtime projection', () => {
     state.backendRuntimeEvents!.value.push(
       runtimeEvent('step.started', { state: 'Ongoing', step: 'place' }),
     )
+    state.backendNonLogEventVersion!.value++
 
     expect(
       flow.dynamicFlowStages.value.filter((step) => step.state === 'Ongoing'),

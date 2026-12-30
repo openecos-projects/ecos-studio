@@ -51,6 +51,10 @@ async function refreshHardenGds() {
     if (result.unavailableReason === 'error' && result.errorMessage) {
       errorMessage.value = result.errorMessage
     }
+  } catch (error) {
+    hardenGdsPath.value = null
+    hardenUnavailableReason.value = 'error'
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   } finally {
     loadingHarden.value = false
   }
@@ -78,6 +82,8 @@ async function openHardenGds() {
       { showToast: props.showToast },
     )
     if (ok) emit('close')
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   } finally {
     opening.value = false
   }
@@ -88,27 +94,29 @@ async function pickAndOpenAnyGds() {
   const api = getOptionalDesktopApi()
   if (!api) return
   errorMessage.value = ''
-  const picked = await api.dialog.pickFiles({
-    title: label(
-      'Select a GDS layout file to open in KLayout',
-      '选择要在 KLayout 中打开的 GDS 版图文件',
-    ),
-    filters: [
-      {
-        name: label('GDS / OASIS Layout', 'GDS / OASIS 版图'),
-        extensions: ['gds', 'gds.gz', 'gds2', 'oas', 'oas.gz'],
-      },
-    ],
-  })
-  const selectedPath = picked?.[0]
-  if (!selectedPath) return
   opening.value = true
   try {
+    const picked = await api.dialog.pickFiles({
+      title: label(
+        'Select a GDS layout file to open in KLayout',
+        '选择要在 KLayout 中打开的 GDS 版图文件',
+      ),
+      filters: [
+        {
+          name: label('GDS / OASIS Layout', 'GDS / OASIS 版图'),
+          extensions: ['gds', 'gds.gz', 'gds2', 'oas', 'oas.gz'],
+        },
+      ],
+    })
+    const selectedPath = picked?.[0]
+    if (!selectedPath) return
     const ok = await launchGdsView(
       { gdsPath: selectedPath },
       { showToast: props.showToast },
     )
     if (ok) emit('close')
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   } finally {
     opening.value = false
   }

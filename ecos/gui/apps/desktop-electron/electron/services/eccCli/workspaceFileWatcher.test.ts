@@ -33,6 +33,20 @@ async function atomicReplace(path: string, content: string): Promise<void> {
 }
 
 describe('watchWorkspaceOperationFiles', () => {
+  it('settles ready when closed immediately', async () => {
+    const { projectRoot, workspace } = await writeWorkspace()
+    const onTrigger = vi.fn()
+    const watcher = watchWorkspaceOperationFiles({
+      projectRoot,
+      workspaceDirectory: workspace,
+      debounceMs: 1,
+      onTrigger,
+      onError: vi.fn(),
+    })
+    await watcher.close()
+    await expect(watcher.ready).resolves.toBeUndefined()
+    expect(onTrigger).not.toHaveBeenCalled()
+  })
   it('triggers on the atomic replacement of home/flow.json', async () => {
     const { projectRoot, workspace } = await writeWorkspace()
     const onTrigger = vi.fn()

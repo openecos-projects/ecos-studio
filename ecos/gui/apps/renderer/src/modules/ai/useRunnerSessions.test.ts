@@ -53,6 +53,12 @@ it('normalizes projectRoot paths across refresh, events and perform without drop
   expect(exposed.selected.value?.sessionId).toBe('ap-1')
   expect(api.subscribe).toHaveBeenCalledOnce()
 
+  const before = exposed.sessions.value
+  await exposed.perform(async () => ({ ...session }))
+  expect(exposed.sessions.value).toBe(before)
+  await exposed.perform(async () => ({ ...session, repairRound: 2 }))
+  expect(exposed.selected.value?.repairRound).toBe(2)
+
   const updated = {
     ...session,
     status: 'succeeded',
@@ -67,6 +73,11 @@ it('normalizes projectRoot paths across refresh, events and perform without drop
   await vi.waitFor(() => expect(api.getAutopilot).toHaveBeenCalledOnce())
   await flushPromises()
   expect(exposed.selected.value?.status).toBe('succeeded')
+
+  const last = exposed.sessions.value
+  await exposed.perform(async () => ({ ...updated, status: 'running_first_pass' }))
+  expect(exposed.sessions.value).not.toBe(last)
+  expect(exposed.selected.value?.status).toBe('running_first_pass')
 
   const launched = {
     ...session,

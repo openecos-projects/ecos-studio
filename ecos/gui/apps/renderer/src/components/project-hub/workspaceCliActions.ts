@@ -1,6 +1,5 @@
 import { normalizeLocalPath } from '@ecos-studio/shared'
 import { CMDEnum } from '@/api/type'
-import { closeWorkspaceApi } from '@/api/workspace'
 import {
   refreshConfigApi,
   resetFlowApi,
@@ -8,6 +7,11 @@ import {
   startStepOperationApi,
 } from '@/api/flow'
 import { mutateProjectManifest } from '@/api/projectManifest'
+import {
+  beginWorkspaceOpen,
+  claimWorkspaceHandle,
+  finishWorkspaceOpen,
+} from '@/composables/pendingWorkspaceHandles'
 import { useWorkspaceLifecycle } from '@/composables/useWorkspaceLifecycle'
 import { getDesktopApi } from '@/platform/desktop'
 import { useBackgroundOperationStore } from '@/stores/backgroundOperationStore'
@@ -64,19 +68,19 @@ export async function withWorkspaceHandle<T extends { workspaceRevision?: number
       workspaceHandle: session.workspaceId,
       workspaceRevision: session.workspaceRevision,
     })
-  const result = await getDesktopApi().runtime.workspace.open({
-    designTool: 'backend',
-    directory,
-  })
-  if (!result.workspaceHandle) throw new Error('Missing workspace handle')
-  const { workspaceHandle } = result
+  const pending = beginWorkspaceOpen(directory, 'backend')
   try {
+    const result = await getDesktopApi().runtime.workspace.open({
+      designTool: 'backend',
+      directory,
+    })
+    const { workspaceHandle } = result
+    if (!workspaceHandle) throw new Error('Missing workspace handle')
+    claimWorkspaceHandle(pending, workspaceHandle, !result.reused)
     if (!valid(result.workspaceRevision)) throw new Error('Missing workspace revision')
     return await execute({ workspaceHandle, workspaceRevision: result.workspaceRevision })
   } finally {
-    const current = lifecycle.session.value
-    if (current.state !== 'active' || current.workspaceId !== workspaceHandle)
-      await closeWorkspaceApi(workspaceHandle)
+    await finishWorkspaceOpen(pending)
   }
 }
 

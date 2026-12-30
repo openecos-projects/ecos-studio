@@ -59,7 +59,7 @@ it('shows the sidebar only in frontend workspaces outside project management', a
     {
       global: {
         plugins: [pinia, router],
-        stubs: { FrontendLeftSidebar: true, LeftSidebar: true },
+        stubs: { FrontendLeftSidebar: true },
       },
     },
   )
@@ -226,6 +226,35 @@ it('restores Electron file scope before starting backend workspace session on mo
     restoreActiveWorkspaceFileScope.mockReset()
     restoreActiveWorkspaceFileScope.mockResolvedValue(undefined)
   }
+})
+
+it('keeps the backend session alive through a cancelled route leave', async () => {
+  const pinia = createPinia()
+  const dispose = vi.spyOn(useBackendWorkspaceSession(pinia), 'dispose')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      {
+        path: '/workspace',
+        component: WorkspaceViewWrapper,
+        children: [{ path: 'home', component: { template: '<div />' } }],
+      },
+      { path: '/', component: { template: '<div />' } },
+    ],
+  })
+  await router.push('/workspace/home')
+  const wrapper = mount(
+    { template: '<router-view />' },
+    { global: { plugins: [pinia, router] } },
+  )
+  const allowLeave = router.beforeEach(() => false)
+  await router.push('/')
+  expect(dispose).not.toHaveBeenCalled()
+  allowLeave()
+  await router.push('/')
+  await flushPromises()
+  expect(dispose).toHaveBeenCalledOnce()
+  wrapper.unmount()
 })
 
 it('skips backend session start if unmounted before file scope restoration finishes', async () => {

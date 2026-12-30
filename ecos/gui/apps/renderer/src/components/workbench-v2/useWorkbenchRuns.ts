@@ -87,10 +87,8 @@ export function useWorkbenchRuns(path: Readonly<Ref<string | undefined>>) {
     },
   )
   watch(
-    () => backendRuntimeEvents.value.length,
-    () => {
-      const events = backendRuntimeEvents.value
-      const latest = events[events.length - 1]
+    () => backendRuntimeEvents.value[backendRuntimeEvents.value.length - 1],
+    (latest) => {
       if (
         latest?.type === 'runtime.protocol' &&
         /completed|failed|cancelled|finished/.test(

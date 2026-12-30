@@ -759,6 +759,43 @@ describe('WorkspaceService', () => {
     expect(runtimeMutationGuard.isWorkspaceRuntimeActive).toHaveBeenCalledWith(targetPath)
   })
 
+  it('refuses to discard a symlink even when the destination is missing', async () => {
+    const root = await createTempDir('ecos-discard-symlink-')
+    const link = join(root, 'ws')
+    await symlink(join(root, 'missing'), link, 'dir')
+    const { service } = createWorkspaceService(root, link)
+    await expect(service.discardFailedWorkspaceCreate(link)).rejects.toThrow(
+      'symbolic link',
+    )
+  })
+
+  it.each(['delete', 'retain', 'rollback'] as const)(
+    'defers %s recovery without losing the journal when project.json is unreadable',
+    async (mode) => {
+      const root = await createTempDir('ecos-recovery-corrupt-')
+      const target = join(root, 'ws_0001')
+      const journals = join(root, '.workspace-replacement-journals')
+      await mkdir(target)
+      await writeFile(join(target, 'marker'), 'old')
+      const { service } = createWorkspaceService(root, target)
+      const replacement = await service.prepareProjectDirectoryReplacement(target)
+      if (!replacement) throw new Error('Expected replacement token')
+      if (mode !== 'rollback')
+        await service.setProjectDirectoryReplacementRecoveryMode(replacement.id, mode)
+      await mkdir(target)
+      await writeFile(join(target, 'marker'), 'new')
+      await writeFile(join(root, 'project.json'), '{')
+      const restarted = createWorkspaceService(root, target).service
+      await restarted.recoverProjectDirectoryReplacements()
+      expect(await readdir(journals)).toHaveLength(1)
+      expect(await readFile(join(replacement.backupPath, 'marker'), 'utf8')).toBe('old')
+      expect(await readFile(join(target, 'marker'), 'utf8')).toBe('new')
+      await writeFile(join(root, 'project.json'), '{"workspaces":[]}')
+      await restarted.recoverProjectDirectoryReplacements()
+      expect(await readdir(journals)).toEqual([])
+    },
+  )
+
   it('restores an uncommitted replacement from its durable journal after restart', async () => {
     const directory = await createTempDir('ecos-workspace-service-recovery-rollback-')
     const targetPath = join(directory, 'ws_0001')

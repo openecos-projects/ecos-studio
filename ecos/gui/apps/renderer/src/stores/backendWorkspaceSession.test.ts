@@ -68,6 +68,60 @@ describe('backendWorkspaceSession', () => {
     backendWorkspace.onInvalidated.mockClear()
   })
 
+  it('does not leave a committed overview refreshing after a failed silent poll', async () => {
+    backendWorkspace.getOverview.mockResolvedValue(result('A'))
+    let finish!: (value: BackendWorkspaceOverviewResult) => void
+    backendWorkspace.refreshOverview
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+      )
+      .mockRejectedValueOnce(Error('offline'))
+    const session = useBackendWorkspaceSession()
+    await session.start('/a')
+    const explicit = session.refresh()
+    const poll = session.refresh({ silent: true })
+    finish(result('A', 1))
+    await Promise.all([explicit, poll])
+    expect(session.projection.status).toBe('ready')
+    session.$dispose()
+  })
+
+  it.each(['switch', 'clear'])(
+    'isolates pending silent polls across %s and releases listeners',
+    async (action) => {
+      const unsubscribe = vi.fn()
+      backendWorkspace.onInvalidated.mockReturnValue(unsubscribe)
+      backendWorkspace.getOverview
+        .mockResolvedValueOnce(result('A'))
+        .mockResolvedValueOnce(result('B'))
+      let finish!: (value: BackendWorkspaceOverviewResult) => void
+      backendWorkspace.refreshOverview
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+        )
+        .mockResolvedValueOnce(result('B', 2))
+      const session = useBackendWorkspaceSession()
+      await session.start('/a')
+      const old = session.refresh({ silent: true })
+      if (action === 'clear') {
+        session.clear()
+        expect(unsubscribe).toHaveBeenCalledOnce()
+      }
+      await session.start('/b')
+      const fresh = session.refresh({ silent: true })
+      finish(result('A', 3))
+      await Promise.all([old, fresh])
+      expect(session.generation).toBe(2)
+      expect(session.projection.data?.identity.workspaceName).toBe('B')
+      session.$dispose()
+      expect(unsubscribe).toHaveBeenCalledTimes(action === 'clear' ? 2 : 1)
+    },
+  )
+
   it('loads the current Workspace through the Backend query', async () => {
     backendWorkspace.getOverview.mockResolvedValue(result('Workspace A'))
     const session = useBackendWorkspaceSession()

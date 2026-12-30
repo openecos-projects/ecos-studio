@@ -39,6 +39,7 @@
             </EcosErrorBoundary>
           </div>
           <ECOSTerminal
+            v-if="terminalHasBeenOpened"
             :expanded="terminalExpanded"
             :directory-request="terminalDirectoryRequest"
             :maximized="terminalPanelMaximized"
@@ -51,6 +52,7 @@
           />
         </div>
         <AiCopilotDrawer
+          v-if="copilotHasBeenOpened"
           :workspace-path="
             currentProject?.designTool === 'frontend'
               ? null
@@ -72,7 +74,7 @@
     <Toast position="top-right" class="app-toast" />
     <AppConfirmDialog />
     <DesktopAiModals />
-    <CopilotSettingsModal />
+    <CopilotSettingsModal v-if="copilot.showConfig" />
     <MissingCornerNotice v-if="route.name !== 'PluginTools'" />
     <ChipViewerOpeningStatus />
 
@@ -223,6 +225,7 @@
     </Dialog>
 
     <GdsLayoutDialog
+      v-if="showGdsLayoutDialog"
       :visible="showGdsLayoutDialog"
       :workspace-path="currentProject?.path"
       :show-toast="showToast"
@@ -303,7 +306,8 @@
 import { ui } from '@/i18n/messages'
 
 import MissingCornerNotice from './components/MissingCornerNotice.vue'
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { defineAsyncComponent, ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { useCopilotStore } from '@/stores/copilotStore'
 import { EcosErrorBoundary } from '@ecos/error-ui'
 import {
   appMenuActionIds,
@@ -332,7 +336,6 @@ import { gdsViewWorkspaceIssue } from '@/composables/useGdsViewLaunch'
 import { getOptionalDesktopApi, waitForDesktopApi } from '@/platform/desktop'
 
 import TopBar from '@/components/TopBar.vue'
-import GdsLayoutDialog from '@/components/GdsLayoutDialog.vue'
 import EnvironmentDoctorDialog from '@/components/EnvironmentDoctorDialog.vue'
 import ActivityRail from '@/shell/ActivityRail.vue'
 import StorageDrawer from '@/components/storage/StorageDrawer.vue'
@@ -342,11 +345,8 @@ import { useShellController } from '@/shell/useShellController'
 import { summarizeResourceReadiness } from '@/components/dashboard/dashboardModel'
 import '@/shell/shell.css'
 import DesktopAiModals from '@/modules/ai/entry/DesktopAiModals.vue'
-import CopilotSettingsModal from '@/components/copilot/CopilotSettingsModal.vue'
-import AiCopilotDrawer from '@/components/copilot/AiCopilotDrawer.vue'
 import UserGuidePanel from '@/components/UserGuidePanel.vue'
 import StatusBar from '@/components/StatusBar.vue'
-import ECOSTerminal from '@/components/ECOSTerminal.vue'
 import AboutDialog from '@/components/AboutDialog.vue'
 import ChipViewerOpeningStatus from '@/components/ChipViewerOpeningStatus.vue'
 import SignoffPackageReviewDialog from '@/components/SignoffPackageReviewDialog.vue'
@@ -354,7 +354,6 @@ import DesignReportExportDialog from '@/components/DesignReportExportDialog.vue'
 import Toast from 'primevue/toast'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
-import WorkspaceWizard from '@/components/WorkspaceWizard.vue'
 import DesignFilesManageDialog from '@/components/DesignFilesManageDialog.vue'
 import WorkspaceSnapshotRecoveryDialog from '@/components/WorkspaceSnapshotRecoveryDialog.vue'
 import ResourceStalenessDialog from '@/components/ResourceStalenessDialog.vue'
@@ -364,7 +363,6 @@ import {
   consumeRequestedStepConfigStep,
   stepConfigDialogRequestCount,
 } from '@/composables/stepConfigDialogState'
-import WorkspaceStepConfigDialog from '@/components/WorkspaceStepConfigDialog.vue'
 import { studioMetaApi } from '@/api/studioMeta'
 import { getWorkspaceRuntimeSnapshotApi } from '@/api/workspaceResources'
 import { workspaceReconfigureInitialConfig } from '@/utils/workspaceReconfigure'
@@ -403,6 +401,23 @@ import {
 import { useWorkspaceTitle } from '@/composables/useWorkspaceTitle'
 import { discoverProjectForWorkspace } from '@/utils/projectManagementRead'
 
+const ECOSTerminal = defineAsyncComponent(() => import('@/components/ECOSTerminal.vue'))
+const WorkspaceWizard = defineAsyncComponent(
+  () => import('@/components/WorkspaceWizard.vue'),
+)
+const WorkspaceStepConfigDialog = defineAsyncComponent(
+  () => import('@/components/WorkspaceStepConfigDialog.vue'),
+)
+const AiCopilotDrawer = defineAsyncComponent(
+  () => import('@/components/copilot/AiCopilotDrawer.vue'),
+)
+const CopilotSettingsModal = defineAsyncComponent(
+  () => import('@/components/copilot/CopilotSettingsModal.vue'),
+)
+const GdsLayoutDialog = defineAsyncComponent(
+  () => import('@/components/GdsLayoutDialog.vue'),
+)
+
 const router = useRouter()
 const themeStore = useThemeStore()
 const pluginStore = usePluginStore()
@@ -427,6 +442,17 @@ const {
   runtimeBackendTitle,
   runtimeBackendSubtitle,
 } = useWorkspace()
+const copilot = useCopilotStore()
+const copilotHasBeenOpened = computed<boolean>((opened) => opened || copilot.open)
+// Workspace-scoped prompts must work even before the drawer chunk is loaded.
+watch(
+  () =>
+    currentProject.value?.designTool === 'frontend'
+      ? null
+      : (currentProject.value?.path ?? null),
+  (path) => copilot.setWorkspace(path),
+  { immediate: true },
+)
 const { runAllFlow, isRunning } = useFlowRunner()
 const backgroundOperations = useBackgroundOperationStore()
 const hasWorkspace = computed(
@@ -539,6 +565,7 @@ const {
   selectedFormat: selectedDesignReportFormat,
 } = useDesignReportExport({
   currentProject,
+  workspaceSession,
   showToast,
 })
 const desktopApi = ref<DesktopApi | null>(getOptionalDesktopApi())
@@ -676,6 +703,10 @@ const workspaceWizardTitle = computed(() => {
 const showAboutDialog = ref(false)
 const appMain = ref<HTMLElement | null>(null)
 const terminalExpanded = ref(false)
+// Collapsing must not unmount the PTYs owned by the terminal.
+const terminalHasBeenOpened = computed<boolean>(
+  (opened) => opened || terminalExpanded.value,
+)
 const terminalDirectoryRequest = ref<{ path: string }>()
 const topBar = ref<InstanceType<typeof TopBar> | null>(null)
 const {

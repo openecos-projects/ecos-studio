@@ -91,10 +91,10 @@ for a complete project creation example and rerun commands.
 
 ### Platform Support
 
-Release builds currently require Linux x86_64 with glibc 2.34 or newer because
-the packaged ECC CLI runtime includes native manylinux_2_34_x86_64 artifacts.
-macOS, Windows, non-x86_64 Linux hosts, and Linux distributions with older glibc
-are not supported by `make build` yet.
+The repository's `make build` target and local EDA flows require Linux x86_64
+with glibc 2.34 or newer. The [release workflow](docs/release.md) also builds
+macOS and Windows packages for the GUI and native Chip Viewer. Those packages
+do not support local EDA tool execution.
 
 ### Development
 
@@ -143,22 +143,24 @@ for runtime overrides, checks, and E2E setup.
 
 ### Release Build
 
-`make build` runs the full pipeline:
-
-```
-Native Chip Viewer build → Electron build → AppImage and deb packages
-```
+Run the Linux packaging pipeline from the repository root:
 
 ```bash
-# Full release build (from repo root)
 make build
 ```
 
-The build output is available through the repository root `build/` link. By
-default, the Linux release artifacts include an AppImage and deb package. The
-desktop package includes Sizer. The default ecosup installation supplies ECC,
-Yosys, Kepler Formal and the selected PDK. Frontend resources and MPC templates
-remain available separately in Resource Manager.
+Before Electron packaging, `.github/scripts/build-binaries.sh` stages four
+payloads under `gui/apps/desktop-electron/resources/binaries/`:
+
+- `chip-viewer-native` — the native layout viewer.
+- `ecosup` — the installer for managed tools and PDKs.
+- `sizer/` — the offline Sizer runtime seed.
+- `ecos-agent/` — the Agent Python archive and its manifest.
+
+The repository root `build/` link points to the AppImage and `.deb` output.
+Neither package bundles ECC. Use the `ecosup` Studio profile in Resource Manager
+to install or reuse ECC, Yosys, Kepler Formal and the selected PDK. Frontend
+resources and MPC templates are available separately.
 
 ## Documentation
 

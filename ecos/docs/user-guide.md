@@ -43,8 +43,10 @@ Chip Viewer, and working with the experimental frontend
   - [Advisory Checks](#advisory-checks)
   - [Using ECC in the Terminal](#using-ecc-in-the-terminal)
 - [Inspecting Flow Steps](#inspecting-flow-steps)
+  - [Step metrics](#step-metrics)
   - [Checklist Details](#checklist-details)
   - [Reports](#reports)
+  - [Reading layout metrics](#reading-layout-metrics)
   - [Layout](#layout)
 - [Configuring the Flow](#configuring-the-flow)
 - [Chip Viewer](#chip-viewer)
@@ -156,9 +158,10 @@ it; while a menu is open, hovering another menu name switches to it. Press
   - **Export Signoff Package** _(backend workspaces)_ — review and export
     the sign-off package. Disabled while a flow is running.
   - **Export Design Summary** _(backend workspaces)_ — export a design summary report.
-- **Edit → Config** _(backend workspaces)_ — open the
-  [Step Configuration](#configuring-the-flow) dialog.
 - **View**
+  - **DEF Layout** _(backend workspaces)_ — [open a standalone DEF file in Chip Viewer](#opening-the-chip-viewer).
+  - **GDS Layout** _(backend workspaces)_ — open the Harden GDS output or
+    choose a GDS or OASIS file to view in KLayout.
   - **Zoom In** (`Ctrl++`) / **Zoom Out** (`Ctrl+-`) / **Reset Zoom**
     (`Ctrl+0`) — scale the whole UI between 80% and 140%. The setting persists
     across launches.
@@ -166,6 +169,9 @@ it; while a menu is open, hovering another menu name switches to it. Press
   - **User Guide** — open the guide inside Studio.
   - **About** — show version information for all components, with a **Copy
     version info** button for pasting into bug reports.
+
+In a backend workspace, press `Ctrl+K` and choose
+[Step Configuration](#configuring-the-flow) to edit flow parameters.
 
 Global shortcuts on Linux:
 
@@ -389,7 +395,8 @@ For a backend ECC workspace, **File → Update Workspace** opens the same wizard
 as **New Workspace**, filled with the current workspace's inputs and parameters.
 The workspace name and directory stay fixed. Under **Design & PDK**, leave the timing
 input unchanged to keep the saved constraints, or import a replacement ECC template.
-Use **Edit → Config** to edit individual stage parameters without rebuilding.
+To change individual step parameters without rebuilding the workspace, use
+[Parameters & Recipes](#configuring-the-flow) instead.
 
 At **Rebuild Workspace**, choose whether to archive the previous results. The rebuilt
 workspace starts with no completed steps. Choose **Run flow** to start immediately
@@ -486,33 +493,47 @@ project header's **New Workspace** action to create a workspace next.
 
 ### Project Analysis
 
-For backend projects, use the selected project's tabs:
+Backend projects have four tabs:
 
-- **Overview** lists the workspaces, their lineage where branches exist, and
-  sweep batches. Expand **Design Spec** to compare measured results against
-  project targets, or **Flow Analysis** for additional project metrics.
-  Under **Flow Analysis**, use **Dashboard** to inspect project health, QoR
-  trends and the best workspace by QoR. Select **Step Analysis** to compare
-  a specific step or investigate a flagged metric across workspaces.
-  Start a parameter sweep from a selected workspace to create
-  variants. Use the batch controls to queue runs and inspect their progress.
-- **Compare** lets you select two workspaces and inspect differences against
-  a baseline. For a sweep, review the available PPA trade-offs and parameter
-  sensitivity before choosing a candidate. Export a comparison as Markdown
-  to share the measured results.
+- **Overview** shows the workspace list, branch relationships, and QoR score
+  trend. Select a workspace in the list or chart. When enough measurements
+  are available, the radar chart compares it with the QoR baseline.
 - **Sources** opens the project's design files. Follow HDL diagnostics to the
   relevant line or edit timing constraints. When Studio detects changed
   sources, review the diff and create a verification branch to test them.
-- **Config** groups project settings and physical constraints. Use **Fork
-  with Constraints** to try changed values in a new workspace. The selected
-  workspace also has controls for annotations and locking.
+- **Spec & Config** shows the PDK, top module, clock, frequency, readiness
+  checks, and any PDK and database overrides from `ecc.toml`. Use **Design
+  Spec** to set targets and compare them with the selected workspace's measurements.
+- **Compare & history** lets you choose the **Current workspace** and a
+  **Baseline**, or leave the baseline on **Automatic**. Compare measured
+  changes in power, performance and area (PPA), then review runtime and
+  memory history. Choose **Refresh** if the workspace has changed.
+
+To investigate a result, select a workspace on **Overview** and choose
+[Project tuning](#project-tuning) in the project header. Frontend projects
+have **Overview**, **Sources**, and **Spec & Config**, without the backend QoR
+charts or comparison tab.
 
 ### Recovery and Background Operations
 
-A project consistency warning provides a way to inspect registration problems.
-Use **Check project** in the backend project menu to see findings before
-choosing a repair. Use **Background Tasks** to inspect a running operation
-or retry a failed final snapshot save.
+Studio checks the structure of a backend project when you select it. To
+repeat the check, choose **Check project** from the project menu. If Studio
+reports issues above the project header, choose **Inspect & Repair**. Review
+the affected workspaces in **Project structure** before running a command:
+
+- **Run `ecc project doctor --fix`** removes registrations for missing
+  directories and registers unregistered workspace directories. It does not
+  restore missing files.
+- **Run `ecc project reconcile`** recovers an interrupted workspace refresh.
+- For `invalid-workspace`, restore the workspace files manually, then run
+  **Check project** again. There is no automatic repair for this finding.
+
+Studio offers only the commands that apply to the findings. After a repair,
+review **Repair result** and check for remaining issues.
+
+On **Overview**, select a workspace to inspect its background operation.
+Use **Cancel** when allowed or **Retry Snapshot** if the final snapshot save
+failed. Open [Background Tasks](#background-tasks) to check other workspaces.
 
 ---
 
@@ -691,7 +712,7 @@ results as verified.
   invocation can therefore leave the design without antenna-check coverage.
 - **EMIR** needs a real process technology file. The default
   `emir.technology_file_path` is empty; without it, EMIR reports `Incomplete`.
-  Set it on an existing workspace through **Edit → Config → EMIR**, or use:
+  Set it under **Parameters & Recipes → EMIR** in the workspace, or use:
 
   ```bash
   ecc param set emir.technology_file_path /absolute/path/process.tech \
@@ -867,15 +888,20 @@ available, **Step actions → Compare** opens a geometry comparison.
 
 ## Configuring the Flow
 
-Open **Edit → Config** from the workspace menu. Select a step in the left
-**Flow steps** list to edit its parameters. The list comes from the current
-flow and ECC's parameter catalog; Floorplan groups its shared settings.
+In a backend workspace, open **Parameters & Recipes**. To jump to a specific
+step, select its **Flow DAG** card and choose **Step actions → Configure Step Params**.
+You can also press `Ctrl+K` and choose **Step Configuration** to open the
+same editor in a dialog.
+
+Select a step under **Flow steps** or search across all parameters. The list
+comes from the current flow and ECC's parameter catalog. **Floorplan** groups
+the shared floorplan settings.
 
 - Parameter types determine the editor: text, number, checkbox, array, or
   object fields.
-- **Reload** reads the persisted values, **Reset** discards the draft, and
-  **Save** applies changes to the current workspace. An `*` marks unsaved
-  changes; switching steps asks before discarding them.
+- **Reload** reads the persisted values. **Reset** discards the current step's
+  draft. You can switch steps without losing pending changes. Use **Save All**
+  to apply them together or **Discard All** to clear them.
 - Saving requires the current workspace revision and is blocked while that
   workspace's flow is running. A conflicting edit is reported rather than
   silently overwritten.
@@ -906,6 +932,10 @@ layout in Chip Viewer. Install a PDK through Resource Manager before using this
 action.
 
 ![View menu with the standalone DEF Layout action](asset/def-layout-menu.png)
+
+For GDS or OASIS files, choose **View → GDS Layout**. Select **Open Harden
+GDS in KLayout** if the workspace has a Harden output, or **Choose GDS File…**
+to browse for a file. Both actions require the KLayout GUI.
 
 In **Flow DAG**, select a card, then click the saved layout preview in its
 inspector. When geometry is available without a preview image, use **Step
@@ -1035,7 +1065,7 @@ banner. Select a macro in the browser, drag it with the alignment guides or
 enter X/Y coordinates. Inspect the live `macro_location.tcl` preview. Use
 **Save & Resume Flow** when ready to commit the placement and continue.
 
-Open **Edit → Config → Floorplan** to inspect `config/macro_location.tcl`.
+Open **Parameters & Recipes → Floorplan** to inspect `config/macro_location.tcl`.
 **Update** imports a prepared Tcl placement file. ECC's `macro` commands also
 manage manual placements; use `ecc macro --help` for the available operations.
 After changing placements, rerun the affected floorplan stages and their
@@ -1431,7 +1461,8 @@ that every external input can be replayed on another machine.
 1. Select the failed **Flow DAG** card and read its **Log** tab.
 2. Open **Checklist** in the same inspector and expand the relevant finding.
 3. Verify the project's design inputs, PDK, and workspace parameters.
-4. Fix configuration via **Edit → Config**, then re-run the step.
+4. Choose **Step actions → Configure Step Params**, correct the
+   [step settings](#configuring-the-flow), and rerun the step.
 
 **Harden succeeded, but EMIR is red or Signoff shows warnings**
 

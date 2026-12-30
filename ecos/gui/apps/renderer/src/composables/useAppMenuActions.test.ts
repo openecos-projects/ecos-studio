@@ -111,6 +111,19 @@ describe('useAppMenuActions', () => {
     expect(exportDesignMetrics).toHaveBeenCalledTimes(2)
   })
 
+  it('handles rejected native menu actions without navigating', async () => {
+    const navigateToWorkspace = vi.fn()
+    const { handleMenuAction } = useAppMenuActions({
+      navigateToWorkspace,
+      openDocumentation: vi.fn(),
+      openProject: vi.fn().mockRejectedValue(Error('offline')),
+      showAboutDialog: vi.fn(),
+      showNewProjectWizard: vi.fn(),
+    })
+    await expect(handleMenuAction(appMenuActionIds.openProject)).resolves.toBeUndefined()
+    expect(navigateToWorkspace).not.toHaveBeenCalled()
+  })
+
   it('does not navigate when opening a project is cancelled', async () => {
     useMenuEvents.mockImplementation(() => undefined)
 

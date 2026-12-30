@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { init } from 'echarts/core'
+import { createPinia } from 'pinia'
+import { useThemeStore } from '@/stores/themeStore'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import StatusPieChart from './StatusPieChart.vue'
 
@@ -23,6 +26,29 @@ beforeAll(() => {
 })
 
 describe('StatusPieChart', () => {
+  it('recreates the chart for theme changes and disposes the current instance on unmount', async () => {
+    const pinia = createPinia()
+    const theme = useThemeStore(pinia)
+    theme.themeName = 'dark'
+    const wrapper = mount(StatusPieChart, {
+      global: { plugins: [pinia] },
+      props: {
+        label: 'Status',
+        slices: [{ id: 'ok', label: 'OK', value: 1, tone: 'good' }],
+      },
+    })
+    await flushPromises()
+    expect(init).toHaveBeenLastCalledWith(expect.any(HTMLElement), 'dark')
+    const dark = vi.mocked(init).mock.results.at(-1)!.value
+    theme.themeName = 'light'
+    await flushPromises()
+    expect(dark.dispose).toHaveBeenCalledOnce()
+    expect(init).toHaveBeenLastCalledWith(expect.any(HTMLElement), undefined)
+    const light = vi.mocked(init).mock.results.at(-1)!.value
+    wrapper.unmount()
+    expect(light.dispose).toHaveBeenCalledOnce()
+  })
+
   it('does not render an empty state beside populated slices without a legend', () => {
     const wrapper = mount(StatusPieChart, {
       props: {

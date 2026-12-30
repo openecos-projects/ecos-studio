@@ -17,7 +17,6 @@ import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { getDesktopApi } from '@/platform/desktop'
 import {
-  closeWorkspaceApi,
   backendWorkspaceOptions,
   loadWorkspaceApi,
   createWorkspaceApi,
@@ -77,6 +76,13 @@ import {
   discoverProjectForWorkspace,
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
+import {
+  beginWorkspaceOpen,
+  claimWorkspaceHandle,
+  finishWorkspaceOpen,
+  releaseWorkspaceHandle,
+  type PendingWorkspaceOpen,
+} from './pendingWorkspaceHandles'
 import { recentProjectFreshness, recentProjectSnapshot } from './recentProjectSnapshot'
 import { classifyWorkspaceOpenError } from '@ecos-studio/shared'
 import { useSnapshotOpenRecovery } from './useSnapshotOpenRecovery'
@@ -98,7 +104,19 @@ let activeProjectRootOwner: number | null = null
 let currentProjectPathMutationQueue = Promise.resolve()
 let projectRootMutationQueue = Promise.resolve()
 let activeWorkspaceCreationRequest = false
-let workspaceRootOwnerSequence = 0
+
+async function loadPendingWorkspace(pending: PendingWorkspaceOpen) {
+  const { path, designTool } = pending
+  const response =
+    designTool === 'frontend'
+      ? await loadWorkspaceApi(path, designTool)
+      : await loadWorkspaceApi(path)
+  if (response.response === 'success') {
+    const handle = workspaceRuntimeIdFromResponseData(response.data, designTool, path)
+    claimWorkspaceHandle(pending, handle, !response.data.reused)
+  }
+  return response
+}
 
 function enqueueCurrentProjectPathMutation<T>(operation: () => Promise<T>): Promise<T> {
   const next = currentProjectPathMutationQueue.then(operation, operation)
@@ -168,8 +186,11 @@ function scheduleStepRefresh(options: {
 // Runtime event connection（workspace 级别，跟随 workspace 生命周期）
 const runtimeEventClient = ref<FrontendRuntimeEventClient | null>(null)
 const runtimeEvents = ref<FrontendRuntimeEventResponse[]>([])
+const runtimeEventVersion = ref(0)
 const backendRuntimeEventClient = ref<BackendRuntimeEventClient | null>(null)
 const backendRuntimeEvents = ref<DesignRuntimeEvent[]>([])
+const backendRuntimeEventVersion = ref(0)
+const backendNonLogEventVersion = ref(0)
 const notificationStore = useNotificationStore()
 const handledRefreshRuntimeEvents = new Set<string>()
 const handledRuntimeProtocolEvents = new Set<string>()
@@ -259,18 +280,6 @@ export function useWorkspace() {
       console.warn(
         '[useWorkspace] Toast not initialized — called outside component context?',
       )
-    }
-  }
-
-  const releaseWorkspaceHandle = async (
-    workspaceHandle: string,
-    designTool: DesignTool = 'backend',
-  ): Promise<void> => {
-    if (!workspaceHandle) return
-    try {
-      await closeWorkspaceApi(workspaceHandle, designTool)
-    } catch (error) {
-      console.warn('Failed to close design workspace session:', error)
     }
   }
 
@@ -574,6 +583,9 @@ export function useWorkspace() {
    * - 用户可通过 `removeRecentProject()` 手动移除不需要的条目
    */
   const loadRecentProjects = async () => {
+    const restoreSequence = openProjectRequestSequence
+    const canRestore = () =>
+      restoreSequence === openProjectRequestSequence && !currentProject.value
     try {
       const savedProjects = await getSetting<SerializedProject[]>('recent_projects')
       const projects =
@@ -612,6 +624,7 @@ export function useWorkspace() {
         typeof desktopApi.workspace.getBoundPath === 'function'
           ? await desktopApi.workspace.getBoundPath()
           : null
+      if (!canRestore()) return
       if (!boundPath) {
         if (onWorkspaceRoute) {
           await router.replace('/')
@@ -634,6 +647,7 @@ export function useWorkspace() {
         } satisfies Project)
 
       const affinity = await resolveWorkspaceWindowAffinity(normalizedBoundPath)
+      if (!canRestore()) return
       if (affinity.action === 'focused') {
         if (onWorkspaceRoute) {
           await router.replace('/')
@@ -644,21 +658,28 @@ export function useWorkspace() {
       const session = workspaceLifecycle.beginSession({
         projectRoot: normalizedBoundPath,
       })
+      const restoredDesignTool = restored.designTool ?? 'backend'
+      const isRestoring = () =>
+        canRestore() && workspaceLifecycle.isCurrentSession(session.sessionId)
+      let pending: PendingWorkspaceOpen | undefined
+      let committed = false
       try {
-        if (!(await ensureApiReady({ quiet: !onWorkspaceRoute }))) return
+        if (!(await ensureApiReady({ quiet: !onWorkspaceRoute }))) {
+          workspaceLifecycle.failSession(session.sessionId)
+          return
+        }
+        if (!isRestoring()) return
         workspaceLifecycle.setSessionLoading(session.sessionId)
-        const restoredDesignTool = restored.designTool ?? 'backend'
-        const response =
-          restoredDesignTool === 'frontend'
-            ? await loadWorkspaceApi(normalizedBoundPath, restoredDesignTool)
-            : await loadWorkspaceApi(normalizedBoundPath)
-        if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
+        pending = beginWorkspaceOpen(normalizedBoundPath, restoredDesignTool)
+        const response = await loadPendingWorkspace(pending)
         if (response.response === 'success') {
+          const workspaceId = pending.handle
+          if (!isRestoring()) return
           const resolvedPath = normalizePath(
             response.data.directory || normalizedBoundPath,
           )
           const canonicalProjectRoot = await registerProjectRoot(resolvedPath)
-          if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
+          if (!isRestoring()) return
           if (!canonicalProjectRoot) {
             workspaceLifecycle.failSession(session.sessionId)
             if (onWorkspaceRoute) {
@@ -671,32 +692,30 @@ export function useWorkspace() {
             canonicalProjectRoot,
             routeProjectRoot ? { projectRoot: routeProjectRoot } : undefined,
           )
-          if (!workspaceLifecycle.isCurrentSession(session.sessionId)) return
+          if (!isRestoring()) return
+          await bindWorkspaceWindow(canonicalProjectRoot)
+          if (!isRestoring()) return
           currentProject.value = {
             ...restored,
             path: canonicalProjectRoot,
             designTool: restoredDesignTool,
           }
-          await bindWorkspaceWindow(canonicalProjectRoot)
-          await updateWindowTitle(restored.name)
-          const workspaceId = workspaceRuntimeIdFromResponseData(
-            response.data,
-            restoredDesignTool,
-            normalizedBoundPath,
-          )
           workspaceLifecycle.activateSession(session.sessionId, {
             workspaceId,
             projectRoot: canonicalProjectRoot,
             workspaceRevision: response.data.workspaceRevision,
           })
+          committed = true
           connectRuntimeEvents(workspaceId, restoredDesignTool, session.sessionId)
-        } else {
+          await updateWindowTitle(restored.name)
+        } else if (isRestoring()) {
           workspaceLifecycle.failSession(session.sessionId)
           if (onWorkspaceRoute) {
             await router.replace('/')
           }
         }
       } catch (error) {
+        if (!isRestoring()) return
         workspaceLifecycle.failSession(session.sessionId)
         console.error('Failed to reload workspace after restore:', error)
         if (onWorkspaceRoute) {
@@ -711,6 +730,14 @@ export function useWorkspace() {
             })
           }
           await router.replace('/')
+        }
+      } finally {
+        if (pending) await finishWorkspaceOpen(pending, committed)
+        if (
+          restoreSequence !== openProjectRequestSequence &&
+          workspaceLifecycle.session.value.state !== 'active'
+        ) {
+          workspaceLifecycle.failSession(session.sessionId)
         }
       }
     } catch (error) {
@@ -746,11 +773,8 @@ export function useWorkspace() {
         ? workspaceLifecycle.session.value.workspaceId
         : ''
     const previousDesignTool = currentProject.value?.designTool ?? 'backend'
-    let candidateDesignTool: DesignTool = 'backend'
-    let candidateWorkspaceHandle = ''
-    let candidateWorkspaceReused = false
+    let pending: PendingWorkspaceOpen | undefined
     let candidateWorkspaceCommitted = false
-    let candidateWorkspaceReleaseDeferred = false
     let candidateProjectPathPersisted = false
     let candidateProjectRootRegistered = false
     let claimedAffinityPath: string | null = null
@@ -794,7 +818,6 @@ export function useWorkspace() {
         project?.designTool ??
         recentProject?.designTool ??
         'backend'
-      candidateDesignTool = requestedDesignTool
       if (
         currentProject.value &&
         normalizePath(currentProject.value.path) === normalizedSelectedPath &&
@@ -852,18 +875,8 @@ export function useWorkspace() {
       }
 
       // 3. Load project state through the selected persistent RPC runtime.
-      const response =
-        requestedDesignTool === 'frontend'
-          ? await loadWorkspaceApi(selectedPath, requestedDesignTool)
-          : await loadWorkspaceApi(selectedPath)
-      if (response.response === 'success') {
-        candidateWorkspaceReused = Boolean(response.data.reused)
-        candidateWorkspaceHandle = workspaceRuntimeIdFromResponseData(
-          response.data,
-          requestedDesignTool,
-          selectedPath,
-        )
-      }
+      pending = beginWorkspaceOpen(selectedPath, requestedDesignTool)
+      const response = await loadPendingWorkspace(pending)
       if (!isLatestOpenProjectRequest()) return false
       if (session && !workspaceLifecycle.isCurrentSession(session.sessionId)) return false
       if (response.response === 'success') {
@@ -917,8 +930,8 @@ export function useWorkspace() {
             requestedDesignTool === 'backend' &&
             isFlowExecutionActiveForWorkspace(loadedProject.path)
           ) {
-            candidateWorkspaceReleaseDeferred = true
-            releaseWorkspaceHandleAfterFlow(candidateWorkspaceHandle, requestedDesignTool)
+            void finishWorkspaceOpen(pending, false)
+            pending = undefined
           }
           await addToRecent(loadedProject)
           await rememberManagedProjectForWorkspace(
@@ -937,24 +950,19 @@ export function useWorkspace() {
         if (session && !workspaceLifecycle.isCurrentSession(session.sessionId))
           return false
 
-        const activeSession = ensureOpenSession(canonicalProjectRoot)
-        workspaceLifecycle.setSessionLoading(activeSession.sessionId)
-
-        currentProject.value = loadedProject
         if (claimedAffinityPath && claimedAffinityPath !== canonicalProjectRoot) {
           await unbindWorkspaceWindow(claimedAffinityPath)
+          if (!isLatestOpenProjectRequest()) return false
         }
         await bindWorkspaceWindow(canonicalProjectRoot)
+        if (!isLatestOpenProjectRequest()) return false
         claimedAffinityPath = null
+        const activeSession = ensureOpenSession(canonicalProjectRoot)
+        workspaceLifecycle.setSessionLoading(activeSession.sessionId)
+        currentProject.value = loadedProject
 
         // 建立 runtime event 连接
-        const workspaceId =
-          candidateWorkspaceHandle ||
-          workspaceRuntimeIdFromResponseData(
-            response.data,
-            requestedDesignTool,
-            canonicalProjectRoot,
-          )
+        const workspaceId = pending.handle
         workspaceLifecycle.activateSession(activeSession.sessionId, {
           workspaceId,
           projectRoot: canonicalProjectRoot,
@@ -979,7 +987,7 @@ export function useWorkspace() {
           requestedDesignTool,
         )
 
-        return true
+        return isLatestOpenProjectRequest()
       } else {
         if (sessionId) workspaceLifecycle.failSession(sessionId)
         console.error('Failed to load project:', response.message)
@@ -994,6 +1002,7 @@ export function useWorkspace() {
       }
     } catch (error) {
       if (sessionId) workspaceLifecycle.failSession(sessionId)
+      if (!isLatestOpenProjectRequest()) return false
       console.error('Open project error:', error)
       const snapshotOpenError = classifyWorkspaceOpenError(error)
       if (snapshotOpenError && openTargetPath && !quiet) {
@@ -1027,9 +1036,11 @@ export function useWorkspace() {
       return false
     } finally {
       if (!candidateWorkspaceCommitted) {
-        if (claimedAffinityPath) {
+        if (sessionId && !isLatestOpenProjectRequest())
+          workspaceLifecycle.failSession(sessionId)
+        if (claimedAffinityPath && claimedAffinityPath !== currentProject.value?.path) {
           await unbindWorkspaceWindow(claimedAffinityPath)
-          if (previousAffinityPath) {
+          if (previousAffinityPath && isLatestOpenProjectRequest()) {
             await bindWorkspaceWindow(previousAffinityPath)
           }
         }
@@ -1039,14 +1050,8 @@ export function useWorkspace() {
         if (candidateProjectPathPersisted) {
           await rollbackCurrentProjectPath(openProjectRequestId)
         }
-        if (
-          candidateWorkspaceHandle &&
-          !candidateWorkspaceReleaseDeferred &&
-          !candidateWorkspaceReused
-        ) {
-          await releaseWorkspaceHandle(candidateWorkspaceHandle, candidateDesignTool)
-        }
       }
+      if (pending) await finishWorkspaceOpen(pending, candidateWorkspaceCommitted)
       if (isLatestOpenProjectRequest()) {
         runtimeBackendConnecting.value = false
       }
@@ -1088,7 +1093,9 @@ export function useWorkspace() {
     let usedDirectoryReplacement = false
     let candidateWorkspaceSucceeded = false
     let candidateCreationCompleted = false
-    const candidateRootOwner = ++workspaceRootOwnerSequence
+    const candidateRootOwner = ++openProjectRequestSequence
+    const isLatestCreation = () => candidateRootOwner === openProjectRequestSequence
+    let candidateProjectPathPersisted = false
     let candidateProjectRootRegistered = false
     const restoreReplacement = async () => {
       if (!replacement || committedReplacement) return
@@ -1139,6 +1146,7 @@ export function useWorkspace() {
         selectedPath = result
       }
 
+      if (!isLatestCreation()) return false
       selectedPath = normalizePath(selectedPath)
       if (
         config?.replaceExistingWorkspace &&
@@ -1178,6 +1186,7 @@ export function useWorkspace() {
             'The desktop runtime is unavailable. Restart the application and try again.'
           return false
         }
+        if (!isLatestCreation()) return false
         runtimeBackendTitle.value = 'Updating your workspace'
         runtimeBackendSubtitle.value = 'Committing the revised engineering specification'
         runtimeBackendConnecting.value = true
@@ -1209,6 +1218,7 @@ export function useWorkspace() {
             ),
           )
         }
+        if (!isLatestCreation()) return false
         const updated = await updateWorkspaceApi(
           draft,
           currentWorkspaceHandle,
@@ -1221,6 +1231,7 @@ export function useWorkspace() {
         ) {
           throw new Error('Workspace update did not return a revision.')
         }
+        if (!isLatestCreation()) return false
         const updatedSession = workspaceLifecycle.beginSession({
           projectRoot: selectedPath,
         })
@@ -1252,6 +1263,7 @@ export function useWorkspace() {
       }
       claimedCreatePath = selectedPath
       previousCreatePath = createAffinity.previousPath
+      if (!isLatestCreation()) return false
 
       let creationConfig = config
       // Frontend workspace replacement keeps the Electron replacement-journal
@@ -1275,6 +1287,7 @@ export function useWorkspace() {
         if (!registeredParent) {
           throw new Error('Failed to register workspace parent directory')
         }
+        if (!isLatestCreation()) return false
         replacement =
           await desktopApi.workspace.prepareProjectDirectoryReplacement(selectedPath)
         if (replacement) {
@@ -1308,6 +1321,10 @@ export function useWorkspace() {
         }
       }
 
+      if (!isLatestCreation()) {
+        await restoreReplacement()
+        return false
+      }
       if (!(await ensureApiReady({ keepLoading: true }))) {
         await restoreReplacement()
         lastWorkspaceCreationError.value =
@@ -1321,6 +1338,10 @@ export function useWorkspace() {
 
       const desktopApiForCreate = getDesktopApi()
       existedBeforeCreate = await desktopApiForCreate.workspace.pathExists(selectedPath)
+      if (!isLatestCreation()) {
+        await restoreReplacement()
+        return false
+      }
 
       // 3. Create the workspace through the selected persistent RPC runtime.
       const designTool = creationConfig?.designTool ?? 'backend'
@@ -1332,6 +1353,7 @@ export function useWorkspace() {
         )
       } else {
         const parameterDisplayIndex = await loadWorkspaceParameterDisplayIndex()
+        if (!isLatestCreation()) return false
         response = await createWorkspaceApi(
           backendWorkspaceOptions(creationConfig!, selectedPath, parameterDisplayIndex),
         )
@@ -1347,11 +1369,13 @@ export function useWorkspace() {
       }
       if (response.response === 'success') {
         const resolvedPath = normalizePath(response.data.directory)
-        const canonicalProjectRoot = await registerProjectRoot(
-          resolvedPath,
-          candidateRootOwner,
-        )
-        candidateProjectRootRegistered = Boolean(canonicalProjectRoot)
+        // A completed background creation still needs history and journal registration,
+        // but must not replace the newer foreground file scope.
+        const registerRoot = isLatestCreation()
+        const canonicalProjectRoot = registerRoot
+          ? await registerProjectRoot(resolvedPath, candidateRootOwner)
+          : resolvedPath
+        candidateProjectRootRegistered = registerRoot && Boolean(canonicalProjectRoot)
         if (!canonicalProjectRoot) {
           await restoreReplacement()
           showToast({
@@ -1379,9 +1403,10 @@ export function useWorkspace() {
           designTool,
         )
         await completeWorkspaceCreation()
+        candidateCreationCompleted = true
+        if (!isLatestCreation()) return false
 
         if (options.shouldActivate && !options.shouldActivate()) {
-          candidateCreationCompleted = true
           showToast({
             severity: 'success',
             summary: ui('Workspace Created'),
@@ -1391,21 +1416,22 @@ export function useWorkspace() {
           return true
         }
 
+        if (claimedCreatePath && claimedCreatePath !== canonicalProjectRoot) {
+          await unbindWorkspaceWindow(claimedCreatePath)
+          if (!isLatestCreation()) return false
+        }
+        await persistCurrentProjectPath(createdProject.path, candidateRootOwner)
+        candidateProjectPathPersisted = true
+        if (!isLatestCreation()) return false
+        await bindWorkspaceWindow(canonicalProjectRoot)
+        if (!isLatestCreation()) return false
+        claimedCreatePath = null
         const createdSession = workspaceLifecycle.beginSession({
           projectRoot: canonicalProjectRoot,
         })
         sessionId = createdSession.sessionId
         workspaceLifecycle.setSessionLoading(createdSession.sessionId)
-
         currentProject.value = createdProject
-        if (claimedCreatePath && claimedCreatePath !== canonicalProjectRoot) {
-          await unbindWorkspaceWindow(claimedCreatePath)
-        }
-        await bindWorkspaceWindow(canonicalProjectRoot)
-        claimedCreatePath = null
-
-        // 持久化当前项目路径，以便 reload 后恢复
-        await persistCurrentProjectPath(createdProject.path)
 
         // 建立 runtime event 连接
         const workspaceId = workspaceRuntimeIdFromResponseData(
@@ -1434,9 +1460,7 @@ export function useWorkspace() {
         // 更新窗口标题
         await updateWindowTitle(createdProject.name)
 
-        candidateCreationCompleted = true
-
-        return true
+        return isLatestCreation()
       } else {
         await restoreReplacement()
         await discardFailedCreateIfNeeded()
@@ -1490,9 +1514,10 @@ export function useWorkspace() {
           )
       }
       if (!candidateWorkspaceCommitted) {
-        if (claimedCreatePath) {
+        if (claimedCreatePath && claimedCreatePath !== currentProject.value?.path) {
           await unbindWorkspaceWindow(claimedCreatePath)
           if (
+            isLatestCreation() &&
             previousCreatePath &&
             (!previousWorkspacePath ||
               normalizePath(currentProject.value?.path ?? '') ===
@@ -1504,11 +1529,16 @@ export function useWorkspace() {
         if (candidateProjectRootRegistered) {
           await rollbackProjectRoot(candidateRootOwner)
         }
-        if (candidateWorkspaceHandle) {
+        if (candidateProjectPathPersisted)
+          await rollbackCurrentProjectPath(candidateRootOwner)
+        if (
+          candidateWorkspaceHandle &&
+          candidateWorkspaceHandle !== workspaceLifecycle.session.value.workspaceId
+        ) {
           await releaseWorkspaceHandle(candidateWorkspaceHandle, candidateDesignTool)
         }
       }
-      runtimeBackendConnecting.value = false
+      if (isLatestCreation()) runtimeBackendConnecting.value = false
     }
   }
 
@@ -1728,6 +1758,13 @@ export function useWorkspace() {
         if (backendRuntimeEvents.value.length > 200) {
           backendRuntimeEvents.value.splice(0, backendRuntimeEvents.value.length - 200)
         }
+        backendRuntimeEventVersion.value++
+        if (
+          event.type !== 'runtime.protocol' ||
+          event.event.payload.sourceType !== 'step.log'
+        ) {
+          backendNonLogEventVersion.value++
+        }
       },
       onFailure: (failure) => {
         const rawMessage = failure.message
@@ -1891,6 +1928,7 @@ export function useWorkspace() {
         if (runtimeEvents.value.length > 200) {
           runtimeEvents.value.splice(0, runtimeEvents.value.length - 200)
         }
+        runtimeEventVersion.value++
         const rerunPrepared = frontendWorkspaceRerunPreparedEvent(response)
         if (rerunPrepared) {
           notifyWorkspaceRerunPrepared(rerunPrepared)
@@ -2247,7 +2285,10 @@ export function useWorkspace() {
     snapshotCurrentProject,
     restoreActiveWorkspaceFileScope,
     runtimeEvents,
+    runtimeEventVersion,
     backendRuntimeEvents,
+    backendRuntimeEventVersion,
+    backendNonLogEventVersion,
     resourceVersions: workspaceLifecycle.resourceVersions,
     workspaceSession: workspaceLifecycle.session,
     invalidateWorkspaceResources,

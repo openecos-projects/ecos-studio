@@ -88,6 +88,30 @@ describe('ShellPtyService', () => {
     })
   })
 
+  it.each(['kill', 'natural'])(
+    'releases both listeners and emits one exit on %s',
+    async (mode) => {
+      const pty = new FakePty()
+      const data = vi.spyOn(pty, 'onData')
+      const exit = vi.spyOn(pty, 'onExit')
+      const lifecycle = vi.fn()
+      const service = new ShellPtyService({
+        ptyBackend: { spawn: () => pty },
+        onLifecycleEvent: lifecycle,
+      })
+      const { sessionId } = await service.createSession({ cols: 80, rows: 24 }, vi.fn())
+      lifecycle.mockClear()
+      if (mode === 'kill') service.kill(sessionId)
+      pty.emitExit({ exitCode: 0 })
+      expect(lifecycle).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: 'exited', sessionId }),
+      )
+      expect(data.mock.results[0]!.value.dispose).toHaveBeenCalledOnce()
+      expect(exit.mock.results[0]!.value.dispose).toHaveBeenCalledOnce()
+      expect(lifecycle).toHaveBeenCalledBefore(exit.mock.results[0]!.value.dispose)
+    },
+  )
+
   it('delegates writes, resizes, and kills to the active pty session', async () => {
     const fakePty = new FakePty()
     const service = new ShellPtyService({

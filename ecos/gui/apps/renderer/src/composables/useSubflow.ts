@@ -4,6 +4,7 @@ import { ui } from '@/i18n/messages'
 import { ref, computed, onScopeDispose, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from './useWorkspace'
+import { watchRuntimeEvents } from './watchRuntimeEvents'
 import { convertRemoteToLocalPath } from '@/utils/projectPaths'
 import { readProjectTextFile } from '@/utils/projectFiles'
 import { resolveProjectPathAccess } from '@/utils/projectFs'
@@ -120,8 +121,14 @@ function convertSubflowToSteps(subflow: SubflowData): SubflowStepItem[] {
  * 负责获取和管理当前步骤的子流程信息
  */
 export function useSubflow() {
-  const { backendRuntimeEvents, currentProject, resourceVersions, runtimeEvents } =
-    useWorkspace()
+  const {
+    backendRuntimeEvents,
+    backendRuntimeEventVersion,
+    currentProject,
+    resourceVersions,
+    runtimeEvents,
+    runtimeEventVersion,
+  } = useWorkspace()
   const workspaceLifecycle = useWorkspaceLifecycle()
   const backendSession = useBackendWorkspaceSession()
   const route = useRoute()
@@ -129,6 +136,7 @@ export function useSubflow() {
   // 状态
   const subflowSteps = ref<SubflowStepItem[]>([])
   const isLoading = ref(false)
+  let requestSequence = 0
   const activeStep = ref<WorkspaceFlowStep>()
   const currentStepTitle = computed(() =>
     activeStep.value ? getStepDisplayName(activeStep.value) : ui('Run Flow'),
@@ -215,7 +223,11 @@ export function useSubflow() {
   async function fetchSubflowInfo(stepEnum: WorkspaceFlowStep): Promise<void> {
     const sessionId = workspaceLifecycle.currentSessionId.value
     const expectedRuntimeRevision = runtimeUpdateRevision
-    const isCurrent = () => workspaceLifecycle.isCurrentSession(sessionId)
+    const request = ++requestSequence
+    const isCurrent = () =>
+      request === requestSequence &&
+      activeStep.value === stepEnum &&
+      workspaceLifecycle.isCurrentSession(sessionId)
     isLoading.value = true
 
     try {
@@ -337,6 +349,8 @@ export function useSubflow() {
    * 清空子流程数据
    */
   function clearSubflow(): void {
+    requestSequence++
+    isLoading.value = false
     subflowSteps.value = []
     activeStep.value = undefined
   }
@@ -402,26 +416,16 @@ export function useSubflow() {
     isLoading.value = false
   })
 
-  const existingRuntimeEvents = new WeakSet<object>()
   const handledRuntimeEvents = new WeakSet<object>()
-  for (const event of runtimeEvents.value) {
-    if (event && typeof event === 'object') existingRuntimeEvents.add(event)
-  }
-
-  const existingBackendRuntimeEvents = new WeakSet<object>(backendRuntimeEvents.value)
   const handledBackendRuntimeEvents = new WeakSet<object>()
-  const stopWatchingBackendRuntimeEvents = watch(
+  const stopWatchingBackendRuntimeEvents = watchRuntimeEvents(
     backendRuntimeEvents,
+    backendRuntimeEventVersion,
     (events) => {
       const currentStep = getCurrentRouteStep()
       if (!currentStep) return
       for (const event of events) {
-        if (
-          existingBackendRuntimeEvents.has(event) ||
-          handledBackendRuntimeEvents.has(event)
-        ) {
-          continue
-        }
+        if (handledBackendRuntimeEvents.has(event)) continue
         handledBackendRuntimeEvents.add(event)
         const projected =
           event.type === 'operation.progress' ? event.data?.subflows : null
@@ -488,21 +492,16 @@ export function useSubflow() {
         }
       }
     },
-    { deep: true, flush: 'sync' },
   )
 
-  const stopWatchingRuntimeEvents = watch(
+  const stopWatchingRuntimeEvents = watchRuntimeEvents(
     runtimeEvents,
+    runtimeEventVersion,
     (events) => {
       const currentStep = getCurrentRouteStep()
       if (!currentStep) return
       for (const event of events) {
-        if (
-          !event ||
-          typeof event !== 'object' ||
-          existingRuntimeEvents.has(event) ||
-          handledRuntimeEvents.has(event)
-        ) {
+        if (!event || typeof event !== 'object' || handledRuntimeEvents.has(event)) {
           continue
         }
         handledRuntimeEvents.add(event)
@@ -555,7 +554,6 @@ export function useSubflow() {
         }
       }
     },
-    { deep: true, flush: 'sync' },
   )
 
   const unregisterStepRenderTask = registerRuntimeStepRenderTask(async (commit) => {

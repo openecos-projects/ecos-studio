@@ -1,5 +1,6 @@
 import { type ProjectManifest, type ProjectManifestMutation } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
+import { invalidateProjectDiscovery } from '@/utils/projectManagementRead'
 
 export async function mutateProjectManifest(
   projectRoot: string,
@@ -10,6 +11,7 @@ export async function mutateProjectManifest(
     mutation: cloneForDesktopIpc(mutation),
     projectRoot,
   })
+  invalidateProjectDiscovery()
   return result.manifest
 }
 

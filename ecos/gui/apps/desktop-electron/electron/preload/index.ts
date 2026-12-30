@@ -36,6 +36,7 @@ import type {
 interface DesktopBridgeErrorDto {
   code?: string
   details?: unknown
+  diagnostic?: unknown
   ecos_error?: {
     schema_version: 1
     occurrence_id: string
@@ -73,6 +74,7 @@ function toErrorFromIpcResult(result: { error: DesktopBridgeErrorDto }): Error {
   return Object.assign(new Error(result.error.message), {
     code: result.error.code,
     details: result.error.details,
+    diagnostic: result.error.diagnostic,
     ecos_error: result.error.ecos_error,
     name: result.error.name,
     requestId: result.error.requestId,
@@ -86,8 +88,19 @@ async function invokeDesktop<T = unknown>(
 ): Promise<T> {
   const result = await ipcRenderer.invoke(channel, ...args)
   if (isDesktopBridgeErrorResult(result)) {
-    // Electron contextBridge drops code and details on Error instances. The
-    // FE runner needs both fields for resource prompts and failed check reports.
+    // Electron contextBridge drops custom fields on Error instances. Keep DTOs
+    // for consumers that branch on a specific code or use partial results.
+    const { code } = result.error
+    if (
+      (channel === desktopApiIpcChannels.timingEstimateRun &&
+        code === 'ECC_TIMING_ESTIMATE_TIMEOUT') ||
+      (channel === desktopApiIpcChannels.studioSourcesWriteFile &&
+        code === 'STUDIO_SOURCE_WRITE_CONFLICT') ||
+      (channel === desktopApiIpcChannels.projectManagementReadManifest &&
+        (code === 'ENOENT' || code === 'ENOTDIR'))
+    ) {
+      throw result.error
+    }
     const request = args[0]
     if (
       channel === desktopApiIpcChannels.designRuntimeFlowRunStep &&

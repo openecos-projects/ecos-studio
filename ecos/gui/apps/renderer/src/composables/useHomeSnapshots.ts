@@ -17,6 +17,20 @@ export interface HomeLayoutThumbnail {
   reason: string | null
 }
 
+type GetArtifact = ReturnType<typeof getDesktopApi>['backendWorkspace']['getArtifact']
+const pendingLayouts = new Map<string, ReturnType<GetArtifact>>()
+function readLayout(cacheId: string, request: Parameters<GetArtifact>[0]) {
+  const pending = pendingLayouts.get(cacheId)
+  if (pending) return pending
+  const task = getDesktopApi()
+    .backendWorkspace.getArtifact(request)
+    .finally(() => {
+      if (pendingLayouts.get(cacheId) === task) pendingLayouts.delete(cacheId)
+    })
+  pendingLayouts.set(cacheId, task)
+  return task
+}
+
 const layoutUrls = new Map<string, { url: string; blob: Blob }>()
 const latestPreviewByWorkspace = new Map<string, { url: string; sourceUrl: string }>()
 const previewVersion = ref(0)
@@ -31,6 +45,7 @@ function revoke(url: string): void {
 
 export function clearHomeSnapshotCache(): void {
   for (const { url } of layoutUrls.values()) revoke(url)
+  pendingLayouts.clear()
   layoutUrls.clear()
 }
 
@@ -205,7 +220,7 @@ export function useHomeSnapshots() {
           if (!layout) {
             let result
             try {
-              result = await getDesktopApi().backendWorkspace.getArtifact({
+              result = await readLayout(cacheId, {
                 artifactId: artifact.artifactId,
                 workspaceContextId: contextId,
                 workspaceRevision: artifactRevision,
@@ -230,6 +245,8 @@ export function useHomeSnapshots() {
             ) {
               return readFailed('ARTIFACT_READ_FAILED')
             }
+            const existing = layoutUrls.get(cacheId)
+            if (existing) return thumbnail(existing.url, artifact.availability)
             const { bytes, mimeType } = result.artifact.data
             const blob = new Blob([bytes.slice()], { type: mimeType })
             const url = URL.createObjectURL(blob)
@@ -238,6 +255,8 @@ export function useHomeSnapshots() {
               return null
             }
             layout = { url, blob }
+            const previous = layoutUrls.get(cacheId)
+            if (previous) revoke(previous.url)
             layoutUrls.set(cacheId, layout)
           }
           return thumbnail(layout.url, artifact.availability)

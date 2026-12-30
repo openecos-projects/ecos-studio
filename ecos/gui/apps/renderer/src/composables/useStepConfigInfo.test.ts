@@ -328,6 +328,7 @@ describe('useStepConfigInfo', () => {
     result.stepConfigDraft.value = { 'floorplan.ifp.thread_number': 8 }
 
     await expect(result.saveStepConfig()).resolves.toBe(true)
+    expect(testState.readWorkspaceStepConfigurationApi).toHaveBeenCalledTimes(2)
 
     expect(testState.updateWorkspaceStepConfigurationApi).toHaveBeenCalledWith({
       commandId: expect.any(String),

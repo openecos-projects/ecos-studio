@@ -429,6 +429,13 @@ describe('usePdkManager', () => {
     importedPdks.value = []
   })
 
+  it('coalesces concurrent inventory reads across consumers, including forced reads', async () => {
+    await Promise.all([usePdkManager().loadPdks(true), usePdkManager().loadPdks(true)])
+    expect(listPdkInstallations).toHaveBeenCalledTimes(1)
+    await usePdkManager().loadPdks(true)
+    expect(listPdkInstallations).toHaveBeenCalledTimes(2)
+  })
+
   afterEach(() => {
     if (originalWindow) {
       Object.defineProperty(globalThis, 'window', originalWindow)

@@ -54,9 +54,17 @@ export function useWorkbenchLogView(
       )
       .join('\n')
   }
-  const logTail = computed(() =>
-    logText(flowLogStepName.value).split('\n').filter(Boolean).slice(-3).join('\n'),
-  )
+  const logTail = computed(() => {
+    const text = logText(flowLogStepName.value)
+    const lines: string[] = []
+    let end = text.length
+    while (end > 0 && lines.length < 3) {
+      const start = text.lastIndexOf('\n', end - 1) + 1
+      if (start < end) lines.push(text.slice(start, end))
+      end = start - 1
+    }
+    return lines.reverse().join('\n')
+  })
 
   function loadFailedLog(step: string) {
     for (const segment of flowLogSegments.value.filter(

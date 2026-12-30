@@ -116,15 +116,14 @@ onMounted(() => {
 })
 
 onBeforeRouteLeave(() => {
-  wrapperActive = false
   clearFrontendSourceDraftSession(workspaceViewKey.value)
-  backendWorkspaceSession.dispose()
-  clearStepDashboardDataCache()
-  clearHomeSnapshotCache()
 })
 
 onUnmounted(() => {
   wrapperActive = false
+  backendWorkspaceSession.dispose()
+  clearStepDashboardDataCache()
+  clearHomeSnapshotCache()
 })
 </script>
 

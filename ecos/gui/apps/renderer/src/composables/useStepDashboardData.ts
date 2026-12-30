@@ -10,6 +10,7 @@ import { useRoute } from 'vue-router'
 import { onWorkspaceRerunPrepared } from '@/composables/homeRunArtifacts'
 import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
+import { mapWithConcurrency } from '@/views/project-management/asyncConcurrency'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
 import {
   snapshotStepDashboardData,
@@ -17,7 +18,16 @@ import {
   type StepDashboardData,
 } from './stepDashboardSnapshot'
 
-const stepDashboardCache = new Map<string, StepDashboardData>()
+interface DashboardEntry {
+  data: StepDashboardData
+  generation: number
+  contextId: string
+  artifactRevision: number
+  timingPathArtifacts: Map<string, WorkspaceArtifactDescriptor>
+  loadedTimingCorners: Set<string>
+}
+
+const stepDashboardCache = new Map<string, DashboardEntry>()
 
 function revokeDashboardData(data: StepDashboardData): void {
   if (data.layoutUrl?.startsWith('blob:')) URL.revokeObjectURL(data.layoutUrl)
@@ -33,7 +43,7 @@ function cacheKey(
 }
 
 export function clearStepDashboardDataCache(): void {
-  for (const data of stepDashboardCache.values()) revokeDashboardData(data)
+  for (const { data } of stepDashboardCache.values()) revokeDashboardData(data)
   stepDashboardCache.clear()
 }
 
@@ -50,7 +60,7 @@ function clearStepDashboardDataForRerun(
       (!affected.size || affected.has(cachedStep ?? ''))
     ) {
       const cached = stepDashboardCache.get(key)
-      if (cached) revokeDashboardData(cached)
+      if (cached) revokeDashboardData(cached.data)
       stepDashboardCache.delete(key)
     }
   }
@@ -77,11 +87,8 @@ export function useStepDashboardData() {
   const error = ref<string | null>(null)
   const timingDetailErrors = ref<Record<string, string>>({})
   const timingDetailLoading = ref<string[]>([])
-  const loadedTimingCorners = new Set<string>()
   const timingPathLoads = new Map<string, Promise<void>>()
-  let timingPathArtifacts = new Map<string, WorkspaceArtifactDescriptor>()
-  let timingArtifactContextId = ''
-  let timingArtifactRevision: number | null = null
+  let activeEntry: DashboardEntry | null = null
   let requestVersion = 0
   let lastViewKey: string | null = null
 
@@ -99,33 +106,11 @@ export function useStepDashboardData() {
       : null
   }
 
-  function resetTimingArtifacts(
-    contextId: string,
-    revision: number,
-    artifacts: WorkspaceArtifactDescriptor[],
-  ): void {
-    clearTimingArtifacts()
-    timingArtifactContextId = contextId
-    timingArtifactRevision = revision
-    timingPathArtifacts = new Map(
-      artifacts.flatMap((artifact) =>
-        artifact.kind === 'timing_paths' &&
-        artifact.availability === 'available' &&
-        artifact.timingCorner
-          ? [[artifact.timingCorner, artifact] as const]
-          : [],
-      ),
-    )
-  }
-
   function clearTimingArtifacts(): void {
+    activeEntry = null
     timingDetailErrors.value = {}
     timingDetailLoading.value = []
-    loadedTimingCorners.clear()
     timingPathLoads.clear()
-    timingArtifactContextId = ''
-    timingArtifactRevision = null
-    timingPathArtifacts = new Map()
   }
 
   function setTimingLoading(corner: string, active: boolean): void {
@@ -143,18 +128,20 @@ export function useStepDashboardData() {
   }
 
   async function loadTimingCorner(corner: string): Promise<void> {
-    if (loadedTimingCorners.has(corner)) return
-    const artifact = timingPathArtifacts.get(corner)
-    const contextId = timingArtifactContextId
-    const revision = timingArtifactRevision
-    if (!artifact || !contextId || revision === null) {
+    const entry = activeEntry
+    if (entry?.loadedTimingCorners.has(corner)) return
+    const artifact = entry?.timingPathArtifacts.get(corner)
+    if (!entry || !artifact) {
       setTimingError(corner, 'TIMING_ARTIFACT_UNAVAILABLE')
       return
     }
+    const { contextId, artifactRevision: revision } = entry
     const key = `${contextId}\u0000${revision}\u0000${corner}`
     const pending = timingPathLoads.get(key)
     if (pending) return await pending
     const version = requestVersion
+    const isCurrent = () =>
+      version === requestVersion && entry.generation === session.generation
     const request = (async () => {
       setTimingLoading(corner, true)
       setTimingError(corner, null)
@@ -164,13 +151,7 @@ export function useStepDashboardData() {
           workspaceContextId: contextId,
           workspaceRevision: revision,
         })
-        if (
-          version !== requestVersion ||
-          timingArtifactContextId !== contextId ||
-          timingArtifactRevision !== revision
-        ) {
-          return
-        }
+        if (!isCurrent()) return
         if (
           result.workspaceContextId !== contextId ||
           result.workspaceRevision !== revision ||
@@ -189,17 +170,11 @@ export function useStepDashboardData() {
           return
         }
         applyTimingArtifacts(data.value, [], [detail])
-        loadedTimingCorners.add(corner)
+        entry.loadedTimingCorners.add(corner)
       } catch {
-        setTimingError(corner, 'TIMING_ARTIFACT_READ_FAILED')
+        if (isCurrent()) setTimingError(corner, 'TIMING_ARTIFACT_READ_FAILED')
       } finally {
-        if (
-          version === requestVersion &&
-          timingArtifactContextId === contextId &&
-          timingArtifactRevision === revision
-        ) {
-          setTimingLoading(corner, false)
-        }
+        if (isCurrent()) setTimingLoading(corner, false)
       }
     })()
     timingPathLoads.set(key, request)
@@ -210,7 +185,8 @@ export function useStepDashboardData() {
     }
   }
 
-  async function refresh(): Promise<void> {
+  async function refresh(force = true): Promise<void> {
+    const generation = session.generation
     const projectPath = currentProject.value?.path
     const stepId = currentStep.value
     const contextId = session.workspaceContextId
@@ -231,10 +207,15 @@ export function useStepDashboardData() {
     }
     const key = cacheKey(projectPath, contextId, stepId, revision)
     const cached = stepDashboardCache.get(key)
-    if (cached) data.value = cached
-    else if (viewChanged) data.value = null
-    loading.value = true
     error.value = null
+    if (cached?.generation === generation && !force) {
+      activeEntry = cached
+      data.value = cached.data
+      loading.value = false
+      return
+    }
+    if (viewChanged) data.value = null
+    loading.value = true
     try {
       const result = await getDesktopApi().backendWorkspace.getStepDetail({
         stepId,
@@ -245,16 +226,15 @@ export function useStepDashboardData() {
       const detail = readyDetail(result, contextId, revision)
       if (!detail) {
         error.value = result.detail.issues[0]?.code ?? 'WORKSPACE_STEP_DETAIL_UNAVAILABLE'
-        if (!cached && viewChanged) data.value = null
         return
       }
       const stale = staleStepEvidence(detail)
       const artifacts = stale ? stale.artifacts : detail.artifacts
       const artifactRevision = stale ? stale.workspaceRevision : revision
-      resetTimingArtifacts(contextId, artifactRevision, artifacts)
-      const readArtifact = async (
-        artifactId: string,
-      ): Promise<BackendWorkspaceArtifactContent | null> => {
+      const readArtifact = async ({
+        artifactId,
+      }: WorkspaceArtifactDescriptor): Promise<BackendWorkspaceArtifactContent | null> => {
+        if (version !== requestVersion) return null
         const artifact = await getDesktopApi().backendWorkspace.getArtifact({
           artifactId,
           workspaceContextId: contextId,
@@ -271,76 +251,62 @@ export function useStepDashboardData() {
         }
         return artifact.artifact.data
       }
-      // Per-step QoR summary/hotspots carry no bounded snapshot projection;
-      // they lazy-load through the artifact channel like report content.
+      const available = artifacts.filter((a) => a.availability === 'available')
+      const layout = available.find((a) => a.kind === 'layout_image')
+      const timingPathArtifacts = new Map<string, WorkspaceArtifactDescriptor>()
+      for (const descriptor of available) {
+        if (descriptor.kind === 'timing_paths' && descriptor.timingCorner) {
+          timingPathArtifacts.set(descriptor.timingCorner, descriptor)
+        }
+      }
+      const eager = [
+        ...available.filter((a) => a.kind === 'qor_summary' || a.kind === 'qor_hotspots'),
+        ...(layout ? [layout] : []),
+        ...available
+          .filter(
+            (a) =>
+              (a.kind === 'timing_summary' || a.kind === 'timing_paths') &&
+              !a.timingCorner,
+          )
+          .slice(0, 32),
+      ]
+      const contents = await mapWithConcurrency(eager, 4, readArtifact)
+      if (version !== requestVersion || session.generation !== generation) return
+
       const analysis = stale ? stale.analysis : detail.analysis
-      for (const descriptor of artifacts) {
-        if (
-          descriptor.availability !== 'available' ||
-          (descriptor.kind !== 'qor_summary' && descriptor.kind !== 'qor_hotspots')
-        ) {
-          continue
-        }
-        const artifact = await readArtifact(descriptor.artifactId)
-        if (artifact?.summary) analysis.summary = artifact.summary
-        if (artifact?.hotspots) analysis.hotspots = artifact.hotspots
-      }
-      const next = snapshotStepDashboardData(detail)
-      const readImage = async (artifactId: string): Promise<string | null> => {
-        const artifact = await readArtifact(artifactId)
-        if (!artifact?.bytes) return null
-        const url = URL.createObjectURL(
-          new Blob([artifact.bytes.slice()], {
-            type: artifact.mimeType,
-          }),
-        )
-        if (version !== requestVersion) {
-          URL.revokeObjectURL(url)
-          return null
-        }
-        return url
-      }
-      const layout = artifacts.find(
-        (artifact) =>
-          artifact.kind === 'layout_image' && artifact.availability === 'available',
-      )
-      if (layout) {
-        next.layoutUrl = await readImage(layout.artifactId)
-        if (!next.layoutUrl && version === requestVersion) {
-          next.layoutAvailability = 'stale'
-        }
-      }
       const timingSummaries = []
       const timingPaths = []
-      for (const descriptor of artifacts
-        .filter(
-          (artifact) =>
-            artifact.availability === 'available' &&
-            (artifact.kind === 'timing_summary' || artifact.kind === 'timing_paths') &&
-            !artifact.timingCorner,
-        )
-        .slice(0, 32)) {
-        const artifact = await readArtifact(descriptor.artifactId)
+      for (const artifact of contents) {
+        if (artifact?.summary) analysis.summary = artifact.summary
+        if (artifact?.hotspots) analysis.hotspots = artifact.hotspots
         if (artifact?.timingSummary) timingSummaries.push(artifact.timingSummary)
         if (artifact?.timingPaths) timingPaths.push(artifact.timingPaths)
       }
+      const next = snapshotStepDashboardData(detail)
       applyTimingArtifacts(next, timingSummaries, timingPaths)
-      // Corner-less timing artifacts (e.g. post-synthesis timing) load in bulk
-      // above; mark their corners so the details dialog does not retry them
-      // through the per-corner channel and report TIMING_ARTIFACT_UNAVAILABLE.
-      for (const timingPath of timingPaths) loadedTimingCorners.add(timingPath.corner)
-      if (version !== requestVersion) {
-        revokeDashboardData(next)
-        return
+      if (layout) {
+        const image = contents.find((a) => a?.artifactId === layout.artifactId)
+        if (image?.bytes) {
+          next.layoutUrl = URL.createObjectURL(
+            new Blob([image.bytes.slice()], { type: image.mimeType }),
+          )
+        } else next.layoutAvailability = 'stale'
       }
       const previous = stepDashboardCache.get(key)
-      if (previous && previous !== next) revokeDashboardData(previous)
-      stepDashboardCache.set(key, next)
+      if (previous) revokeDashboardData(previous.data)
+      activeEntry = {
+        data: next,
+        generation,
+        contextId,
+        artifactRevision,
+        timingPathArtifacts,
+        loadedTimingCorners: new Set(timingPaths.map((path) => path.corner)),
+      }
+      stepDashboardCache.set(key, activeEntry)
       data.value = next
     } catch (cause) {
       if (version !== requestVersion) return
       error.value = cause instanceof Error ? cause.message : String(cause)
-      if (!cached && viewChanged) data.value = null
     } finally {
       if (version === requestVersion) loading.value = false
     }
@@ -362,19 +328,21 @@ export function useStepDashboardData() {
       )
     ) {
       requestVersion += 1
+      clearTimingArtifacts()
+      loading.value = false
       data.value = null
     }
   })
 
   watch(
-    () => [
-      currentStep.value,
-      currentProject.value?.path ?? '',
-      session.workspaceContextId,
-      session.generation,
-      committedRevision(),
+    [
+      currentStep,
+      () => currentProject.value?.path,
+      () => session.workspaceContextId,
+      () => session.generation,
+      committedRevision,
     ],
-    () => void refresh(),
+    () => void refresh(false),
     { immediate: true },
   )
 

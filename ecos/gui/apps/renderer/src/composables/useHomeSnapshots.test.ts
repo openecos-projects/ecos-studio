@@ -135,6 +135,18 @@ describe('useHomeSnapshots', () => {
     expect(testState.getArtifact).not.toHaveBeenCalled()
   })
 
+  it('shares one pending artifact and one live URL between concurrent readers', async () => {
+    const first = scope.run(useHomeSnapshots)!
+    const second = scope.run(useHomeSnapshots)!
+    await vi.waitFor(() => expect(second.layoutThumbnails.value).toHaveLength(1))
+    expect(testState.getArtifact).toHaveBeenCalledOnce()
+    expect(first.layoutThumbnails.value[0]?.url).toBe(
+      second.layoutThumbnails.value[0]?.url,
+    )
+    expect(createObjectURL).toHaveBeenCalledTimes(2) // One layout and one retained preview.
+    expect(revokeObjectURL).not.toHaveBeenCalled()
+  })
+
   it('loads declared layout bytes by artifact identity and reuses the Blob URL', async () => {
     const snapshots = scope.run(() => useHomeSnapshots())!
     await vi.waitFor(() => expect(snapshots.layoutThumbnails.value).toHaveLength(1))

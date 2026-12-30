@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { App } from 'electron'
@@ -69,6 +69,23 @@ it('writes termination signals synchronously and removes only its own listener w
   expect(removeAllListeners).not.toHaveBeenCalled()
   expect(off).toHaveBeenCalledWith('SIGTERM', sigterm[1])
   expect(kill).toHaveBeenCalledWith(process.pid, 'SIGTERM')
+})
+
+it('appends fatal diagnostics to the current session log', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ecos-session-'))
+  const sessionLogPath = join(directory, 'main.log')
+  try {
+    const on = vi.spyOn(process, 'on').mockReturnValue(process)
+    installProcessDiagnostics(new EventEmitter() as App, { sessionLogPath })
+    const monitor = on.mock.calls.find(([name]) => name === 'uncaughtExceptionMonitor')!
+    monitor[1](new Error('fatal'), 'uncaughtException')
+    expect(JSON.parse(readFileSync(sessionLogPath, 'utf8'))).toMatchObject({
+      event: 'desktop.fatal',
+      message: 'fatal',
+    })
+  } finally {
+    rmSync(directory, { recursive: true })
+  }
 })
 
 it('reports leftover native crash dumps from a previous session', () => {

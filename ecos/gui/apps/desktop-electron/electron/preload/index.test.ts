@@ -106,6 +106,7 @@ async function loadDesktopBridge() {
       onUpdatesDetected(listener: (event: unknown) => void): () => void
     }
     projectManagement: {
+      readManifest(projectRoot: string): Promise<unknown>
       watchWorkspaceFlows(request: unknown): Promise<unknown>
       onWorkspaceFlowsChanged(listener: () => void): () => void
       importWorkspace(projectRoot: string): Promise<unknown>
@@ -309,6 +310,38 @@ describe('preload desktop bridge contract', () => {
     expect(listener).toHaveBeenCalledWith(payload)
     unsubscribe()
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler)
+  })
+
+  it('preserves structured failures only on the matching bridge operations', async () => {
+    const bridge = await loadDesktopBridge()
+    const manifest = () => bridge.projectManagement.readManifest('/p')
+    const failures = [
+      ['ENOENT', manifest],
+      ['ENOTDIR', manifest],
+      [
+        'STUDIO_SOURCE_WRITE_CONFLICT',
+        () => bridge.studioSources.writeFile('/p', 'a.sdc', ''),
+      ],
+      [
+        'ECC_TIMING_ESTIMATE_TIMEOUT',
+        () => bridge.timingEstimate.run({ targetProfile: 'free', workspacePath: '/w' }),
+      ],
+    ] as const
+    for (const [code, invoke] of failures) {
+      const error = {
+        name: 'Error',
+        message: 'failed',
+        code,
+        diagnostic: { summary: 'failure' },
+        details: { stage: 'post_synth_sta' },
+      }
+      ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error })
+      await expect(invoke()).rejects.toBe(error)
+      ipcRenderer.invoke.mockResolvedValueOnce({ ok: false, error })
+      const other = bridge.app.getVersions()
+      await expect(other).rejects.toBeInstanceOf(Error)
+      await expect(other).rejects.toMatchObject(error)
+    }
   })
 
   it('keeps diagnostic reports when a single Review check finds violations', async () => {

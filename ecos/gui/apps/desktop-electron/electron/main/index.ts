@@ -27,7 +27,7 @@ import {
   ProcessSupervisor,
   type SidecarName,
 } from '../services/processSupervisor'
-import type { ShutdownCoordinator } from './shutdownCoordinator'
+import { logShutdownFailure, type ShutdownCoordinator } from './shutdownCoordinator'
 import { createShutdownCoordinator } from './createShutdownCoordinator'
 import { handleSecondInstance } from '../services/appSecondInstance'
 import { AppInfoService } from '../services/appInfoService'
@@ -201,6 +201,7 @@ const { mainLogFile, sessionDirectory: logSessionDirectory } = prepareDesktopLog
 configureElectronLoggerFile(mainLogFile)
 // P1-N16: Wire Studio process diagnostics, fatal signal handler, and previous crash dump reporting at startup.
 installProcessDiagnostics(app, {
+  sessionLogPath: mainLogFile,
   onTerminationSignal: (sig) => {
     electronLogger.warn('[desktop] Graceful termination initiated on %s', sig)
     if (services) {
@@ -1001,9 +1002,11 @@ async function launchWindow(
       const openWindowCount = BrowserWindow.getAllWindows().filter(
         (window) => !window.isDestroyed(),
       ).length
-      void (openWindowCount <= 1
-        ? coordinator.requestApplicationQuit()
-        : coordinator.requestWindowClose(windowId))
+      void (
+        openWindowCount <= 1
+          ? coordinator.requestApplicationQuit()
+          : coordinator.requestWindowClose(windowId)
+      ).catch(logShutdownFailure)
     },
   })
   mainWindow.on('closed', () => {
@@ -1113,7 +1116,11 @@ function startCliInstallerStartupTasks(): void {
   }
   startLegacyInstall()
   function startLegacyInstall() {
-    void cliInstaller.checkSyncOnStartup()
+    void cliInstaller
+      .checkSyncOnStartup()
+      .catch((error) =>
+        electronLogger.warn('[cli-installer] Startup sync check failed', error),
+      )
     if (!resolveEccExecutable(cliEccRuntimeOptions())) {
       electronLogger.info(
         '[cli-installer] No ECC bundle resolved; acquiring on first use',
@@ -1193,31 +1200,34 @@ if (!cliInvocation && gotSingleInstanceLock) {
     ).catch(handleLaunchError)
   })
 
-  app.whenReady().then(() => {
-    registerApplicationMenu({
-      onNewWindow: () => {
-        void launchWindow().catch(handleLaunchError)
-      },
+  void app
+    .whenReady()
+    .then(() => {
+      registerApplicationMenu({
+        onNewWindow: () => {
+          void launchWindow().catch(handleLaunchError)
+        },
+      })
+
+      startCliInstallerStartupTasks()
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) {
+          void launchWindow().catch(handleLaunchError)
+          return
+        }
+        const windows = BrowserWindow.getAllWindows()
+        const target = windows[windows.length - 1]
+        if (target) {
+          workspaceWindowRegistry.focusWindow(target as WorkspaceWindowLike)
+        }
+      })
+
+      return launchWindow().then(() =>
+        getDesktopServices().resourceUpdateScheduler.start(),
+      )
     })
-
-    startCliInstallerStartupTasks()
-
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        void launchWindow().catch(handleLaunchError)
-        return
-      }
-      const windows = BrowserWindow.getAllWindows()
-      const target = windows[windows.length - 1]
-      if (target) {
-        workspaceWindowRegistry.focusWindow(target as WorkspaceWindowLike)
-      }
-    })
-
-    void launchWindow()
-      .then(() => getDesktopServices().resourceUpdateScheduler.start())
-      .catch(handleLaunchError)
-  })
+    .catch(handleLaunchError)
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {

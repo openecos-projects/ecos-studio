@@ -34,11 +34,14 @@ export class CopilotHistoryStore {
     return this.getThread(workspace, 'default')
   }
   private async threads(workspace: string) {
-    await this.queue
+    // Reads can also move a corrupt file; serialize them with atomic replacements.
+    const operation = this.queue.then(() => this.read())
+    this.queue = operation.then(
+      () => undefined,
+      () => undefined,
+    )
     return (
-      (await this.read()).find(([id]) => id === workspaceKey(workspace))?.[1] ?? [
-        initial(),
-      ]
+      (await operation).find(([id]) => id === workspaceKey(workspace))?.[1] ?? [initial()]
     )
   }
   async listThreads(workspace: string): Promise<CopilotThread[]> {
@@ -86,7 +89,7 @@ export class CopilotHistoryStore {
   private async read(): Promise<WorkspaceHistory[]> {
     try {
       const data: unknown = JSON.parse(await readFile(this.path, 'utf8'))
-      if (!Array.isArray(data)) return []
+      if (!Array.isArray(data)) throw new SyntaxError('Invalid Copilot history')
       const entries: WorkspaceHistory[] = []
       for (const entry of data.slice(-MAX_WORKSPACES)) {
         if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue
@@ -108,11 +111,14 @@ export class CopilotHistoryStore {
       }
       return entries
     } catch (error) {
-      if (
-        (error as NodeJS.ErrnoException).code === 'ENOENT' ||
-        error instanceof SyntaxError
-      )
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if (error instanceof SyntaxError) {
+        await rename(
+          this.path,
+          join(this.userData, `copilot-history.corrupt.${Date.now()}.json`),
+        )
         return []
+      }
       throw error
     }
   }

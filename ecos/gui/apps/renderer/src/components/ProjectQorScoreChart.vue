@@ -190,7 +190,7 @@
 <script setup lang="ts">
 import { ui } from '@/i18n/messages'
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ProjectQorTrendPoint } from '@ecos-studio/shared'
 
 const SCORE_TICKS = [0, 20, 40, 60, 80, 100] as const
@@ -241,8 +241,6 @@ const emit = defineEmits<{
 
 const chartViewport = ref<HTMLElement | null>(null)
 const chartViewportSize = ref({ width: 0, height: 0 })
-let chartResizeObserver: ResizeObserver | null = null
-let chartMeasureFrame: number | null = null
 
 function measureChartViewport() {
   const element = chartViewport.value
@@ -256,35 +254,41 @@ function measureChartViewport() {
   chartViewportSize.value = { width, height }
 }
 
-onMounted(() => {
-  if (!chartViewport.value) return
-
-  // Read the settled layout before the first paint; ResizeObserver can arrive a frame late.
-  measureChartViewport()
-  if (typeof requestAnimationFrame === 'function') {
-    chartMeasureFrame = requestAnimationFrame(() => {
-      chartMeasureFrame = null
-      measureChartViewport()
+watch(
+  chartViewport,
+  (element, _, onCleanup) => {
+    if (!element) return
+    let chartResizeObserver: ResizeObserver | undefined
+    let chartMeasureFrame: number | null = null
+    onCleanup(() => {
+      chartResizeObserver?.disconnect()
+      if (chartMeasureFrame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(chartMeasureFrame)
+      }
     })
-  }
 
-  if (typeof ResizeObserver === 'undefined') return
-
-  chartResizeObserver = new ResizeObserver(([entry]) => {
-    chartViewportSize.value = {
-      width: entry.contentRect.width,
-      height: entry.contentRect.height,
+    // Read the settled layout before the first paint; ResizeObserver can arrive a frame late.
+    measureChartViewport()
+    if (typeof requestAnimationFrame === 'function') {
+      chartMeasureFrame = requestAnimationFrame(() => {
+        chartMeasureFrame = null
+        measureChartViewport()
+      })
     }
-  })
-  chartResizeObserver.observe(chartViewport.value)
-})
 
-onBeforeUnmount(() => {
-  chartResizeObserver?.disconnect()
-  if (chartMeasureFrame !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(chartMeasureFrame)
-  }
-})
+    if (typeof ResizeObserver === 'undefined') return
+
+    chartResizeObserver = new ResizeObserver(([entry]) => {
+      if (!entry || element !== chartViewport.value) return
+      chartViewportSize.value = {
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      }
+    })
+    chartResizeObserver.observe(element)
+  },
+  { immediate: true, flush: 'post' },
+)
 
 const highestScore = computed(() =>
   props.trendPoints.reduce<number | null>(

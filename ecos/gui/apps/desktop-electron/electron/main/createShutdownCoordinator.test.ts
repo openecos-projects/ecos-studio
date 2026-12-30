@@ -8,7 +8,13 @@ const electron = vi.hoisted(() => ({
   windows: [] as Array<{
     close: ReturnType<typeof vi.fn>
     isDestroyed: ReturnType<typeof vi.fn>
-    webContents: { id: number; send: ReturnType<typeof vi.fn> }
+    webContents: {
+      id: number
+      isDestroyed: ReturnType<typeof vi.fn>
+      isCrashed: ReturnType<typeof vi.fn>
+      isLoadingMainFrame: ReturnType<typeof vi.fn>
+      send: ReturnType<typeof vi.fn>
+    }
   }>,
 }))
 
@@ -34,7 +40,13 @@ describe('createShutdownCoordinator', () => {
       {
         close: vi.fn(),
         isDestroyed: vi.fn(() => false),
-        webContents: { id: 7, send: vi.fn() },
+        webContents: {
+          id: 7,
+          send: vi.fn(),
+          isDestroyed: vi.fn(() => false),
+          isCrashed: vi.fn(() => false),
+          isLoadingMainFrame: vi.fn(() => false),
+        },
       },
     ]
     electron.dialog.mockResolvedValue({ response: 0 })
@@ -55,7 +67,26 @@ describe('createShutdownCoordinator', () => {
       markActiveUnfinished: vi.fn(),
       onInvalidated: vi.fn(() => () => undefined),
     }
-    const coordinator = createShutdownCoordinator(runtime, journal)
+    const live = electron.windows[0]!
+    for (const key of ['isDestroyed', 'isCrashed', 'isLoadingMainFrame'] as const) {
+      electron.windows.push({
+        ...live,
+        close: vi.fn(),
+        webContents: {
+          ...live.webContents,
+          id: 10 + electron.windows.length,
+          [key]: vi.fn(() => true),
+        },
+      })
+    }
+    const disposeCopilot = vi.fn().mockRejectedValue(new Error('copilot failed'))
+    const disposeViewer = vi.fn().mockRejectedValue(new Error('viewer failed'))
+    const coordinator = createShutdownCoordinator(
+      runtime,
+      journal,
+      disposeViewer,
+      disposeCopilot,
+    )
     const beforeQuit = electron.appOn.mock.calls.find(
       ([eventName]) => eventName === 'before-quit',
     )?.[1]
@@ -68,6 +99,9 @@ describe('createShutdownCoordinator', () => {
     const attemptId = coordinator.status().attemptId!
     await coordinator.completeRendererCleanup(attemptId, 7, true)
 
+    expect(live.webContents.send).toHaveBeenCalledOnce()
+    expect(disposeCopilot).toHaveBeenCalledOnce()
+    expect(disposeViewer).toHaveBeenCalledOnce()
     expect(electron.windows[0]!.close).toHaveBeenCalledOnce()
     expect(electron.appQuit).toHaveBeenCalledOnce()
   })

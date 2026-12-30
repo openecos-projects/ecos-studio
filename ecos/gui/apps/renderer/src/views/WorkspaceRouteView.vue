@@ -5,12 +5,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '@/composables/useWorkspace'
 import FrontendWorkspaceView from './FrontendWorkspaceView.vue'
-import HomeView from './HomeView.vue'
-import WorkspaceView from './WorkspaceView.vue'
+
+const HomeView = defineAsyncComponent(() => import('./HomeView.vue'))
+const WorkspaceView = defineAsyncComponent(() => import('./WorkspaceView.vue'))
 
 const route = useRoute()
 const { currentProject } = useWorkspace()

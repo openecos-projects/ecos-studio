@@ -183,7 +183,30 @@ function activeOperation(
 }
 
 describe('BackendProjectComparisonService', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('does not publish an older selection after a new selection finishes', async () => {
+    const { service, project, readManifest, watchers } = serviceFixture()
+    const delayed = Promise.withResolvers<ProjectManifest>()
+    readManifest.mockReturnValueOnce(delayed.promise)
+    const request = { projectRootLocator: project.root_path }
+    const pending = service.selectProject(1, request)
+    await vi.waitFor(() => expect(readManifest).toHaveBeenCalledOnce())
+    const oldWatcher = watchers.current
+    const latest = await service.selectProject(1, request)
+    delayed.resolve(project)
+    expect(await pending).toMatchObject({ ok: false })
+    expect(oldWatcher.close).toHaveBeenCalledOnce()
+    expect(watchers.current.close).not.toHaveBeenCalled()
+    if (!latest.ok) throw Error('Expected current selection')
+    expect(
+      await service.getComparison(1, latest.projectComparisonContextId),
+    ).toMatchObject({ ok: true })
+    service.disposeWindow(1)
+  })
 
   it('retains timing risks and clock delays from bounded previews including omitted rows', async () => {
     const { service, readEngineeringSnapshot } = serviceFixture()
@@ -363,6 +386,7 @@ describe('BackendProjectComparisonService', () => {
         const workspaceId = workspacePath.split('/').at(-1)!
         return snapshotResult(fixture.engineeringSnapshots[workspaceId]!)
       })
+    vi.stubEnv('ECOS_ELECTRON_LOG_LEVEL', 'debug')
     const debug = vi.spyOn(electronLogger, 'debug').mockImplementation(() => undefined)
     const watchers = watcherHarness()
     const service = new BackendProjectComparisonService(

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { readdir, realpath, stat } = vi.hoisted(() => ({
-  readdir: vi.fn(),
+const { opendir, realpath, stat } = vi.hoisted(() => ({
+  opendir: vi.fn(),
   realpath: vi.fn(),
   stat: vi.fn(),
 }))
 
 vi.mock('node:fs/promises', () => ({
-  readdir,
+  opendir,
   realpath,
   stat,
 }))
@@ -16,7 +16,7 @@ import { ProjectScopeService } from './projectScopeService'
 
 describe('ProjectScopeService fallback PDK naming', () => {
   beforeEach(() => {
-    readdir.mockReset()
+    opendir.mockReset()
     realpath.mockReset()
     stat.mockReset()
   })
@@ -26,7 +26,7 @@ describe('ProjectScopeService fallback PDK naming', () => {
     stat.mockResolvedValue({
       isDirectory: () => true,
     })
-    readdir.mockResolvedValue([])
+    opendir.mockResolvedValue([])
 
     const service = new ProjectScopeService()
     const scanned = await service.scanPdkDirectory('ignored-by-mock')
@@ -45,10 +45,26 @@ describe('ProjectScopeService fallback PDK naming', () => {
   ])('identifies the complete PDK folder name %s', async (name, pdkId) => {
     realpath.mockResolvedValue('/pdks/' + name)
     stat.mockResolvedValue({ isDirectory: () => true })
-    readdir.mockResolvedValue([])
+    opendir.mockResolvedValue([])
     await expect(
       new ProjectScopeService().scanPdkDirectory('/pdks/' + name),
     ).resolves.toMatchObject({ pdkId })
+  })
+
+  it('bounds the scan across the whole directory tree', async () => {
+    realpath.mockResolvedValue('/pdks/example')
+    stat.mockResolvedValue({ isDirectory: () => true })
+    opendir
+      .mockResolvedValueOnce([{ name: 'lib', isDirectory: () => true }])
+      .mockResolvedValueOnce(
+        Array.from({ length: 5001 }, (_, i) => ({
+          name: `${i}.lib`,
+          isDirectory: () => false,
+          isFile: () => true,
+        })),
+      )
+    const result = await new ProjectScopeService().scanPdkDirectory('/pdks/example')
+    expect(result.detectedFiles.files).toHaveLength(4999)
   })
 
   it('recursively lists LEF and Liberty resources under the PDK root', async () => {
@@ -56,7 +72,7 @@ describe('ProjectScopeService fallback PDK naming', () => {
     stat.mockResolvedValue({
       isDirectory: () => true,
     })
-    readdir.mockImplementation(async (path: string) => {
+    opendir.mockImplementation(async (path: string) => {
       const entries: Record<
         string,
         Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>

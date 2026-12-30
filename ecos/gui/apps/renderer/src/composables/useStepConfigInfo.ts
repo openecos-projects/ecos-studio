@@ -469,10 +469,12 @@ export function useStepConfigInfo(
     { immediate: true },
   )
 
+  let savedConfigVersion: number | undefined
   watch(
     () => resourceVersions.value['step-config'],
-    () => {
-      void refetch()
+    (version) => {
+      if (version !== savedConfigVersion) void refetch()
+      savedConfigVersion = undefined
     },
   )
 
@@ -718,6 +720,8 @@ export function useStepConfigInfo(
         sessionId,
         step,
       })
+      // This editor already read the effective values; other editors still need the invalidation.
+      savedConfigVersion = resourceVersions.value['step-config']
       if (!live) {
         setStepConfigSaveError(
           error.value

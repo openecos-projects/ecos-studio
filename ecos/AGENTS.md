@@ -39,9 +39,14 @@ the repository-root `AGENTS.md`.
 
 ## Packaging
 
-- `.github/scripts/build-binaries.sh` builds and stages Chip Viewer before Electron
-  packaging. On first run, the CLI installer acquires the pinned ECC bundle
-  from the registry.
+- For Linux `make build`, `.github/scripts/build-binaries.sh` stages
+  `chip-viewer-native`, `ecosup`, the `sizer/` offline seed, and the
+  `ecos-agent/` archive and manifest under
+  `gui/apps/desktop-electron/resources/binaries/` before Electron packaging.
+  ECC is not staged. The managed Studio profile installs or reuses it via
+  `ecosup` in Resource Manager.
+- The macOS and Windows [release jobs](docs/release.md) stage Chip Viewer and
+  ECOS Agent separately, without the Linux toolchain.
 - Do not edit `gui/apps/desktop-electron/resources/`, `release/`, `dist/`,
   `build/`, or `target/` outputs by hand.
 - For changes to integration scripts, packaged binaries, manifests, or Electron

@@ -172,18 +172,31 @@ const canRerun = computed(() =>
   Boolean(effectiveRerunStep.value || props.action.id === 'rerun_step'),
 )
 
-async function run(apply = false, autoRerun = false) {
-  if (busy.value === 'apply') return
-  const fingerprint = plan.value?.fingerprint
-  const plannedRerunStep = effectiveRerunStep.value
-  if (apply && (busy.value || plan.value?.status !== 'planned' || !fingerprint)) return
-  const current = ++generation
+function beginRequest(apply: boolean) {
+  ++generation
   result.value = undefined
   error.value = ''
   feedback.value = ''
-  busy.value = undefined
-  if (!valid.value) return
-  busy.value = apply ? 'apply' : 'preview'
+  busy.value = valid.value ? (apply ? 'apply' : 'preview') : undefined
+}
+
+function run(apply = false, autoRerun = false) {
+  if (busy.value) return
+  const fingerprint = plan.value?.fingerprint
+  if (apply && (plan.value?.status !== 'planned' || !fingerprint)) return
+  const plannedRerunStep = effectiveRerunStep.value
+  beginRequest(apply)
+  if (valid.value)
+    void dispatch(generation, apply, autoRerun, fingerprint, plannedRerunStep)
+}
+
+async function dispatch(
+  current: number,
+  apply = false,
+  autoRerun = false,
+  fingerprint?: string,
+  plannedRerunStep?: string,
+) {
   try {
     const api = getDesktopApi().diagnostics
     const next = apply
@@ -221,7 +234,22 @@ async function run(apply = false, autoRerun = false) {
   }
 }
 
-watch(request, () => void run(), { immediate: true, flush: 'sync' })
+watch(
+  request,
+  (_, previous, onCleanup) => {
+    if (busy.value === 'apply') return
+    beginRequest(false)
+    if (!valid.value) return
+    const current = generation
+    if (!previous) {
+      void dispatch(current)
+      return
+    }
+    const timer = setTimeout(() => void dispatch(current), 200)
+    onCleanup(() => clearTimeout(timer))
+  },
+  { immediate: true, flush: 'sync' },
+)
 
 const newId = computed(() =>
   plan.value?.status === 'applied' &&
