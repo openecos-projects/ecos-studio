@@ -19,7 +19,8 @@ mod replay_object;
 pub mod transform;
 pub use clock_tree::*;
 pub use transform::{
-    normalize_rect, transform_instance_point, transform_instance_rect, transform_via_rect,
+    normalize_rect, orient_name, transform_instance_point, transform_instance_rect,
+    transform_via_rect,
 };
 
 pub type ShapeId = u64;
@@ -519,6 +520,17 @@ pub struct GeometryViewTileRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_records_encodings_exclude_cells_and_unknown_values() {
+        use display::{is_records_encoding, CELLS, RECORDS, RECORDS_ZLIB};
+
+        assert!(is_records_encoding(RECORDS));
+        assert!(is_records_encoding(RECORDS_ZLIB));
+        for value in [CELLS, 0, u32::MAX] {
+            assert!(!is_records_encoding(value));
+        }
+    }
 
     #[test]
     fn c_layout_sizes_match_cpp_snapshot_schema() {

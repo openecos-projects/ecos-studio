@@ -2,6 +2,14 @@
 
 use crate::{Point32, Rect32};
 
+/// Canonical name for a snapshot placement orientation.
+#[must_use]
+pub fn orient_name(orient: u8) -> Option<&'static str> {
+    ["R0", "R90", "R180", "R270", "MX", "MY", "MX90", "MY90"]
+        .get(usize::from(orient))
+        .copied()
+}
+
 /// Order both pairs of rectangle coordinates, preserving degenerate rectangles.
 #[must_use]
 pub fn normalize_rect(rect: Rect32) -> Rect32 {
@@ -75,6 +83,15 @@ pub fn transform_via_rect(local: Rect32, x: i32, y: i32, orient: u8) -> Rect32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orientation_names_follow_snapshot_codes() {
+        assert_eq!(
+            (0..=8).filter_map(orient_name).collect::<Vec<_>>(),
+            ["R0", "R90", "R180", "R270", "MX", "MY", "MX90", "MY90"]
+        );
+        assert_eq!(orient_name(u8::MAX), None);
+    }
 
     fn rect(lx: i32, ly: i32, hx: i32, hy: i32) -> Rect32 {
         Rect32 { lx, ly, hx, hy }

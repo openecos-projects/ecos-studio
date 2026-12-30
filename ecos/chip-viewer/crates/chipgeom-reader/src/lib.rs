@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use chipgeom_format::{
-    GeometryDeltaRecord, GeometryFileKind, GeometryMetaRecord, GeometryNameRecord,
-    GeometrySidMapRecord, GeometryViewTileRecord, NameId, OwnerRef, ShapeRecord,
-    GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
+    ClockTreeMetaRecord, GeometryDeltaRecord, GeometryFileKind, GeometryMetaRecord,
+    GeometryNameRecord, GeometrySidMapRecord, GeometryViewTileRecord, NameId, OwnerRef,
+    ShapeRecord, GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
 };
 use memmap2::{Mmap, MmapOptions};
 use thiserror::Error;
@@ -38,6 +38,8 @@ use instancing::Instancing;
 pub enum GeometryReadError {
     #[error("manifest is missing key {0}")]
     MissingManifestKey(&'static str),
+    #[error("unsafe {key} snapshot path: {path}")]
+    UnsafePath { key: String, path: String },
     #[error("invalid header in {path}: {reason}")]
     InvalidHeader { path: PathBuf, reason: String },
 }
@@ -96,6 +98,8 @@ pub struct GeometryManifest {
     pub clock_tree_timing: Option<PathBuf>,
     pub clock_tree_strings: Option<PathBuf>,
     pub clock_tree_error: Option<String>,
+    /// First rejected (key, path), independent of optional extension diagnostics.
+    pub clock_tree_unsafe_path: Option<(String, String)>,
 }
 
 impl GeometryManifest {
@@ -667,6 +671,15 @@ pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSn
     }
 }
 
+/// Read optional clock-tree metadata without decoding the four sibling tables.
+///
+/// Returns `None` when the extension is absent. Invalid manifests, metadata or
+/// sibling headers produce an error. Use [`read_clock_tree`] to also validate
+/// sibling payloads and references between records.
+pub fn read_clock_tree_summary(manifest: &GeometryManifest) -> Result<Option<ClockTreeMetaRecord>> {
+    clock_tree::read_summary(manifest)
+}
+
 /// Read the first live die rectangle using only the shape and owner tables.
 pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_format::Rect32>> {
     use chipgeom_format::{OwnerRef, OwnerType, ShapeRecord, ShapeState};
@@ -694,8 +707,7 @@ pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_fo
         .map(|shape| shape.bbox))
 }
 
-/// Read only geometry metadata, without opening shape buffers.
-pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+fn manifest_values(path: &Path) -> Result<HashMap<String, String>> {
     use std::io::Read;
 
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
@@ -727,29 +739,102 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         );
     }
 
+    Ok(values)
+}
+
+fn path_resolver(path: &Path) -> Result<impl Fn(&str, &str) -> Result<PathBuf> + '_> {
     let base = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let canonical_base = base.canonicalize()?;
-    let safe_path = |key: &str, value: &str| -> Result<PathBuf> {
+    Ok(move |key: &str, value: &str| {
+        let unsafe_path = || GeometryReadError::UnsafePath {
+            key: key.to_owned(),
+            path: value.to_owned(),
+        };
         let relative = Path::new(value);
         if relative.as_os_str().is_empty()
             || !relative
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)))
         {
-            anyhow::bail!("unsafe {key} snapshot path: {value}");
+            return Err(unsafe_path().into());
         }
         let candidate = base.join(relative);
-        if candidate.exists() && !candidate.canonicalize()?.starts_with(&canonical_base) {
-            anyhow::bail!("{key} snapshot path escapes geometry directory: {value}");
+        // Check existing ancestors too: a missing file can be below an escaping symlink.
+        for ancestor in candidate.ancestors().take_while(|p| *p != base) {
+            match ancestor.canonicalize() {
+                Ok(resolved) if !resolved.starts_with(&canonical_base) => {
+                    return Err(unsafe_path().into())
+                }
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
         Ok(candidate)
-    };
+    })
+}
+
+const CLOCK_PATH_KEYS: [&str; 5] = [
+    "clock_tree_meta",
+    "clock_tree_nodes",
+    "clock_tree_edges",
+    "clock_tree_timing",
+    "clock_tree_strings",
+];
+
+/// Validate declared sidecar paths without requiring a schema or opening any tables.
+/// Unlike `read_manifest`, this also rejects unsafe optional clock-tree sidecars.
+pub fn validate_manifest_paths_only(path: &Path) -> Result<()> {
+    let values = manifest_values(path)?;
+    let safe_path = path_resolver(path)?;
+    for (key, value) in &values {
+        if matches!(
+            key.as_str(),
+            "meta"
+                | "shapes"
+                | "owners"
+                | "payload"
+                | "names"
+                | "name_index"
+                | "sidmap"
+                | "delta"
+                | "view"
+                | "masters_geom"
+                | "masters_rects"
+                | "vias_geom"
+                | "vias_rects"
+                | "instances"
+                | "via_instances"
+                | "wires"
+                | "layers"
+                | "sites"
+                | "masters"
+                | "vias"
+                | "grids"
+                | "connectivity"
+                | "nets"
+                | "buses"
+                | "groups"
+                | "drc"
+        ) || key.starts_with("display.")
+            || (CLOCK_PATH_KEYS.contains(&key.as_str()) && !value.is_empty())
+        {
+            safe_path(key, value)?;
+        }
+    }
+    Ok(())
+}
+
+/// Read only geometry metadata, without opening shape buffers.
+pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+    let values = manifest_values(path)?;
+    let safe_path = path_resolver(path)?;
     let drc = values
         .get("drc")
-        .map(|value| safe_path("DRC", value))
+        .map(|value| safe_path("drc", value))
         .transpose()?;
     let mut display_keys: Vec<_> = values
         .keys()
@@ -824,13 +909,8 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
     };
 
     let mut clock_tree_error = None;
-    let clock_keys = [
-        "clock_tree_meta",
-        "clock_tree_nodes",
-        "clock_tree_edges",
-        "clock_tree_timing",
-        "clock_tree_strings",
-    ];
+    let mut clock_tree_unsafe_path = None;
+    let clock_keys = CLOCK_PATH_KEYS;
     let present_clock_keys = clock_keys
         .iter()
         .filter(|key| values.get(**key).is_some_and(|value| !value.is_empty()))
@@ -843,6 +923,9 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         match safe_path(key, value) {
             Ok(path) => Some(path),
             Err(error) => {
+                if let Some(GeometryReadError::UnsafePath { key, path }) = error.downcast_ref() {
+                    clock_tree_unsafe_path.get_or_insert_with(|| (key.clone(), path.clone()));
+                }
                 clock_tree_error = Some(error.to_string());
                 None
             }
@@ -950,6 +1033,7 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         clock_tree_timing,
         clock_tree_strings,
         clock_tree_error,
+        clock_tree_unsafe_path,
     })
 }
 
@@ -1542,6 +1626,53 @@ mod tests {
         }
         let name = Path::new(manifest.path().file_name().unwrap());
         assert!(read_manifest(name).unwrap().meta.is_file());
+    }
+
+    #[test]
+    fn unsafe_paths_precede_missing_schema_and_survive_clock_version_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_clock_tree_fixture(dir.path());
+        let base = std::fs::read_to_string(&path).unwrap();
+        let invalid = base
+            .replace("geometry.clock_tree.meta.bin", "../outside")
+            .replace(
+                "clock_tree_schema_version=1",
+                "clock_tree_schema_version=invalid",
+            );
+        std::fs::write(&path, invalid).unwrap();
+        let manifest = read_manifest(&path).unwrap();
+        assert_eq!(
+            manifest.clock_tree_unsafe_path,
+            Some(("clock_tree_meta".into(), "../outside".into()))
+        );
+        assert!(manifest.clock_tree_error.is_some());
+        assert!(manifest.clock_tree_meta.is_none());
+        for key in ["shapes", "clock_tree_nodes", "wires", "display.nets"] {
+            std::fs::write(&path, format!("{key}=../outside\n")).unwrap();
+            let error = validate_manifest_paths_only(&path).unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(GeometryReadError::UnsafePath { key: k, path }) if k == key && path == "../outside")
+            );
+        }
+        std::fs::write(&path, "shapes=missing.bin\n").unwrap();
+        validate_manifest_paths_only(&path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn escaped_symlink_is_a_structured_path_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let path = dir.path().join("geometry.manifest");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        std::fs::write(&path, "drc=link/drc.json").unwrap();
+        for _ in 0..2 {
+            let error = read_manifest(&path).unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(GeometryReadError::UnsafePath { key, path }) if key == "drc" && path == "link/drc.json")
+            );
+            std::fs::write(outside.path().join("drc.json"), "{}").unwrap();
+        }
     }
 
     #[test]

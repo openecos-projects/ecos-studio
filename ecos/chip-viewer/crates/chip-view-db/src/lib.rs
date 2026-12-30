@@ -19,11 +19,13 @@ use regex::Regex;
 use rstar::{RTree, RTreeObject, AABB};
 
 mod editable_nets;
+mod enumeration;
 mod grids;
 mod instance_pins;
 mod instancing;
 mod primitives;
 mod synthesized_tiles;
+pub use enumeration::{NetPrimitiveOrigin, PrimitiveCountGroup};
 pub use grids::SynthesizedGrids;
 pub use primitives::{resolve_primitive, PrimitiveDetailMode, PrimitiveRef, ResolvedPrimitive};
 mod picking;
@@ -48,7 +50,7 @@ pub use tile_records::TileRecordIndex;
 mod search;
 mod shape_lookup;
 
-pub use search::BoundedShapeSearch;
+pub use search::{BoundedPrimitiveSearch, BoundedShapeSearch, PrimitiveSearchHit};
 
 pub mod clock_tree;
 mod endpoint_shapes;
@@ -624,12 +626,6 @@ impl LayerShapeIndex {
             .values()
             .filter(|tree| tree.get().is_some())
             .count()
-    }
-
-    fn prewarm_spatial_indexes(&self, shapes: &[ShapeRecord]) {
-        for layer_id in self.by_layer.keys() {
-            let _ = self.spatial_tree(shapes, *layer_id);
-        }
     }
 
     pub fn pick_top_rect(
@@ -1934,11 +1930,70 @@ impl ChipViewDb {
         });
     }
 
+    /// Whether all lazy trees needed for exact queries on this layer are ready.
+    pub fn is_layer_spatial_ready(&self, layer_id: u16) -> bool {
+        self.layer_index
+            .spatial_by_layer
+            .get(&layer_id)
+            .is_none_or(|t| t.get().is_some())
+            && self.v2.as_ref().is_none_or(|v| v.is_ready(layer_id))
+    }
+
+    /// Build the flat, wire and placement trees for one layer on a caller-owned worker.
+    pub fn prewarm_layer_spatial_index(&self, layer_id: u16) {
+        self.layer_index
+            .spatial_tree(self.snapshot.shapes(), layer_id);
+        if let Some(v2) = &self.v2 {
+            v2.prewarm(&self.snapshot, layer_id);
+        }
+    }
+
     /// Build the spatial query trees after the exact initial scene is visible.
     /// Whole-layer startup queries do not need these indexes.
     pub fn prewarm_spatial_indexes(&self) {
-        self.layer_index
-            .prewarm_spatial_indexes(self.snapshot.shapes());
+        for &layer in self
+            .layer_index
+            .by_layer
+            .keys()
+            .chain(self.v2.iter().flat_map(|v| v.layer_counts().keys()))
+        {
+            self.prewarm_layer_spatial_index(layer);
+        }
+    }
+
+    fn ready_view_tiles(&self) -> Option<(&[GeometryViewTileRecord], &ViewTileIndex)> {
+        if let Some(v2) = &self.v2 {
+            let (tiles, index) = v2.synthesized_view_tiles.get()?;
+            Some((tiles, index))
+        } else {
+            Some((self.snapshot.view_tiles(), self.view_index.get()?))
+        }
+    }
+
+    /// Check readiness without triggering tile synthesis or index construction.
+    pub fn is_view_tiles_ready(&self) -> bool {
+        self.ready_view_tiles().is_some()
+    }
+
+    /// A v2 snapshot needs synthesis even though it has no stored view records.
+    pub fn needs_view_tiles_prewarm(&self) -> bool {
+        !self.is_view_tiles_ready()
+    }
+
+    /// Initialize the overview records and spatial index on a worker thread.
+    pub fn prewarm_view_tiles(&self) {
+        self.view_tiles();
+    }
+
+    /// Return `None` instead of building or waiting for a cold overview index.
+    pub fn try_query_view_tiles(
+        &self,
+        lod: u8,
+        layer: u16,
+        bbox: Rect32,
+    ) -> Option<Vec<&GeometryViewTileRecord>> {
+        let (tiles, index) = self.ready_view_tiles()?;
+        Some(index.query_tiles(tiles, lod, layer, bbox))
     }
 
     pub fn snapshot(&self) -> &GeometrySnapshot {
@@ -2689,9 +2744,9 @@ mod tests {
         write_two_shape_snapshot(shapes, owners, &records, &payload)
     }
 
-    fn write_two_shape_snapshot(
+    fn write_two_shape_snapshot<const N: usize>(
         shapes: [ShapeRecord; 2],
-        owners: [OwnerRef; 2],
+        owners: [OwnerRef; N],
         records: &[GeometryNameRecord],
         payload: &[u8],
     ) -> PathBuf {
@@ -2762,11 +2817,11 @@ mod tests {
             bytemuck::cast_slice(&[
                 GeometrySidMapRecord {
                     shape_id: 1,
-                    owner: owners[0],
+                    owner: owners.first().copied().unwrap_or_default(),
                 },
                 GeometrySidMapRecord {
                     shape_id: 2,
-                    owner: owners[1],
+                    owner: owners.get(1).copied().unwrap_or_default(),
                 },
             ]),
         );
@@ -2787,14 +2842,147 @@ mod tests {
         let manifest = directory.join("geometry.manifest");
         std::fs::write(
             &manifest,
-            "schema_version=1\nshape_count=2\nowner_count=2\npayload_size=0\n\
+            format!(
+                "schema_version=1\nshape_count=2\nowner_count={N}\npayload_size=0\n\
              meta=geometry.meta.bin\nshapes=geometry.shapes.bin\nowners=geometry.owners.bin\n\
              payload=geometry.payload.bin\nnames=geometry.names.bin\n\
              name_index=geometry.name_index.bin\nsidmap=geometry.sidmap.bin\n\
-             view=geometry.view.bin\n",
+             view=geometry.view.bin\n"
+            ),
         )
         .unwrap();
         manifest
+    }
+
+    #[test]
+    fn legacy_ownerless_counts_and_nonblocking_queries_preserve_live_geometry() {
+        let manifest = write_two_shape_snapshot([shape(1, 1), shape(2, 1)], [], &[], b"");
+        let db = ChipViewDb::open(&manifest).unwrap();
+        let mut total = 0;
+        db.for_each_primitive_count_group(|group| {
+            assert_eq!(group.owner_type, OwnerType::None);
+            assert!(group.owner_ref.is_none() && group.flat_owner_index.is_none());
+            total += group.count;
+        });
+        assert_eq!(total, 2);
+        let bbox = shape(1, 1).bbox;
+        let mode = PrimitiveDetailMode::FullDetail;
+        let prefix = |n| {
+            db.try_query_layer_primitives_prefix(
+                1,
+                bbox,
+                mode,
+                QueryPrefixLimits {
+                    max_candidates: n,
+                    max_results: 2,
+                },
+                |_| true,
+            )
+        };
+        assert!(db.is_layer_spatial_ready(2));
+        assert!(prefix(2).is_none());
+        assert_eq!(db.query_layer_primitives_sample(1, bbox, mode, 1).len(), 1);
+        assert!(!db.is_layer_spatial_ready(1));
+        db.prewarm_layer_spatial_index(1);
+        assert!(db.is_layer_spatial_ready(1));
+        assert!(prefix(1).is_none());
+        assert_eq!(
+            prefix(2)
+                .unwrap()
+                .iter()
+                .map(|p| p.shape_id)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert!(db.try_query_view_tiles(0, 1, bbox).is_none());
+        assert!(db.needs_view_tiles_prewarm());
+        db.prewarm_view_tiles();
+        assert!(db.is_view_tiles_ready());
+        let tiles = db.try_query_view_tiles(0, 1, bbox).unwrap();
+        assert_eq!(tiles.len(), 1);
+        assert!(std::ptr::eq(tiles[0], db.query_view_tiles(0, 1, bbox)[0]));
+        drop(db);
+        std::fs::remove_dir_all(manifest.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn flat_pin_exact_precedes_literal_substrings_and_net_links_are_unique() {
+        let owners = [OwnerType::NetWireSegment, OwnerType::IoPinPortShape].map(|kind| OwnerRef {
+            owner_type: kind as u8,
+            owner_id: 7,
+            name_id: 3,
+            ..Default::default()
+        });
+        let mut payload = Vec::new();
+        let records = [
+            (owners[0].owner_type, "prefix.IN"),
+            (owners[1].owner_type, ".IN"),
+            (0, "net:.IN connectivity:other"),
+        ]
+        .map(|(owner_type, name)| {
+            let name_offset = payload.len() as u64;
+            payload.extend_from_slice(name.as_bytes());
+            GeometryNameRecord {
+                owner_id: 7,
+                owner_type,
+                name_offset,
+                name_size: name.len() as u32,
+                ..Default::default()
+            }
+        });
+        let manifest = write_two_shape_snapshot(
+            [
+                shape(1, 1),
+                ShapeRecord {
+                    owner_index: 1,
+                    ..shape(2, 2)
+                },
+            ],
+            owners,
+            &records,
+            &payload,
+        );
+        let dir = manifest.parent().unwrap();
+        writeln!(
+            File::options().append(true).open(&manifest).unwrap(),
+            "connectivity=links.txt"
+        )
+        .unwrap();
+        std::fs::write(dir.join("links.txt"), ".IN\tsignal\tio\t\t.IN\t\tout\n").unwrap();
+        let db = ChipViewDb::open(&manifest).unwrap();
+        let check = || {
+            let search = |name, limit| {
+                db.query_primitives_bounded(name, None, limit, || true)
+                    .unwrap()
+            };
+            let exact = search(".IN", 1);
+            assert!(exact.truncated);
+            assert_eq!(exact.hits[0].name, ".IN");
+            assert_eq!(
+                exact.hits[0].primitive.owner_type,
+                OwnerType::IoPinPortShape
+            );
+            assert_eq!(exact.hits[0].primitive.layer_id, 2);
+            assert!(!search(".IN", 2).truncated);
+            assert!(search(".in", 2).hits.is_empty());
+            assert!(search(".*", 2).hits.is_empty());
+        };
+        check();
+        let mut net = Vec::new();
+        db.for_each_net_primitive(".IN", |origin, p| net.push((origin, p.shape_id)));
+        assert_eq!(
+            net,
+            [
+                (NetPrimitiveOrigin::Direct, 2),
+                (NetPrimitiveOrigin::Connected, 1)
+            ]
+        );
+        let mut other = Vec::new();
+        db.for_each_net_primitive("other", |_, p| other.push(p.shape_id));
+        assert_eq!(other, [1, 2]);
+        check();
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn shape(id: ShapeId, layer_id: u16) -> ShapeRecord {

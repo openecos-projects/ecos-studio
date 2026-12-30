@@ -1,4 +1,6 @@
 //! Snapshot-local logical geometry. Template offsets are relative to the owning master.
+use std::ops::ControlFlow;
+
 use chipgeom_format::{
     transform_instance_rect, transform_via_rect, InstanceRecord, LayerId, OwnerId, OwnerRef,
     OwnerType, Rect32, ShapeId, ShapeKind, ShapeRecord, ShapeState, ViaInstanceRecord,
@@ -10,6 +12,9 @@ use crate::{
     normalize_rect, shape_geometry_from_payload, ChipViewDb, ShapeDetail, ShapeGeometry,
     SynthesizedGrids,
 };
+
+mod sample;
+pub(crate) use sample::{spatial_sample, stride};
 
 /// Stable within one open snapshot, including individual parts sharing a physical ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,7 +81,7 @@ pub(crate) fn instance_owner(inst: &InstanceRecord, kind: OwnerType) -> OwnerRef
     }
 }
 
-fn via_owner(via: &ViaInstanceRecord, master: &ViaMasterGeomRecord) -> OwnerRef {
+pub(crate) fn via_owner(via: &ViaInstanceRecord, master: &ViaMasterGeomRecord) -> OwnerRef {
     OwnerRef {
         owner_type: OwnerType::Via as u8,
         owner_id: via.owner_id,
@@ -309,32 +314,80 @@ impl ChipViewDb {
     /// Stream the non-flat portion of a snapshot in table order for whole-design
     /// consumers (replay and statistics). No spatial index or expanded array is built.
     pub fn instanced_refs(&self) -> impl Iterator<Item = PrimitiveRef> + '_ {
+        self.instanced_refs_for_types(None)
+    }
+
+    pub(crate) fn instanced_refs_for_types<'a>(
+        &'a self,
+        types: Option<&'a [OwnerType]>,
+    ) -> impl Iterator<Item = PrimitiveRef> + 'a {
         let s = &self.snapshot;
-        let cells = s.instances().iter().enumerate().flat_map(|(i, inst)| {
+        let wants = move |kind| types.is_none_or(|types| types.contains(&kind));
+        let body = wants(OwnerType::InstanceBBox);
+        let halo = wants(OwnerType::InstanceHalo);
+        let pins = wants(OwnerType::InstancePinPortShape);
+        let obs = wants(OwnerType::Obs);
+        let instances = if body || halo || pins || obs {
+            s.instances()
+        } else {
+            &[]
+        };
+        let cells = instances.iter().enumerate().flat_map(move |(i, inst)| {
             let inst_idx = i as u32;
-            let count = s.master_geometries()[inst.master_id as usize].rect_count;
-            std::iter::once(PrimitiveRef::InstanceBBox(inst_idx))
-                .chain((inst.has_halo != 0).then_some(PrimitiveRef::InstanceHalo(inst_idx)))
-                .chain(
-                    (0..count).map(move |local_rect_idx| PrimitiveRef::InstanceDetail {
-                        inst_idx,
-                        local_rect_idx,
-                    }),
-                )
+            let rows = if pins || obs {
+                crate::instancing::master_rects(s, &s.master_geometries()[inst.master_id as usize])
+            } else {
+                &[]
+            };
+            body.then_some(PrimitiveRef::InstanceBBox(inst_idx))
+                .into_iter()
+                .chain((halo && inst.has_halo != 0).then_some(PrimitiveRef::InstanceHalo(inst_idx)))
+                .chain(rows.iter().enumerate().filter_map(move |(i, row)| {
+                    (if row.kind == 0 { pins } else { obs }).then_some(
+                        PrimitiveRef::InstanceDetail {
+                            inst_idx,
+                            local_rect_idx: i as u32,
+                        },
+                    )
+                }))
         });
-        let vias = s.via_instances().iter().enumerate().flat_map(|(i, via)| {
+        let vias = if wants(OwnerType::Via) {
+            s.via_instances()
+        } else {
+            &[]
+        };
+        let vias = vias.iter().enumerate().flat_map(|(i, via)| {
             let count = s.via_geometries()[via.via_master_id as usize].rect_count;
             (0..count).map(move |local_rect_idx| PrimitiveRef::ViaPart {
                 via_idx: i as u32,
                 local_rect_idx,
             })
         });
-        let lines = self.v2.as_ref().map_or(0, |v| v.grids.lines.len());
-        (0..s.wires().len() as u32)
-            .map(PrimitiveRef::WireSegment)
+        let lines = self
+            .v2
+            .as_ref()
+            .filter(|_| wants(OwnerType::TrackGrid) || wants(OwnerType::GCellGrid));
+        let wires = if wants(OwnerType::NetWireSegment) || wants(OwnerType::SpecialWireSegment) {
+            s.wires()
+        } else {
+            &[]
+        };
+        wires
+            .iter()
+            .enumerate()
+            .filter_map(move |(i, w)| {
+                wants(w.owner_type()).then_some(PrimitiveRef::WireSegment(i as u32))
+            })
             .chain(cells)
             .chain(vias)
-            .chain((0..lines).map(|i| PrimitiveRef::GridLine(i as u32)))
+            .chain(
+                lines
+                    .into_iter()
+                    .flat_map(|v| v.grids.lines.iter().enumerate())
+                    .filter_map(move |(i, l)| {
+                        wants(l.kind).then_some(PrimitiveRef::GridLine(i as u32))
+                    }),
+            )
     }
 
     /// Visit intersecting primitives in spatial traversal order, without
@@ -357,7 +410,7 @@ impl ChipViewDb {
         };
         self.for_each_physical_ref(layer_id, bbox, detail_mode, &mut visit);
         if let Some(v2) = &self.v2 {
-            v2.grids.query(layer_id, bbox, visit);
+            v2.grids.query(layer_id, bbox).for_each(visit);
         }
     }
 
@@ -395,8 +448,8 @@ impl ChipViewDb {
             .chain(self.placement_primitives(layer, bbox, usize::MAX))
     }
 
-    /// Stream exact instance and via hits, probing at most `limit` placements and
-    /// candidate parts per source. A finite limit is for bounded previews only.
+    /// Stream exact placement hits for `usize::MAX`. Finite limits sample each
+    /// source without building or waiting for lazy spatial indexes.
     pub fn placement_primitives(
         &self,
         layer: LayerId,
@@ -417,6 +470,81 @@ impl ChipViewDb {
             })
             .filter_map(|r| self.resolve_primitive(r))
             .filter(move |p| p.bbox.intersects(bbox))
+    }
+
+    fn visit_bounded_layer(
+        &self,
+        layer: LayerId,
+        bbox: Rect32,
+        mode: PrimitiveDetailMode,
+        max_candidates: usize,
+        mut emit: impl FnMut(ResolvedPrimitive) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let bbox = normalize_rect(bbox);
+        let mut remaining = max_candidates;
+        let mut visit = |candidate: Option<PrimitiveRef>| {
+            if remaining == 0 {
+                return ControlFlow::Break(());
+            }
+            remaining -= 1;
+            if let Some(p) = candidate
+                .and_then(|r| self.resolve_primitive(r))
+                .filter(|p| p.bbox.intersects(bbox))
+            {
+                emit(p)?;
+            }
+            ControlFlow::Continue(())
+        };
+        // Readiness was checked before entering. Never cap a source here:
+        // the shared visitor needs to see the first excess candidate.
+        if let Some(tree) = self
+            .layer_index
+            .spatial_by_layer
+            .get(&layer)
+            .and_then(|t| t.get())
+        {
+            for hit in tree.locate_in_envelope_intersecting(crate::rect_envelope(bbox)) {
+                visit(Some(PrimitiveRef::FlatShape(hit.index)))?;
+            }
+        }
+        if let Some(v2) = &self.v2 {
+            v2.placements(&self.snapshot, layer, bbox, mode)
+                .candidates(usize::MAX)
+                .try_for_each(&mut visit)?;
+            v2.grids
+                .query(layer, bbox)
+                .try_for_each(|r| visit(Some(r)))?;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Return complete, filtered hits in logical order, or `None` if an index
+    /// is cold or either limit would truncate the traversal. Rejected candidates,
+    /// empty placement probes and template rows all consume the same budget.
+    pub fn try_query_layer_primitives_prefix(
+        &self,
+        layer_id: LayerId,
+        bbox: Rect32,
+        detail_mode: PrimitiveDetailMode,
+        limits: crate::QueryPrefixLimits,
+        mut include: impl FnMut(&ResolvedPrimitive) -> bool,
+    ) -> Option<Vec<ResolvedPrimitive>> {
+        if !self.is_layer_spatial_ready(layer_id) {
+            return None;
+        }
+        let mut hits = Vec::new();
+        self.visit_bounded_layer(layer_id, bbox, detail_mode, limits.max_candidates, |p| {
+            if include(&p) {
+                if hits.len() == limits.max_results {
+                    return ControlFlow::Break(());
+                }
+                hits.push(p);
+            }
+            ControlFlow::Continue(())
+        })
+        .continue_value()?;
+        hits.sort_unstable_by_key(|p| p.primitive.logical_order());
+        Some(hits)
     }
 
     /// Return intersecting primitives in logical table and template order.

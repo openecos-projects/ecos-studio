@@ -127,6 +127,16 @@ impl DisplayAsset {
         })
     }
 
+    /// Declared uncompressed byte length of a `RECORDS_ZLIB` payload, or 0 for
+    /// uncompressed encodings that stay memory-mapped. Does not decode records.
+    pub fn decoded_records_bytes(&self) -> usize {
+        if self.encoding == RECORDS_ZLIB {
+            record_stream_size(self.index, self.count).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
     fn decoded_records(&self) -> Result<&[u8]> {
         if let Some(bytes) = self.decoded.get() {
             return Ok(bytes);

@@ -14,8 +14,21 @@ struct Layer {
     tree: OnceLock<Tree>,
 }
 
+impl Layer {
+    fn spatial_tree(&self, wires: &[WireSegmentRecord]) -> &Tree {
+        self.tree.get_or_init(|| {
+            Tree::bulk_load(
+                self.indices
+                    .iter()
+                    .map(|&i| entry(i as usize, wires[i as usize].rect))
+                    .collect(),
+            )
+        })
+    }
+}
+
 #[derive(Default)]
-pub(super) struct WireLayerIndex(BTreeMap<LayerId, Layer>);
+pub(crate) struct WireLayerIndex(BTreeMap<LayerId, Layer>);
 
 impl WireLayerIndex {
     fn scan(wires: &[WireSegmentRecord], offset: usize) -> Self {
@@ -92,6 +105,42 @@ impl WireLayerIndex {
             .sum()
     }
 
+    pub(crate) fn is_ready(&self, layer: LayerId) -> bool {
+        self.0.get(&layer).is_none_or(|l| l.tree.get().is_some())
+    }
+
+    pub(crate) fn prewarm(&self, wires: &[WireSegmentRecord], layer: LayerId) {
+        if let Some(l) = self.0.get(&layer) {
+            l.spatial_tree(wires);
+        }
+    }
+
+    pub(super) fn sample_count(&self, layer: LayerId, bbox: Rect32) -> usize {
+        self.0
+            .get(&layer)
+            .filter(|l| l.bounds.intersects(bbox))
+            .map_or(0, |l| l.indices.len())
+    }
+
+    pub(super) fn sample(
+        &self,
+        layer: LayerId,
+        bbox: Rect32,
+        limit: usize,
+    ) -> impl Iterator<Item = PrimitiveRef> + '_ {
+        self.0
+            .get(&layer)
+            .filter(move |l| l.bounds.intersects(bbox))
+            .into_iter()
+            .flat_map(move |l| {
+                let tree = l.tree.get().filter(|_| union_rect(bbox, l.bounds) != bbox);
+                crate::primitives::spatial_sample(tree, bbox, l.indices.len(), limit, |i| {
+                    l.indices[i] as usize
+                })
+                .map(|i| PrimitiveRef::WireSegment(i as u32))
+            })
+    }
+
     pub(super) fn query<'a>(
         &'a self,
         wires: &'a [WireSegmentRecord],
@@ -106,16 +155,7 @@ impl WireLayerIndex {
                 let full = union_rect(viewport, l.bounds) == viewport;
                 let direct = full.then_some(&l.indices).into_iter().flatten().copied();
                 let spatial = (!full)
-                    .then(|| {
-                        l.tree.get_or_init(|| {
-                            Tree::bulk_load(
-                                l.indices
-                                    .iter()
-                                    .map(|&i| entry(i as usize, wires[i as usize].rect))
-                                    .collect(),
-                            )
-                        })
-                    })
+                    .then(|| l.spatial_tree(wires))
                     .into_iter()
                     .flat_map(move |tree| {
                         tree.locate_in_envelope_intersecting(rect_envelope(viewport))

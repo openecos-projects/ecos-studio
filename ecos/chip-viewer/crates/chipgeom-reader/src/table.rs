@@ -1,5 +1,5 @@
 //! Immutable binary tables. Only compressed payloads need aligned heap storage.
-use std::{marker::PhantomData, path::Path};
+use std::{fs::File, io::Read, marker::PhantomData, path::Path};
 
 use anyhow::{ensure, Context, Result};
 use bytemuck::Pod;
@@ -24,14 +24,56 @@ impl TableBytes {
         version: u32,
     ) -> Result<(GeometryFileHeader, Self)> {
         let map = map_snapshot_file(path)?;
+        let header = Self::parse_header(path, kind, version, &map, map.len() as u64)?;
+        let storage = if header.flags & GEOMETRY_FILE_FLAG_ZLIB != 0 {
+            let byte_len = usize::try_from(header.payload_size)?;
+            let words = inflate(&map[GEOMETRY_FILE_HEADER_SIZE..], byte_len)
+                .with_context(|| format!("invalid zlib payload in {}", path.display()))?;
+            Self::Owned { words, byte_len }
+        } else {
+            Self::Mapped(map)
+        };
+        Ok((header, storage))
+    }
+
+    /// Check a homogeneous table without mapping or inflating its payload.
+    pub(super) fn inspect_header(
+        path: &Path,
+        kind: GeometryFileKind,
+        version: u32,
+        record_size: usize,
+        expected_count: u64,
+    ) -> Result<GeometryFileHeader> {
+        let mut file =
+            File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+        let mut bytes = [0; GEOMETRY_FILE_HEADER_SIZE];
+        file.read_exact(&mut bytes)
+            .with_context(|| format!("failed to read header in {}", path.display()))?;
+        let header = Self::parse_header(path, kind, version, &bytes, file.metadata()?.len())?;
+        validate_record_layout(path, &header, record_size)?;
+        ensure!(
+            header.record_count == expected_count,
+            "unexpected record count in {}",
+            path.display()
+        );
+        Ok(header)
+    }
+
+    fn parse_header(
+        path: &Path,
+        kind: GeometryFileKind,
+        version: u32,
+        bytes: &[u8],
+        file_len: u64,
+    ) -> Result<GeometryFileHeader> {
         let invalid = |reason: &str| GeometryReadError::InvalidHeader {
             path: path.into(),
             reason: reason.into(),
         };
-        let bytes = map
+        let bytes = bytes
             .get(..GEOMETRY_FILE_HEADER_SIZE)
             .ok_or_else(|| invalid("file is smaller than header"))?;
-        let header = *bytemuck::from_bytes::<GeometryFileHeader>(bytes);
+        let header = bytemuck::pod_read_unaligned::<GeometryFileHeader>(bytes);
         if header.magic != GEOMETRY_FILE_MAGIC
             || header.header_size as usize != GEOMETRY_FILE_HEADER_SIZE
         {
@@ -43,21 +85,17 @@ impl TableBytes {
         if header.flags & !GEOMETRY_FILE_FLAG_ZLIB != 0 {
             return Err(invalid("unknown geometry file flags").into());
         }
-        let byte_len = usize::try_from(header.payload_size)?;
-        let payload = &map[GEOMETRY_FILE_HEADER_SIZE..];
-        let storage = if header.flags & GEOMETRY_FILE_FLAG_ZLIB != 0 {
-            let words = inflate(payload, byte_len)
-                .with_context(|| format!("invalid zlib payload in {}", path.display()))?;
-            Self::Owned { words, byte_len }
-        } else {
-            if payload.len() != byte_len {
-                return Err(
-                    invalid("payload length is invalid: size does not match file size").into(),
-                );
+        let stored_len = file_len
+            .checked_sub(GEOMETRY_FILE_HEADER_SIZE as u64)
+            .ok_or_else(|| invalid("file is smaller than header"))?;
+        if header.flags & GEOMETRY_FILE_FLAG_ZLIB != 0 {
+            if stored_len == 0 {
+                return Err(invalid("empty zlib payload").into());
             }
-            Self::Mapped(map)
-        };
-        Ok((header, storage))
+        } else if stored_len != header.payload_size {
+            return Err(invalid("payload length is invalid: size does not match file size").into());
+        }
+        Ok(header)
     }
 
     pub(super) fn payload(&self) -> &[u8] {
@@ -106,6 +144,22 @@ pub(super) fn inflate<T: Pod>(input: &[u8], expected: usize) -> Result<Vec<T>> {
     }
 }
 
+fn validate_record_layout(
+    path: &Path,
+    header: &GeometryFileHeader,
+    record_size: usize,
+) -> Result<()> {
+    ensure!(
+        record_size != 0
+            && header.record_size as usize == record_size
+            && header.record_count.checked_mul(header.record_size.into())
+                == Some(header.payload_size),
+        "invalid record size or count in {}",
+        path.display()
+    );
+    Ok(())
+}
+
 pub(super) struct Table<T> {
     pub(super) header: GeometryFileHeader,
     bytes: TableBytes,
@@ -115,14 +169,7 @@ pub(super) struct Table<T> {
 impl<T: Pod> Table<T> {
     pub(super) fn open(path: &Path, kind: GeometryFileKind, version: u32) -> Result<Self> {
         let (header, bytes) = TableBytes::open(path, kind, version)?;
-        ensure!(
-            size_of::<T>() != 0
-                && header.record_size as usize == size_of::<T>()
-                && header.record_count.checked_mul(header.record_size.into())
-                    == Some(header.payload_size),
-            "invalid record size or count in {}",
-            path.display()
-        );
+        validate_record_layout(path, &header, size_of::<T>())?;
         Ok(Self {
             header,
             bytes,
