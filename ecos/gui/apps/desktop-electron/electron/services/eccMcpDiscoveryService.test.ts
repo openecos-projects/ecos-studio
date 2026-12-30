@@ -238,7 +238,7 @@ describe('ecos-agent discovery', () => {
       env: { PATH: root },
     }).getStatus()
     expect(status.launch?.source).toBe('path')
-    expect(status.detail).toContain('Python 3.11')
+    expect(status.detail).toContain('Python 3.10')
   })
 })
 

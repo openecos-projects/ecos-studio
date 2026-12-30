@@ -242,7 +242,7 @@ export async function discoverAgent(options: DiscoveryOptions) {
           if (!(await executable(python, project))) continue
           const version = await run(
             python,
-            ['-I', '-B', '-c', 'import sys; print(int(sys.version_info >= (3,11)))'],
+            ['-I', '-B', '-c', 'import sys; print(int(sys.version_info >= (3,10)))'],
             env,
           ).catch(() => '')
           if (version.trim() === '1') {
@@ -250,7 +250,7 @@ export async function discoverAgent(options: DiscoveryOptions) {
             break
           }
         }
-        if (!command) throw Error('Python 3.11 or newer required.')
+        if (!command) throw Error('Python 3.10 or newer required.')
         prefix = src
           ? [
               '-I',
