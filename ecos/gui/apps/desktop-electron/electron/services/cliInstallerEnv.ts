@@ -45,6 +45,11 @@ export class CliInstallerEnvWriter {
     })
     const profile = this.options.profileEnv?.()
     const runtimeEnv = { ...base, ...profile }
+    // Mirror ecosupRuntimeEnv: a verified PlaceOpt root clears any inherited
+    // binary override unless the managed profile also binds ECC_PLACEOPT_BINARY.
+    if (profile?.CHIPCOMPILER_ECC_PLACEOPT_ROOT && !profile.ECC_PLACEOPT_BINARY) {
+      delete runtimeEnv.ECC_PLACEOPT_BINARY
+    }
     if (
       base.ECOS_FE_DEV_ROOT &&
       base.ECOS_FE_COMPILER_ROOT === base.ECOS_FE_DEV_ROOT.trim() &&

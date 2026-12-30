@@ -33,6 +33,7 @@ const startByPrefix: Record<string, string> = {
   place: 'Place',
   placement: 'Place',
   cts: 'CTS',
+  timing_opt: 'CTS',
   route: 'Route',
   routing: 'Route',
   sta: 'STA',
@@ -45,7 +46,9 @@ function normalizedKey(key: string): string {
 }
 
 function historicalParameter(key: string): boolean {
-  return key.split(':').some((part) => {
+  const trimmed = key.trim()
+  if (/^(?:(?:cts|routing):)?timing_opt\.hold_margin$/.test(trimmed)) return false
+  return trimmed.split(':').some((part) => {
     const group = part.replace(/^config\./, '').split('.')[0]
     return isHistoricalStep(group) || /^(timing_opt|dreamplace|sizer)$/i.test(group ?? '')
   })

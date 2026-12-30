@@ -104,7 +104,10 @@ jobs:
           # make build links build to the Electron release directory.
           list="$(mktemp)"
           trap 'rm -f "$list"' EXIT
-          find -H build -type f \( -name 'ECOS-Studio_*.AppImage' -o -name 'ECOS-Studio_*.deb' \) -print0 > "$list"
+          verified_dir="verified-linux-packages"
+          rm -rf "$verified_dir"
+          mkdir -p "$verified_dir"
+          find -L build -type f \( -name 'ECOS-Studio_*.AppImage' -o -name 'ECOS-Studio_*.deb' \) -print0 > "$list"
           mapfile -d '' -t packages < "$list"
           debs=0
           images=0
@@ -114,7 +117,7 @@ jobs:
               *.deb)
                 dpkg-deb --info "$package"
                 contents="$(dpkg-deb --contents "$package")"
-                grep -E '/resources/binaries/ecosup$' <<< "$contents"
+                grep -E '^-[rwx-]{2}x.*/resources/binaries/ecosup$' <<< "$contents"
                 if grep -Ei 'placeopt|opensta' <<< "$contents"; then
                   echo "ADR-05 (GPLv3): forbidden PlaceOpt or OpenSTA payload in $package" >&2
                   exit 1
@@ -123,13 +126,13 @@ jobs:
                 ;;
               *.AppImage)
                 test -x "$package"
-                package="$(realpath "$package")"
-                "$package" --appimage-version
+                resolved="$(realpath "$package")"
+                "$resolved" --appimage-version
                 (
                   tmp="$(mktemp -d)"
                   trap 'rm -rf "$tmp"' EXIT
                   cd "$tmp"
-                  "$package" --appimage-extract > /dev/null
+                  "$resolved" --appimage-extract > /dev/null
                   binaries=squashfs-root/resources/binaries
                   test -f "$binaries/ecosup"
                   test -x "$binaries/ecosup"
@@ -143,6 +146,9 @@ jobs:
                 ((images += 1))
                 ;;
             esac
+            rel="${package#build/}"
+            mkdir -p "$verified_dir/$(dirname "$rel")"
+            cp -L "$package" "$verified_dir/$rel"
           done
           if (( images == 0 || debs == 0 )); then
             echo "Expected both Linux packages, found $images AppImage(s) and $debs deb(s)" >&2
@@ -155,8 +161,8 @@ jobs:
           name: ecos-studio-release-linux
           if-no-files-found: error
           path: |
-            build/**/ECOS-Studio_*.AppImage
-            build/**/ECOS-Studio_*.deb
+            verified-linux-packages/**/ECOS-Studio_*.AppImage
+            verified-linux-packages/**/ECOS-Studio_*.deb
 
   build-macos:
     name: Build macOS App

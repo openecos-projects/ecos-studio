@@ -18,9 +18,11 @@ export function hasHistoricalSteps(
   flow?: ProjectWorkspaceFlowState,
 ): boolean {
   return (
+    Boolean(flow?.readOnlyHistorical) ||
     [workspace.startStep, workspace.endStep, ...Object.keys(flow?.steps ?? {})].some(
       isHistoricalStep,
-    ) || Boolean(workspace.steps?.some(({ step }) => isHistoricalStep(step)))
+    ) ||
+    Boolean(workspace.steps?.some(({ step }) => isHistoricalStep(step)))
   )
 }
 

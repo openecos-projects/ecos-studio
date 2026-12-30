@@ -379,6 +379,35 @@ describe('ProjectWorkspaceFlowService', () => {
     expect(processIsAlive).not.toHaveBeenCalled()
   })
 
+  it('marks workspaces with retired tool or directory metadata as readOnlyHistorical', async () => {
+    const { root, service } = await fixture()
+    await writeFile(
+      join(root, 'ws_1', 'home', 'flow.json'),
+      JSON.stringify({
+        schema_version: 3,
+        steps: [
+          {
+            name: 'placement',
+            tool: 'dreamplace',
+            directory: '06_placement_dreamplace',
+            state: 'Success',
+          },
+        ],
+      }),
+    )
+    expect(
+      (
+        await service.watch(1, {
+          projects: [{ projectRoot: root, workspaceIds: ['ws_1'] }],
+        })
+      )[root]!.ws_1,
+    ).toEqual({
+      steps: { placement: 'success' },
+      running: false,
+      readOnlyHistorical: true,
+    })
+  })
+
   it('rejects requests that exceed the visible Workspace budget', async () => {
     const { service } = await fixture()
     await expect(

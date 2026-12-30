@@ -72,11 +72,24 @@ const retiredScope =
 const retiredRoutingOption = /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i
 
 export function retiredParameter(key: string): boolean {
+  const trimmed = key.trim()
+  const colon = trimmed.indexOf(':')
+  if (colon >= 0) {
+    const scope = trimmed.slice(0, colon).trim()
+    const normalized = normalizeAutopilotStepToken(scope)
+    const anchor = /^lec@([^@]+)$/.exec(normalized)?.[1]
+    if (
+      retiredScope.test(scope) ||
+      retiredScope.test(normalized) ||
+      (anchor !== undefined && retiredScope.test(anchor))
+    )
+      return true
+  }
   // PlaceOpt consumes these two timing_opt parameters at CTS and routing.
   // Match the whole key so a retired step cannot qualify an active parameter.
-  if (/^(?:(?:cts|routing):)?timing_opt\.(?:hold_margin|vt_suffixes)$/.test(key.trim()))
+  if (/^(?:(?:cts|routing):)?timing_opt\.(?:hold_margin|vt_suffixes)$/.test(trimmed))
     return false
-  return retiredScope.test(key.trim()) || retiredScope.test(unqualified(key))
+  return retiredScope.test(trimmed) || retiredScope.test(unqualified(trimmed))
 }
 
 export function isUnsupportedTuningKey(key: string): boolean {

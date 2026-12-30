@@ -142,6 +142,7 @@ function createService(
   options: {
     resourcesPath?: string
     env?: NodeJS.ProcessEnv
+    isPackaged?: boolean
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
@@ -162,7 +163,7 @@ function createService(
     resourceManager,
     env: { PATH: '/usr/bin', ...options.env },
     platform: 'linux',
-    isPackaged: true,
+    isPackaged: options.isPackaged ?? true,
     appPath: join(root, 'app'),
     resourcesPath: options.resourcesPath ?? '',
     userDataPath: join(root, 'user-data'),
@@ -197,10 +198,18 @@ afterEach(() => {
 })
 
 describe('CliInstallerService', () => {
-  it.each([undefined, '/verified/bin/ecc-placeopt'])(
-    'sources the managed PlaceOpt root with explicit binary %s',
-    async (binary) => {
-      const { service, root, dataDir } = createService()
+  it.each([
+    [true, undefined],
+    [true, '/verified/bin/ecc-placeopt'],
+    [false, undefined],
+    [false, '/verified/bin/ecc-placeopt'],
+  ])(
+    'sources the managed PlaceOpt root (isPackaged=%s, explicit binary=%s)',
+    async (isPackaged, binary) => {
+      const { service, root, dataDir } = createService({
+        isPackaged,
+        env: { ECC_PLACEOPT_BINARY: '/bin/true' },
+      })
       await service.bindSharedRuntime(createExternalEccBinDir(root), {
         CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/verified',
         ECC_PLACEOPT_BINARY: binary,
@@ -211,7 +220,10 @@ describe('CliInstallerService', () => {
       if (binary) {
         expect(content).toContain(`ECC_PLACEOPT_BINARY='${binary}'`)
         expect(content).not.toContain('unset ECC_PLACEOPT_BINARY')
-      } else expect(content).toContain('unset ECC_PLACEOPT_BINARY')
+      } else {
+        expect(content).not.toContain('ECC_PLACEOPT_BINARY=')
+        expect(content).toContain('unset ECC_PLACEOPT_BINARY')
+      }
       const shell = spawnSync(
         '/bin/sh',
         [

@@ -259,6 +259,12 @@ Description: Studio packaging fixture
 
     def test_both_nested_packages_and_executable_ecosup_required(self):
         self.verify(valid=True)
+        for rel in (
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.1.AppImage",
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.1.deb",
+        ):
+            self.assertTrue((self.root / rel).is_file())
+            self.assertFalse((self.root / rel).is_symlink())
         for package in (self.app, self.deb):
             hidden = package.rename(package.with_suffix(".hidden"))
             self.assertIn("Expected both Linux packages", self.verify())
@@ -269,12 +275,17 @@ Description: Studio packaging fixture
         engine.unlink()
         self.verify()
         engine.touch(mode=0o755)
-        (self.deb_resources / "binaries/ecosup").unlink()
+        deb_engine = self.deb_resources / "binaries/ecosup"
+        deb_engine.chmod(0o644)
+        self.build_deb()
+        self.verify()
+        deb_engine.unlink()
         self.build_deb()
         self.verify()
 
     def test_rejects_forbidden_payload_in_every_nested_package(self):
-        # Valid top-level packages must not mask a second, contaminated package.
+        # Valid top-level packages must not mask a second, contaminated package
+        # or a symlinked contaminated package.
         shutil.copy(self.deb, self.root / "build/ECOS-Studio_clean.deb")
         clean = self.root / "build/ECOS-Studio_clean.AppImage"
         shutil.copy(self.app, clean)
@@ -292,6 +303,18 @@ Description: Studio packaging fixture
                     else:
                         path.unlink()
             self.build_deb()
+        # Verify a symlinked contaminated .deb cannot bypass discovery.
+        bad_deb = self.root / "external-bad.deb"
+        add_payload(self.deb_resources, "binaries/ecc-placeopt", "file")
+        subprocess.run(["dpkg-deb", "--build", self.deb_root, bad_deb],
+                       check=True, capture_output=True)
+        (self.deb_resources / "binaries/ecc-placeopt").unlink()
+        self.build_deb()
+        symlink_deb = self.root / "build/subdir/ECOS-Studio_linked.deb"
+        symlink_deb.symlink_to(bad_deb)
+        self.assertIn("ADR-05", self.verify())
+        symlink_deb.unlink()
+        self.verify(valid=True)
 
 
 class ChipViewerPackagingTests(unittest.TestCase):

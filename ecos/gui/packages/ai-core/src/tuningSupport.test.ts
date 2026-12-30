@@ -156,6 +156,8 @@ it.each([
   'timing_opt:timing_opt.hold_margin',
   'timing_optimization:timing_opt.vt_suffixes',
   'placement:timing_opt.hold_margin',
+  'lec@diff_sizing:place.target_density',
+  '11_timing_optimization_sizer:place.target_density',
   'sizer.hold_stage.hold_margin',
   'dreamplace.target_density',
   'placement:dreamplace.target_density',

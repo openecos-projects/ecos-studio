@@ -7,7 +7,11 @@ import type {
   ProjectWorkspaceFlowState,
   ProjectStepStatus,
 } from '@ecos-studio/shared'
-import { readProjectManifest, readWorkspaceFlowFile } from './eccCli/persistedState'
+import {
+  isHistoricalWorkspaceStep,
+  readProjectManifest,
+  readWorkspaceFlowFile,
+} from './eccCli/persistedState'
 import { mapWithConcurrency } from './boundedConcurrency'
 import { isPathWithinRoot } from './pathScope'
 import { ProjectComparisonFileWatcher } from './projectComparisonFileWatcher'
@@ -241,9 +245,13 @@ export class ProjectWorkspaceFlowService {
         }
       }
       const hasRunningStep = Object.values(steps).includes('running')
+      const readOnlyHistorical = flow.steps.some((step) =>
+        isHistoricalWorkspaceStep(step),
+      )
       return {
         steps,
         running,
+        ...(readOnlyHistorical ? { readOnlyHistorical: true } : {}),
         ...(!running && hasRunningStep
           ? {
               issue: processInspectionUnavailable

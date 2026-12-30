@@ -793,11 +793,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("run: make setup\n", release)
         self.assertIn("run: make build\n", release)
         verify = release.split("- name: Verify Linux packages", 1)[1].split("- name:", 1)[0]
-        self.assertIn("find -H build -type f", verify)
+        self.assertIn("find -L build -type f", verify)
         for ext in ("AppImage", "deb"):
             pattern = f"ECOS-Studio_*.{ext}"
             self.assertIn(f"-name '{pattern}'", verify)
-            self.assertIn(f"build/**/{pattern}", release)
+            self.assertIn(f"verified-linux-packages/**/{pattern}", release)
         self.assertIn("--appimage-version", verify)
         self.assertIn("dpkg-deb --info", verify)
 
