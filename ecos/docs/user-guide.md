@@ -91,25 +91,31 @@ Chip Viewer, and working with the experimental frontend
 **Linux Alpha packages**
 
 For Debian or Ubuntu, download the amd64 `.deb` from
-[Releases](https://github.com/openecos-projects/ecos-studio/releases), run
-`sudo apt install ./ECOS-Studio_<version>_<arch>.deb` with the exact file
-name and open ECOS Studio from the desktop menu.
+[v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+(or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
+
+```bash
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+```
+
+After installation, open ECOS Studio from the desktop menu.
 
 **Portable AppImage**
 
-Download the [AppImage](https://en.wikipedia.org/wiki/AppImage) from the
-[release page](https://github.com/openecos-projects/ecos-studio/releases/latest).
-Use a Linux x86_64 desktop with glibc 2.34 or newer and X11 or Wayland. In the
-directory containing the downloaded file:
+Download the [AppImage](https://en.wikipedia.org/wiki/AppImage) from
+[v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+(or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
+Use a Linux x86_64 desktop with glibc 2.34 or newer and X11 or Wayland.
 
 ```bash
-chmod +x ./ECOS-Studio*.AppImage
-./ECOS-Studio*.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
 ```
 
-Use the exact filename if several AppImages are present. The dashboard and
-workbench screenshots below show the Studio redesign. Earlier AppImages may
-have different navigation and workspace setup screens.
+The dashboard and workbench screenshots below show the Studio redesign.
+Earlier AppImages may have different navigation and workspace setup screens.
 
 For source development, including the optional Nix development shell, follow
 the [development instructions](https://github.com/openecos-projects/ecos-studio/blob/main/ecos/README.md#development).

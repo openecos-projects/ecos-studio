@@ -43,14 +43,25 @@ Yes, ECOS Studio is open-source software. See the [LICENSE](../../LICENSE) file 
 
 **Q: How do I install ECOS Studio?**
 
-On Debian and Ubuntu, install the recommended amd64 `.deb` with
-`sudo apt install ./<filename>.deb`. For the portable option, download the AppImage from the [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest) page, then run:
+For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
+or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+(or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
+
+To download and install the Debian package, run:
+
+```bash
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+```
+
+For the portable option, download and run the AppImage.
 
 > [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
 
 ```bash
-chmod +x ECOS-Studio_*.AppImage
-./ECOS-Studio_*.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
 ```
 
 The AppImage uses the static FUSE 3 runtime and runs directly on modern distributions (including Ubuntu 24.04) without requiring FUSE 2 (`libfuse2`). In environments where FUSE is unavailable (such as unprivileged containers), see the Troubleshooting section below.
