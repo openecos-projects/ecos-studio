@@ -8,6 +8,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { StateEnum } from '@/api/type'
 import { frontendSourceLanguageForPath } from './frontendSourceLanguage'
+import { attachRtlMonaco } from './rtlLanguage/rtlMonaco'
 import { clearAllFrontendSourceDrafts } from './frontendSourceDraftStore'
 
 const {
@@ -46,6 +47,13 @@ vi.mock('@/composables/useWorkspace', () => ({
   }),
 }))
 vi.mock('@/stores/themeStore', () => ({ useThemeStore: () => ({ isDark: false }) }))
+vi.mock('./rtlLanguage/rtlMonaco', () => ({
+  attachRtlMonaco: vi.fn(() => ({ dispose: vi.fn() })),
+}))
+vi.mock('./rtlLanguage/rtlLiveDiagnostics', () => ({
+  attachRtlDiagnostics: vi.fn(() => ({ dispose: vi.fn() })),
+  isRtlWarning: (issue: { code: string }) => issue.code === 'blocking-clocked',
+}))
 vi.mock('./monacoRuntime', () => ({
   nextMonacoEditorId: () => 1,
   setMonacoTheme: vi.fn(),
@@ -66,6 +74,10 @@ vi.mock('./monacoRuntime', () => ({
         })
         return {
           addCommand: vi.fn(),
+          getPosition: () => ({ lineNumber: 1, column: 4 }),
+          focus: vi.fn(),
+          setPosition: vi.fn(),
+          revealPositionInCenter: vi.fn(),
           setModel: (nextModel: typeof model) => {
             model = nextModel
           },
@@ -120,6 +132,55 @@ describe('Source drafts', () => {
     writeText.mockReset().mockImplementation(async (path: string, value: string) => {
       files.set(path, value)
     })
+  })
+
+  it('jumps and returns to the exact cursor without saving the draft and clears history on workspace changes', async () => {
+    const rtlSources = { paths: [core.path, other.path], defines: [] }
+    const wrapper = mount(FrontendSourceEditor, { props: { source: core, rtlSources } })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const [, instance, bridge] = vi.mocked(attachRtlMonaco).mock.calls.at(-1)!
+    expect(instance.updateOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ occurrencesHighlight: 'off' }),
+    )
+    editSource(coreDraft)
+    expect(bridge.path()).toBe(core.path)
+    const there = { path: other.path, line: 1, column: 8, endColumn: 13 }
+    bridge.navigate(there)
+    expect(wrapper.emitted('navigate')).toEqual([[there]])
+    await wrapper.setProps({ source: other, focusTarget: { ...there, token: 1 } })
+    await flushPromises()
+    expect(instance.setPosition).toHaveBeenCalledWith({ lineNumber: 1, column: 8 })
+    await wrapper.get('button[aria-label="Go Back"]').trigger('click')
+    expect(wrapper.emitted('navigate')?.at(-1)).toEqual([
+      { path: core.path, line: 1, column: 4, endColumn: 4 },
+    ])
+    await wrapper.setProps({ source: core, focusTarget: null })
+    await flushPromises()
+    expect(editorContent()).toBe(coreDraft)
+    expect(writeText).not.toHaveBeenCalled()
+    const forward = () =>
+      wrapper.get('button[aria-label="Go Forward"]').attributes('disabled')
+    expect(forward()).toBeUndefined()
+    await wrapper.setProps({ rtlSources: { paths: [core.path], defines: [] } })
+    expect(forward()).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('keeps navigation available in read-only RTL and disabled for truncated tails', async () => {
+    const rtlSources = { paths: [core.path, other.path], defines: [] }
+    const wrapper = mount(FrontendSourceEditor, {
+      props: { source: core, rtlSources, readOnly: true },
+    })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const [, , bridge] = vi.mocked(attachRtlMonaco).mock.calls.at(-1)!
+    expect(bridge.path()).toBe(core.path)
+    readText.mockResolvedValueOnce({ content: 'endmodule', truncated: true })
+    await wrapper.setProps({ source: other })
+    await flushPromises()
+    expect(bridge.path()).toBeUndefined()
+    wrapper.unmount()
   })
 
   it('explains denied external reads and re-enables the editor after a successful reload', async () => {

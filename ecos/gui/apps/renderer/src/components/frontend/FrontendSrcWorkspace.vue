@@ -150,7 +150,10 @@
         ref="editor"
         :read-only="pinned || loading"
         :source="activeSource"
+        :rtl-sources="rtlSources"
+        :review-context="!!finding"
         :focus-target="sourceFocusTarget"
+        @navigate="navigate"
         @select-source="$emit('select-source', $event)"
         @saved="sourceSaved"
         @linted="$emit('refresh')"
@@ -172,6 +175,8 @@ import FrontendInputTree from './FrontendInputTree.vue'
 import FrontendReviewFinding from './FrontendReviewFinding.vue'
 import type { ReviewFinding } from './reviewDiagnostics'
 import FrontendSourceEditor from '@/components/FrontendSourceEditor.vue'
+import { isRtlSource, type RtlSources } from '../rtlLanguage/rtlService'
+import type { RtlLocation } from '../rtlLanguage/rtlTypes'
 
 interface PathItem {
   label: string
@@ -225,6 +230,36 @@ const emit = defineEmits<{
   (event: 'refresh'): void
 }>()
 const inputs = ref<FrontendInputs>()
+// Older reports can reference the working tree even in a pinned workspace.
+// Use only the current input manifest for generic RTL.
+const rtlSources = computed<RtlSources>((previous) => {
+  const manifest = inputs.value
+  const files = props.genericRtl
+    ? (manifest?.files.filter((file) =>
+        ['source', 'header', 'testbench'].includes(file.role),
+      ) ?? [])
+    : props.sourceItems
+  const paths = files.map((file) => file.path).filter(isRtlSource)
+  const defines = manifest?.defines ?? []
+  // A diagnostics refresh can recreate the list without changing any sources.
+  if (
+    previous &&
+    previous.paths.length === paths.length &&
+    paths.every((path, i) => previous.paths[i] === path) &&
+    previous.defines.length === defines.length &&
+    defines.every((name, i) => previous.defines[i] === name)
+  )
+    return previous
+  return { paths, defines: [...defines] }
+})
+function navigate({ path, line, column }: RtlLocation) {
+  artifact.value = ''
+  emit(
+    'open-source',
+    { path, label: path.split(/[\\/]/).pop() || path },
+    { line, column },
+  )
+}
 const manager = ref<InstanceType<typeof FrontendSourceManager>>()
 const view = ref<'files' | 'inputs' | 'sources'>('files')
 const pinned = computed(

@@ -16,6 +16,28 @@
 
     <template v-else>
       <header class="source-toolbar">
+        <div v-if="rtlActive" class="source-actions">
+          <button
+            type="button"
+            class="icon-action"
+            :disabled="!history.canBack || busy"
+            :aria-label="t('frontendRtlGoBack')"
+            :title="t('frontendRtlGoBack') + ' (Alt+←)'"
+            @click="rtl.move(-1)"
+          >
+            <i class="ri-arrow-left-line" aria-hidden="true"></i>
+          </button>
+          <button
+            type="button"
+            class="icon-action"
+            :disabled="!history.canForward || busy"
+            :aria-label="t('frontendRtlGoForward')"
+            :title="t('frontendRtlGoForward') + ' (Alt+→)'"
+            @click="rtl.move(1)"
+          >
+            <i class="ri-arrow-right-line" aria-hidden="true"></i>
+          </button>
+        </div>
         <div class="source-title">
           <strong :title="activeSource.path">{{
             activeSource.label || fileName(activeSource.path)
@@ -25,6 +47,32 @@
           }}</span>
         </div>
         <div class="source-actions">
+          <button
+            v-if="rtlActive && issues.length"
+            type="button"
+            class="live-summary"
+            :title="liveTitle"
+            :aria-label="liveTitle"
+            @click="nextIssue"
+          >
+            <span v-if="warningCount"
+              ><i class="ri-alert-line" aria-hidden="true"></i>{{ warningCount }}</span
+            >
+            <span v-if="noteCount" class="live-info"
+              ><i class="ri-information-line" aria-hidden="true"></i>{{ noteCount }}</span
+            >
+          </button>
+          <span
+            v-if="rtlActive"
+            class="source-state"
+            :title="partial ? t('frontendRtlPartial') : t('frontendRtlNavigate')"
+          >
+            <i
+              :class="partial ? 'ri-alert-line' : 'ri-code-s-slash-line'"
+              aria-hidden="true"
+            ></i>
+            {{ indexing ? t('frontendRtlLoading') : 'RTL' }}
+          </span>
           <span class="source-state" :class="{ dirty: isDirty, saving }">{{
             sourceStateText
           }}</span>
@@ -77,6 +125,13 @@
         :class="`theme-${editorTheme}`"
       >
         <div ref="editorHost" class="editor-host monaco-widget-overflow-host"></div>
+        <p v-if="notice" role="status" class="source-notice">{{ notice }}</p>
+        <RtlPeek
+          v-if="peek"
+          v-bind="peek"
+          @navigate="rtl.navigate"
+          @close="rtl.closePeek"
+        />
         <div v-if="loading" class="editor-overlay">
           <i class="ri-loader-4-line spin"></i>
           <span>{{ ui('Loading') }}</span>
@@ -153,6 +208,11 @@ import {
 } from '@/composables/useResourceStalenessGuard'
 import { useThemeStore } from '@/stores/themeStore'
 import { frontendSourceLanguageForPath } from './frontendSourceLanguage'
+import RtlPeek from './rtlLanguage/RtlPeek.vue'
+import { useRtlNavigation } from './rtlLanguage/useRtlNavigation'
+import { isRtlWarning } from './rtlLanguage/rtlLiveDiagnostics'
+import { isRtlSource, SOURCE_CHAR_LIMIT, type RtlSources } from './rtlLanguage/rtlService'
+import type { RtlLocation } from './rtlLanguage/rtlTypes'
 import {
   readOptionalProjectTextFileTail,
   writeProjectTextFile,
@@ -183,6 +243,8 @@ interface FrontendStepDetail {
 
 const props = defineProps<{
   readOnly?: boolean
+  rtlSources?: RtlSources
+  reviewContext?: boolean
   source: FrontendSourceSelection | null
   focusTarget?: {
     path?: string
@@ -196,10 +258,13 @@ const emit = defineEmits<{
   saved: []
   linted: []
   selectSource: [source: FrontendSourceTab | null]
+  navigate: [target: RtlLocation]
 }>()
 
-const SOURCE_CHAR_LIMIT = 4_000_000
 const LINT_LOG_CHAR_LIMIT = 300_000
+// Monaco 0.55 queues word highlighting for 50 ms after focus and cursor
+// changes. Replacing its model during that interval rejects the pending task.
+const WORD_HIGHLIGHT_DELAY = 50
 const DIAGNOSTIC_MARKER_OWNER = 'ecos-verilator-lint'
 
 const { currentProject, showToast, invalidateWorkspaceResources, workspaceSession } =
@@ -247,6 +312,49 @@ const saving = computed(
   () => localSaveInFlight.value || activeDraft.value?.saveToken !== undefined,
 )
 const busy = computed(() => loading.value || saving.value || lintRunning.value)
+const rtlActive = computed(
+  () => !!props.rtlSources && isRtlSource(activeSource.value?.path ?? ''),
+)
+const rtl = useRtlNavigation({
+  root: currentProject.value?.path,
+  sources: () => props.rtlSources,
+  drafts,
+  path: () =>
+    rtlActive.value &&
+    activeModelPath === activeSource.value?.path &&
+    !busy.value &&
+    !error.value &&
+    !sourceTruncated.value &&
+    !(props.reviewContext && isDirty.value) &&
+    activeDraft.value
+      ? activeModelPath
+      : undefined,
+  open(target) {
+    if (target.path === activeModelPath) jumpToPosition(target.line, target.column)
+    else emit('navigate', target)
+  },
+})
+const { history, peek, notice, loading: indexing, partial, issues } = rtl
+const warningCount = computed(() => issues.value.filter(isRtlWarning).length)
+const noteCount = computed(() => issues.value.length - warningCount.value)
+const liveTitle = computed(() =>
+  t('frontendRtlLiveNext', {
+    warnings: warningCount.value,
+    notes: noteCount.value,
+  }),
+)
+function nextIssue() {
+  const cursor = editor?.getPosition()
+  if (!cursor) return
+  const sorted = [...issues.value].sort((a, b) => a.line - b.line || a.column - b.column)
+  const target =
+    sorted.find(
+      (item) =>
+        item.line > cursor.lineNumber ||
+        (item.line === cursor.lineNumber && item.column > cursor.column),
+    ) ?? sorted[0]
+  if (target) jumpToPosition(target.line, target.column)
+}
 defineExpose({ isDirty, busy, reloadSource })
 const canSave = computed(() =>
   Boolean(
@@ -336,17 +444,7 @@ async function reloadSource(): Promise<void> {
 onBeforeUnmount(() => {
   componentDisposed = true
   loadToken += 1
-  // Monaco 0.55 queues word highlighting for 50 ms after focus or cursor changes.
-  // Let it finish before disposal on rapid navigation (e.g. Undo then Back).
-  const retiringEditor = editor
-  const retiringModel = releaseSourceBindings()
-  editor = null
-  if (retiringEditor) {
-    setTimeout(() => {
-      retiringEditor.dispose()
-      retiringModel?.dispose()
-    }, 50)
-  }
+  disposeEditor()
   monaco = null
   applyTheme = null
 })
@@ -424,10 +522,11 @@ async function initializeEditor(): Promise<void> {
     contextmenu: true,
     links: true,
     stickyScroll: { enabled: false },
-    fontFamily: "'JetBrains Mono', 'SF Mono', ui-monospace, monospace",
-    fontSize: 12,
-    lineHeight: 19,
-    padding: { top: 12, bottom: 16 },
+    fontFamily:
+      "'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace",
+    fontSize: 14,
+    lineHeight: 22,
+    padding: { top: 14, bottom: 18 },
     scrollbar: {
       verticalScrollbarSize: 8,
       horizontalScrollbarSize: 8,
@@ -435,9 +534,13 @@ async function initializeEditor(): Promise<void> {
     },
   })
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveSource())
+  rtl.attach(monaco, editor)
 }
 
 async function loadSource({ reload = false } = {}): Promise<void> {
+  peek.value = undefined
+  notice.value = ''
+  if (reload) rtl.invalidate()
   const token = ++loadToken
   const source = activeSource.value
   if (!source?.path) {
@@ -536,6 +639,7 @@ async function saveSource(): Promise<void> {
   try {
     await writeProjectTextFile(sourcePath, content, { projectPath })
     markFileSaved(draftScope, sourcePath, content, saveToken)
+    rtl.invalidate()
     emit('saved')
     showToast({
       severity: 'success',
@@ -685,9 +789,20 @@ function activateSourceModel(sourcePath: string): Monaco.editor.ITextModel {
   )
   activeModelPath = sourcePath
   sourceTruncated.value = false
+  // The RTL binding highlights references by declaration and cancels pending
+  // work on model changes. Keep Monaco's word highlighter for other languages.
+  editor.updateOptions({
+    occurrencesHighlight: rtlActive.value ? 'off' : 'singleFile',
+    bracketPairColorization: { enabled: true, independentColorPoolPerBracketType: true },
+    guides: {
+      bracketPairs: rtlActive.value ? 'active' : false,
+      highlightActiveIndentation: true,
+    },
+  })
   editor.setModel(sourceModel)
   modelChangeSubscription = editor.onDidChangeModelContent(() => {
     if (applyingContent || loading.value) return
+    peek.value = undefined
     updateDirtyState(activeModelPath, currentContent())
   })
   return sourceModel
@@ -810,9 +925,17 @@ function disposeSourceModel(): void {
 }
 
 function disposeEditor(): void {
-  disposeSourceModel()
-  editor?.dispose()
+  rtl.detach()
+  const retiringEditor = editor
+  const retiringModel = releaseSourceBindings()
   editor = null
+  editorId = 0
+  if (retiringEditor) {
+    setTimeout(() => {
+      retiringEditor.dispose()
+      retiringModel?.dispose()
+    }, WORD_HIGHLIGHT_DELAY)
+  }
 }
 </script>
 
@@ -844,6 +967,23 @@ function disposeEditor(): void {
 
 .source-title {
   min-width: 0;
+  flex: 1;
+}
+
+.source-notice {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 5;
+  max-width: 85%;
+  margin: 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  pointer-events: none;
 }
 
 .source-title strong,
@@ -870,6 +1010,39 @@ function disposeEditor(): void {
   flex-shrink: 0;
 }
 
+.live-summary,
+.live-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.live-summary {
+  padding: 4px 7px;
+  gap: 9px;
+  color: var(--warn-color);
+  font: 600 12px/1.4 var(--font-mono);
+  cursor: pointer;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg-tertiary);
+}
+.live-summary:hover {
+  background: var(--hover-bg);
+}
+.live-info {
+  color: var(--info-color);
+}
+.editor-host :deep(.rtl-live-warning),
+.editor-host :deep(.rtl-live-info) {
+  font-style: italic;
+  font-size: 0.92em;
+  color: var(--warn-color);
+}
+.editor-host :deep(.rtl-live-info) {
+  color: var(--info-color);
+}
+
 .source-state {
   color: var(--text-secondary);
   font-size: 10px;
@@ -877,7 +1050,7 @@ function disposeEditor(): void {
 }
 
 .source-state.dirty {
-  color: #f59e0b;
+  color: var(--warn-color);
 }
 
 .source-state.saving {
@@ -892,9 +1065,11 @@ function disposeEditor(): void {
   cursor: pointer;
 }
 
-.icon-action:focus,
-.text-action:focus {
-  outline: none;
+.icon-action:focus-visible,
+.text-action:focus-visible,
+.live-summary:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
 }
 
 .icon-action {

@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import FrontendSrcWorkspace from './FrontendSrcWorkspace.vue'
+import FrontendSourceEditor from '../FrontendSourceEditor.vue'
 
 const readText = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/projectFiles', () => ({ readOptionalProjectTextFileTail: readText }))
@@ -126,4 +127,56 @@ it('uses Files even with prepared sources and keeps the draft across searches', 
   expect(w.text()).not.toContain('Design inputs')
   expect(w.get('[title="/work"]').attributes('aria-expanded')).toBe('true')
   w.unmount()
+})
+
+it('limits navigation to the selected revision and opens the precise source location', async () => {
+  const item = { path: '/work/old/core.sv', label: 'core.sv' }
+  const path = '/work/revision/core.sv'
+  workspace.frontendInputs.mockResolvedValueOnce({
+    root: '/work',
+    files: [
+      { role: 'source', path },
+      { role: 'header', path: '/work/revision/defs.vh' },
+      { role: 'library', path: '/lib/cells.v' },
+      { role: 'missing', path: '/work/absent.v' },
+    ],
+    defines: ['TEST=1'],
+    project: { workspaces: [{ root: '/work', revision: '1234' }] },
+  })
+  const wrapper = mount(FrontendSrcWorkspace, {
+    props: {
+      genericRtl: true,
+      projectPath: '/work',
+      activeSource: null,
+      sourceFocusTarget: null,
+      sourceItems: [item],
+      sourceArtifacts: [item],
+      fileIcon: () => '',
+      shortPath: (p) => p,
+      sourceDiagnosticLabel: () => '',
+      sourceDisplayName: (i) => i.label,
+    },
+    global: {
+      stubs: {
+        FrontendSourceEditor: true,
+        FrontendSourceManager: true,
+        FrontendInputTree: true,
+      },
+    },
+  })
+  await flushPromises()
+  const editor = wrapper.getComponent(FrontendSourceEditor)
+  expect(editor.props('readOnly')).toBe(true)
+  expect(editor.props('rtlSources')).toEqual({
+    paths: [path, '/work/revision/defs.vh'],
+    defines: ['TEST=1'],
+  })
+  editor.vm.$emit('navigate', { path, line: 12, column: 3, endColumn: 7 })
+  expect(wrapper.emitted('open-source')).toEqual([
+    [
+      { path, label: 'core.sv' },
+      { line: 12, column: 3 },
+    ],
+  ])
+  wrapper.unmount()
 })

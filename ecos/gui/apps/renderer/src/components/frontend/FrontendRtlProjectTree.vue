@@ -5,6 +5,7 @@ import { getDesktopApi } from '@/platform/desktop'
 import FrontendFolderRow from './FrontendFolderRow.vue'
 import FrontendFolderTree from './FrontendFolderTree.vue'
 import FrontendRevisionPreview from './FrontendRevisionPreview.vue'
+import { expandParents } from './revealActiveFile'
 
 const props = defineProps<{
   root: string
@@ -131,6 +132,16 @@ async function reveal(path: string) {
   }
 }
 watch(() => props.generation, refresh)
+watch(
+  () => props.active,
+  (path) => {
+    if (!path) return
+    open.value = true
+    if (pinned.value && path.startsWith(props.root + '/'))
+      expandParents(expanded.value, props.root, path)
+  },
+  { immediate: true },
+)
 watch(
   () => props.history,
   (show) => {

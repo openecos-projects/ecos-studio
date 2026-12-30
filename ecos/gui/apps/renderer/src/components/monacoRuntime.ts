@@ -6,7 +6,6 @@ import 'monaco-editor/esm/vs/basic-languages/ini/ini.contribution'
 import 'monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution'
 import 'monaco-editor/esm/vs/basic-languages/python/python.contribution'
 import 'monaco-editor/esm/vs/basic-languages/shell/shell.contribution'
-import 'monaco-editor/esm/vs/basic-languages/systemverilog/systemverilog.contribution'
 import 'monaco-editor/esm/vs/basic-languages/tcl/tcl.contribution'
 import 'monaco-editor/esm/vs/language/json/monaco.contribution'
 import 'monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching'
@@ -23,9 +22,11 @@ import 'monaco-editor/esm/vs/editor/contrib/linesOperations/browser/linesOperati
 import 'monaco-editor/esm/vs/editor/contrib/links/browser/links'
 import 'monaco-editor/esm/vs/editor/contrib/multicursor/browser/multicursor'
 import 'monaco-editor/esm/vs/editor/contrib/readOnlyMessage/browser/contribution'
+import 'monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController'
 import 'monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations'
 import 'monaco-editor/esm/vs/editor/contrib/wordPartOperations/browser/wordPartOperations'
 import './monacoWidgetLayer.css'
+import { registerRtlLanguages, rtlThemeRules } from './rtlLanguage/rtlTheme'
 import { registerMonacoThemeSync } from '@/styles/monacoThemeSync'
 import {
   DEFAULT_THEME_PRESET,
@@ -99,6 +100,7 @@ function configureEditorWorker(): void {
 
 function registerCustomLanguages(): void {
   if (customLanguagesRegistered) return
+  registerRtlLanguages(monaco.languages)
   registerLogLanguage()
   registerDisassemblyLanguage()
   customLanguagesRegistered = true
@@ -178,7 +180,10 @@ function defineThemes(): void {
         base: theme === 'dark' ? 'vs-dark' : 'vs',
         inherit: true,
         colors,
-        rules: theme === 'dark' ? darkRules(accent) : lightRules(accent),
+        rules: [
+          ...(theme === 'dark' ? darkRules(accent) : lightRules(accent)),
+          ...rtlThemeRules(preset, theme),
+        ],
       }
       monaco.editor.defineTheme(`ecos-${preset}-${theme}`, definition)
       if (preset === DEFAULT_THEME_PRESET)
