@@ -269,7 +269,7 @@ impl ReplayApp {
             let Some((first, _)) = steps.next() else {
                 continue;
             };
-            let last = steps.last().map_or(first, |(i, _)| i);
+            let last = steps.next_back().map_or(first, |(i, _)| i);
             let active = self.chapters[self.step] == chapter;
             let done = last < self.step || last == self.step && self.complete;
             let accent = if active {

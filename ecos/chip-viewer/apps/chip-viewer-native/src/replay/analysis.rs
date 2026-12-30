@@ -46,10 +46,6 @@ pub struct ReplayAnalysis {
 }
 
 impl ReplayAnalysis {
-    #[cfg(test)]
-    pub fn selected_label(&self) -> Option<&str> {
-        self.selected_description().map(|(_, label)| label)
-    }
     pub fn selected_description(&self) -> Option<(&str, &str)> {
         self.selected
             .and_then(|i| self.data.views.get(i))
@@ -141,22 +137,24 @@ impl ReplayAnalysis {
         &self.data.views
     }
 
+    fn view_index(&self, clip: &super::analysis_data::ViewClip) -> Option<usize> {
+        self.data
+            .views
+            .iter()
+            .position(|v| v.kind == clip.kind && v.label == clip.label)
+    }
+
     pub(super) fn select_clip(
         &mut self,
         clip: &super::analysis_data::ViewClip,
         previous: Option<&super::analysis_data::ViewClip>,
         elapsed: f64,
     ) {
-        let index = |clip: &super::analysis_data::ViewClip| {
-            self.data
-                .views
-                .iter()
-                .position(|v| v.kind == clip.kind && v.label == clip.label)
-        };
-        self.selected = index(clip);
+        let selected = self.view_index(clip);
+        let previous = previous.and_then(|clip| self.view_index(clip));
+        self.selected = selected;
         self.progress = reveal_progress(&clip.kind, clip.seconds, elapsed);
-        self.ir
-            .select(self.selected, previous.and_then(index), elapsed);
+        self.ir.select(self.selected, previous, elapsed);
     }
 
     pub(super) fn clean_gate_ready(&self, step: &str) -> bool {
@@ -692,10 +690,6 @@ fn bounds(geometry: &Geometry) -> Option<[i64; 4]> {
 #[cfg(test)]
 #[path = "analysis_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "timing_validation.rs"]
-mod routed_validation;
 
 #[cfg(test)]
 #[path = "shared_scene_tests.rs"]

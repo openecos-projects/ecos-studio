@@ -268,7 +268,8 @@ fn world_source_replay_checks_cancellation_and_record_page_ownership() {
     let source = capture.finish();
     let page = source.chunks().next().unwrap();
     assert!(source.commands(&page[13..71], &base, &|| true).is_some());
-    assert!(source.commands(&page.to_vec(), &base, &|| true).is_none());
+    let detached = page.to_vec();
+    assert!(source.commands(&detached, &base, &|| true).is_none());
     assert!(source.commands(page, &base, &|| false).is_none());
     let calls = Cell::new(0);
     assert!(source

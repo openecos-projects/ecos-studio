@@ -399,7 +399,7 @@ pub(super) fn format_map_value(value: f64) -> String {
     let magnitude = value.abs();
     if magnitude == 0.0 {
         "0".to_string()
-    } else if magnitude >= 1000.0 || magnitude < 0.001 {
+    } else if !(0.001..1000.0).contains(&magnitude) {
         format!("{value:.3e}")
     } else if magnitude >= 1.0 {
         format!("{value:.3}")
@@ -1993,7 +1993,7 @@ fn select_guide_lines(
             let Some(end) = visible_pin_end(hub, guide.hub, pin, line_clip) else {
                 continue;
             };
-            let take_line = line_no % stride == 0;
+            let take_line = line_no.is_multiple_of(stride);
             line_no += 1;
             if !take_line {
                 continue;
@@ -3096,13 +3096,13 @@ pub(super) fn select_overview_lod(
     )
 }
 
-pub(super) fn overview_tiles_for_layer<'a>(
-    db: &'a ChipViewDb,
+pub(super) fn overview_tiles_for_layer(
+    db: &ChipViewDb,
     preferred_lod: u8,
     layer_id: LayerId,
     viewport: Rect32,
     world: Rect32,
-) -> Vec<&'a chipgeom_format::GeometryViewTileRecord> {
+) -> Vec<&chipgeom_format::GeometryViewTileRecord> {
     for lod in overview_lod_candidates(preferred_lod) {
         let tiles: Vec<_> = db
             .query_view_tiles(lod, layer_id, viewport)

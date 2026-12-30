@@ -18,7 +18,7 @@ impl Operations {
     }
 
     pub(super) fn push(&mut self, operation: Operation) {
-        if self.length % PAGE == 0 {
+        if self.length.is_multiple_of(PAGE) {
             self.pages.push(Vec::with_capacity(PAGE));
         }
         self.pages.last_mut().unwrap().push(operation);

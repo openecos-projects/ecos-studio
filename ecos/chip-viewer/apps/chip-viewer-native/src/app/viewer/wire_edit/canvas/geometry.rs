@@ -134,13 +134,13 @@ impl LoadedViewer {
                         if self.wires.suppressed_shapes.contains(&shape.shape_id) {
                             continue;
                         }
-                        if {
-                            let o = &shape.owner_ref;
-                            matches!(
-                                OwnerType::from_raw(o.owner_type),
-                                Some(OwnerType::NetWireSegment | OwnerType::SpecialWireSegment)
-                            ) && self.db.owner_name(o) == Some(self.wire_tools.net.as_str())
-                        } {
+                        let o = &shape.owner_ref;
+                        let is_target_wire = matches!(
+                            OwnerType::from_raw(o.owner_type),
+                            Some(OwnerType::NetWireSegment | OwnerType::SpecialWireSegment)
+                        ) && self.db.owner_name(o)
+                            == Some(self.wire_tools.net.as_str());
+                        if is_target_wire {
                             let b = shape.bbox;
                             boxes.push([b.lx, b.ly, b.hx, b.hy]);
                         }

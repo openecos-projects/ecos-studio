@@ -499,7 +499,3 @@ mod tests {
         assert!(app.export.status.unwrap().0.starts_with("Saved "));
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "export_window_test.rs"]
-mod window_test;

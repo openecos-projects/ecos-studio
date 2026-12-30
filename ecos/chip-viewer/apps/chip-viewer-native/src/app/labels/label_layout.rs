@@ -129,13 +129,9 @@ impl ShapeLabelCollector {
             return;
         }
         if let Some(current) = self.candidates.get_mut(key) {
-            let incoming_wins = selected != current.selected && selected
-                || selected == current.selected
-                    && highlighted != current.highlighted
-                    && highlighted
-                || selected == current.selected
-                    && highlighted == current.highlighted
-                    && rank_area > current.rank_area;
+            let incoming_wins = (selected, highlighted) > (current.selected, current.highlighted)
+                || ((selected, highlighted) == (current.selected, current.highlighted)
+                    && rank_area > current.rank_area);
             if incoming_wins {
                 current.anchor_rect = anchor_rect;
                 if current.text != text {
@@ -237,9 +233,9 @@ impl ShapeLabelCollector {
         let mut candidates: Vec<_> = self
             .candidates
             .values()
-            .filter_map(|candidate| {
+            .filter(|candidate| {
                 let visible_rect = candidate.anchor_rect.intersect(canvas);
-                candidate_eligible(candidate, visible_rect).then_some(candidate)
+                candidate_eligible(candidate, visible_rect)
             })
             .collect();
         candidates.sort_by(|left, right| {
@@ -296,13 +292,9 @@ impl ShapeLabelCollector {
 }
 
 fn candidate_wins(candidate: &ShapeLabelCandidate, current: &ShapeLabelCandidate) -> bool {
-    candidate.selected != current.selected && candidate.selected
-        || candidate.selected == current.selected
-            && candidate.highlighted != current.highlighted
-            && candidate.highlighted
-        || candidate.selected == current.selected
-            && candidate.highlighted == current.highlighted
-            && candidate.rank_area > current.rank_area
+    (candidate.selected, candidate.highlighted) > (current.selected, current.highlighted)
+        || ((candidate.selected, candidate.highlighted) == (current.selected, current.highlighted)
+            && candidate.rank_area > current.rank_area)
 }
 
 fn label_priority(candidate: &ShapeLabelCandidate) -> u8 {

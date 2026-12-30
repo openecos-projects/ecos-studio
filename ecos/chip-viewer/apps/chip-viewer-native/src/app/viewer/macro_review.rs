@@ -76,7 +76,7 @@ impl MacroReview {
             .map(|master| master.name.as_str())
             .collect::<BTreeSet<_>>();
         let primitives = (0..db.snapshot().shapes().len())
-            .map(|index| PrimitiveRef::FlatShape(index))
+            .map(PrimitiveRef::FlatShape)
             .chain(db.instanced_refs())
             .filter_map(|reference| db.resolve_primitive(reference));
         for primitive in primitives {

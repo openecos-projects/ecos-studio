@@ -455,11 +455,9 @@ impl RasterResources {
         let gl = Arc::clone(self.painter.gl());
         let draw = unsafe { gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING) };
         let read = unsafe { gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING) };
-        let result = (|| {
-            self.paint_inner(
-                info, scene, initial, key, generation, progress, ctx, background, draw, trace,
-            )
-        })();
+        let result = self.paint_inner(
+            info, scene, initial, key, generation, progress, ctx, background, draw, trace,
+        );
         unsafe {
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read);

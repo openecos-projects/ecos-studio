@@ -7,6 +7,11 @@ use glutin::context::{ContextApi, ContextAttributesBuilder, Version};
 use glutin::prelude::*;
 use glutin::surface::{PbufferSurface, SurfaceAttributesBuilder};
 use std::ffi::CString;
+#[cfg(test)]
+use std::sync::{Mutex, MutexGuard};
+
+#[cfg(test)]
+static EGL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[path = "cpu_raster_stream.rs"]
 mod stream;
@@ -28,6 +33,8 @@ pub(super) struct OffscreenRenderer {
     sparse_profile: bool,
     _context: PossiblyCurrentContext,
     _surface: glutin::api::egl::surface::Surface<PbufferSurface>,
+    #[cfg(test)]
+    _egl_guard: MutexGuard<'static, ()>,
 }
 
 impl OffscreenRenderer {
@@ -64,6 +71,8 @@ impl OffscreenRenderer {
 
     pub(super) fn new(expected_renderer: &str) -> Result<Self, String> {
         #[cfg(test)]
+        let mut egl_guard = Some(EGL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
+        #[cfg(test)]
         let configured_renderer = std::env::var("ECOS_COVERAGE_GL_RENDERER").ok();
         #[cfg(test)]
         let expected_renderer = if expected_renderer.is_empty() {
@@ -73,7 +82,12 @@ impl OffscreenRenderer {
         };
         let mut errors = Vec::new();
         for device in Device::query_devices().map_err(|error| error.to_string())? {
-            match Self::for_device(&device, expected_renderer) {
+            match Self::for_device(
+                &device,
+                expected_renderer,
+                #[cfg(test)]
+                &mut egl_guard,
+            ) {
                 Ok(renderer) => return Ok(renderer),
                 Err(error) => errors.push(error),
             }
@@ -81,7 +95,11 @@ impl OffscreenRenderer {
         Err(format!("no offscreen EGL device: {}", errors.join("; ")))
     }
 
-    fn for_device(device: &Device, expected_renderer: &str) -> Result<Self, String> {
+    fn for_device(
+        device: &Device,
+        expected_renderer: &str,
+        #[cfg(test)] egl_guard: &mut Option<MutexGuard<'static, ()>>,
+    ) -> Result<Self, String> {
         let display =
             unsafe { Display::with_device(device, None) }.map_err(|error| error.to_string())?;
         let template = ConfigTemplateBuilder::new()
@@ -126,6 +144,8 @@ impl OffscreenRenderer {
             sparse_profile,
             _context: context,
             _surface: surface,
+            #[cfg(test)]
+            _egl_guard: egl_guard.take().expect("EGL test lock must be held"),
         })
     }
 

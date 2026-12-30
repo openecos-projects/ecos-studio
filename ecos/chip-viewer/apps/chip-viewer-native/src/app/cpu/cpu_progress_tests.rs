@@ -142,7 +142,7 @@ fn exact_camera_history_reuses_scene_after_intermediate_view() {
 fn bitmap_history_shares_pixels_and_rebuilds_meshes_when_gl_cache_fails() {
     let fixture = Fixture::new();
     let mut request = fixture.request(1.0, 1.0);
-    let mut original = build_scene(&mut request, || true).unwrap();
+    let mut original = build_scene(&request, || true).unwrap();
     original.bitmap = Some(vec![17; 640 * 480 * 4].into());
     let _ = original
         .completed_labels
@@ -223,8 +223,8 @@ fn completed_bitmap_retires_geometry_before_ui_handoff_and_preserves_label_resum
 #[test]
 fn mesh_history_reserves_the_fallback_copy_before_it_is_materialized() {
     let fixture = Fixture::new();
-    let mut request = fixture.request(1.0, 1.0);
-    let mut scene = build_scene(&mut request, || true).unwrap();
+    let request = fixture.request(1.0, 1.0);
+    let mut scene = build_scene(&request, || true).unwrap();
     scene.fallback_meshes = OnceLock::new();
     let primary: usize = scene
         .meshes
@@ -257,7 +257,7 @@ fn progressive_gl_snapshots_match_original_ordered_geometry_prefixes() {
         return;
     };
     let mut request = fixture.request(1.0, 1.0);
-    let mut scene = build_scene(&mut request, || true).unwrap();
+    let mut scene = build_scene(&request, || true).unwrap();
     let original = std::mem::take(&mut scene.meshes);
     scene.meshes = (0..64)
         .map(|index| original[index % original.len()].clone())

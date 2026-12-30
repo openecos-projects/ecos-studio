@@ -472,9 +472,9 @@ fn real_multistep_signoff_and_presets_v1_vs_v2_parity() {
     ];
     for name in ["s35932", "croc_medium", "ysyx210340"] {
         let db1 =
-            ChipViewDb::open(&golden_root.join(format!("{name}_v1/geometry.manifest"))).unwrap();
+            ChipViewDb::open(golden_root.join(format!("{name}_v1/geometry.manifest"))).unwrap();
         let db2 =
-            ChipViewDb::open(&golden_root.join(format!("{name}_v2/geometry.manifest"))).unwrap();
+            ChipViewDb::open(golden_root.join(format!("{name}_v2/geometry.manifest"))).unwrap();
         let sp1 = Arc::new(SpecialInstancePaths::from_db(&db1));
         let sp2 = Arc::new(SpecialInstancePaths::from_db(&db2));
         for step in step_presets {

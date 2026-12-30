@@ -249,9 +249,11 @@ mod tests {
 
     #[test]
     fn cancel_inertia_clears_velocity() {
-        let mut ctrl = CameraController3d::default();
-        ctrl.yaw_vel = 5.0;
-        ctrl.pitch_vel = -3.0;
+        let mut ctrl = CameraController3d {
+            yaw_vel: 5.0,
+            pitch_vel: -3.0,
+            ..Default::default()
+        };
         ctrl.cancel_inertia();
         assert_eq!(ctrl.yaw_vel, 0.0);
         assert_eq!(ctrl.pitch_vel, 0.0);

@@ -139,7 +139,7 @@ impl Resolver {
             hy: a.hy.max(b.hy),
         });
         let pin = Pin {
-            center: bbox.map(|b| center(b)),
+            center: bbox.map(center),
             bbox: bbox.map(|b| [b.lx.into(), b.ly.into(), b.hx.into(), b.hy.into()]),
             net,
             shapes,
@@ -395,7 +395,7 @@ mod tests {
         let source = shape([0, 0, 10, 4], 1);
         let sink = shape([10, 0, 20, 4], 3);
         assert!(Graph::new(vec![source.clone(), sink.clone()])
-            .route(&[source.clone()], &[sink.clone()])
+            .route(std::slice::from_ref(&source), std::slice::from_ref(&sink))
             .is_none());
         let mut lower = shape([8, 0, 12, 4], 1);
         lower.via = Some(ViaKey::Flat(7, 0, 0, 0));
@@ -407,7 +407,9 @@ mod tests {
             upper.clone(),
             sink.clone(),
         ]);
-        let route = graph.route(&[source.clone()], &[sink.clone()]).unwrap();
+        let route = graph
+            .route(std::slice::from_ref(&source), std::slice::from_ref(&sink))
+            .unwrap();
         assert!(route
             .strokes
             .iter()

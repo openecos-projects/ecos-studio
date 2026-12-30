@@ -19,7 +19,7 @@ fn coalesced_target_rows_match_independent_pixel_copy_at_partial_tile_boundaries
                 let tile = regions.tile(index);
                 let source_tile = tile.translate(-pan);
                 regions.invalid[index] = !request.key.canvas.contains_rect(source_tile)
-                    || (index / regions.columns + index % regions.columns) % 5 == 0;
+                    || (index / regions.columns + index % regions.columns).is_multiple_of(5);
             }
             let mut expected = key
                 .background

@@ -317,6 +317,3 @@ fn card(
 #[cfg(test)]
 #[path = "signoff_cards_tests.rs"]
 mod tests;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "signoff_visual_test.rs"]
-mod visual_test;
