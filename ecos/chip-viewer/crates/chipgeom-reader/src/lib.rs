@@ -5,80 +5,60 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use chipgeom_format::{
-    supported_geometry_schema, ClockTreeMetaRecord, GeometryDeltaRecord, GeometryFileKind,
-    GeometryMetaRecord, GeometryNameRecord, GeometrySidMapRecord, GeometryViewTileRecord, NameId,
-    OwnerRef, ShapeRecord, GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
+    ClockTreeMetaRecord, GeometryDeltaRecord, GeometryFileKind, GeometryMetaRecord,
+    GeometryNameRecord, GeometrySidMapRecord, GeometryViewTileRecord, NameId, OwnerRef,
+    ShapeRecord, GEOMETRY_SCHEMA_VERSION, GEOMETRY_SCHEMA_VERSION_V2,
 };
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapOptions};
 use thiserror::Error;
 
-mod binary;
+// Join heterogeneous reads in declaration order for deterministic errors.
+macro_rules! parallel_reads {
+    ($($name:ident = $read:expr),+ $(,)?) => {
+        std::thread::scope(|scope| -> anyhow::Result<_> {
+            $(let $name = scope.spawn(|| $read);)+
+            Ok(($($name.join().expect(concat!(stringify!($name), " worker panicked"))?,)+))
+        })
+    };
+}
+mod table;
+use table::{OptionalRecords, Table};
 mod clock_tree;
-mod compression;
 pub mod display;
-mod hydrate;
-mod hydrate_grids;
-mod hydrate_names;
-mod instanced;
-mod transform;
+mod instancing;
 #[cfg(test)]
 mod v2_tests;
 
-use binary::{open_table, BinaryTable, Table};
 use clock_tree::ClockTreeRead;
-pub use clock_tree::ClockTreeSnapshot;
-pub use instanced::InstancedTables;
+pub use clock_tree::{ClockTreeOwner, ClockTreeSnapshot};
+use display::{LazyDisplayTable, MetadataLoad};
+use instancing::Instancing;
 
 #[derive(Debug, Error)]
 pub enum GeometryReadError {
     #[error("manifest is missing key {0}")]
     MissingManifestKey(&'static str),
+    #[error("unsafe {key} snapshot path: {path}")]
+    UnsafePath { key: String, path: String },
     #[error("invalid header in {path}: {reason}")]
     InvalidHeader { path: PathBuf, reason: String },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct InstancedManifest {
-    pub wire_count: u64,
-    pub instance_count: u64,
-    pub via_instance_count: u64,
-    pub master_geom_count: u64,
-    pub via_geom_count: u64,
-    pub wires: PathBuf,
-    pub masters_geom: PathBuf,
-    pub masters_rects: PathBuf,
-    pub vias_geom: PathBuf,
-    pub vias_rects: PathBuf,
-    pub instances: PathBuf,
-    pub via_instances: PathBuf,
-}
-
-impl InstancedManifest {
-    pub fn binary_files(&self) -> impl Iterator<Item = &Path> {
-        [
-            self.wires.as_path(),
-            self.masters_geom.as_path(),
-            self.masters_rects.as_path(),
-            self.vias_geom.as_path(),
-            self.vias_rects.as_path(),
-            self.instances.as_path(),
-            self.via_instances.as_path(),
-        ]
-        .into_iter()
-    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct GeometryManifest {
     pub path: PathBuf,
     pub schema_version: u32,
-    pub active_epoch: Option<u64>,
     pub design_name: Option<String>,
     pub design_version: Option<String>,
     pub dbu_per_micron: Option<u32>,
     pub manufacture_grid: Option<i32>,
     pub shape_count: u64,
     pub owner_count: u64,
+    pub instance_count: Option<u64>,
+    pub via_instance_count: Option<u64>,
+    pub wire_count: Option<u64>,
+    pub master_geom_count: Option<u64>,
+    pub via_geom_count: Option<u64>,
     pub payload_size: u64,
     pub dirty_lod_tile_count: Option<u64>,
     pub dirty_lod_rebuild_candidate_count: Option<u64>,
@@ -93,7 +73,13 @@ pub struct GeometryManifest {
     pub sidmap: PathBuf,
     pub delta: Option<PathBuf>,
     pub view: Option<PathBuf>,
-    pub instanced: Option<InstancedManifest>,
+    pub masters_geom: Option<PathBuf>,
+    pub masters_rects: Option<PathBuf>,
+    pub vias_geom: Option<PathBuf>,
+    pub vias_rects: Option<PathBuf>,
+    pub instances: Option<PathBuf>,
+    pub via_instances: Option<PathBuf>,
+    pub wires: Option<PathBuf>,
     pub layers: Option<PathBuf>,
     pub sites: Option<PathBuf>,
     pub masters: Option<PathBuf>,
@@ -112,6 +98,8 @@ pub struct GeometryManifest {
     pub clock_tree_timing: Option<PathBuf>,
     pub clock_tree_strings: Option<PathBuf>,
     pub clock_tree_error: Option<String>,
+    /// First rejected (key, path), independent of optional extension diagnostics.
+    pub clock_tree_unsafe_path: Option<(String, String)>,
 }
 
 impl GeometryManifest {
@@ -126,6 +114,13 @@ impl GeometryManifest {
             Some(&self.name_index),
             Some(&self.sidmap),
             self.view.as_ref(),
+            self.masters_geom.as_ref(),
+            self.masters_rects.as_ref(),
+            self.vias_geom.as_ref(),
+            self.vias_rects.as_ref(),
+            self.instances.as_ref(),
+            self.via_instances.as_ref(),
+            self.wires.as_ref(),
             self.delta.as_ref(),
             self.layers.as_ref(),
             self.sites.as_ref(),
@@ -141,11 +136,6 @@ impl GeometryManifest {
         .into_iter()
         .flatten()
         .map(PathBuf::as_path)
-        .chain(
-            self.instanced
-                .iter()
-                .flat_map(InstancedManifest::binary_files),
-        )
         .chain(self.display.iter().map(PathBuf::as_path))
         .chain(self.clock_tree_side_files())
     }
@@ -298,6 +288,13 @@ pub struct GeometryMappedBytes {
     pub sidmap: usize,
     pub delta: usize,
     pub view: usize,
+    pub masters_geom: usize,
+    pub masters_rects: usize,
+    pub vias_geom: usize,
+    pub vias_rects: usize,
+    pub instances: usize,
+    pub via_instances: usize,
+    pub wires: usize,
 }
 
 impl GeometryMappedBytes {
@@ -311,37 +308,44 @@ impl GeometryMappedBytes {
             + self.sidmap
             + self.delta
             + self.view
+            + self.masters_geom
+            + self.masters_rects
+            + self.vias_geom
+            + self.vias_rects
+            + self.instances
+            + self.via_instances
+            + self.wires
     }
 }
 
 pub struct GeometrySnapshot {
     manifest: GeometryManifest,
-    meta: BinaryTable<GeometryMetaRecord>,
+    meta: Table<GeometryMetaRecord>,
     shapes: Table<ShapeRecord>,
     owners: Table<OwnerRef>,
     payload: Table<u8>,
-    names: BinaryTable<u8>,
+    names: Table<u8>,
     name_index: Table<GeometryNameRecord>,
-    sidmap: BinaryTable<GeometrySidMapRecord>,
-    delta: Option<BinaryTable<GeometryDeltaRecord>>,
-    view: Option<BinaryTable<GeometryViewTileRecord>>,
-    instanced: Option<InstancedTables>,
+    sidmap: Table<GeometrySidMapRecord>,
+    delta: OptionalRecords<GeometryDeltaRecord>,
+    view: OptionalRecords<GeometryViewTileRecord>,
+    instancing: Instancing,
     layer_metadata: Vec<LayerMetadata>,
     site_metadata: Vec<SiteMetadata>,
     master_metadata: Vec<MasterMetadata>,
     via_metadata: Vec<ViaMetadata>,
     grid_metadata: Vec<GridMetadata>,
-    connectivity_metadata: Vec<ConnectivityMetadata>,
+    connectivity_metadata: LazyDisplayTable<ConnectivityMetadata>,
     net_metadata: Vec<NetMetadata>,
-    bus_metadata: Vec<BusMetadata>,
-    group_metadata: Vec<GroupMetadata>,
+    bus_metadata: LazyDisplayTable<BusMetadata>,
+    group_metadata: LazyDisplayTable<GroupMetadata>,
     clock_tree: OnceLock<ClockTreeRead>,
 }
 
 impl GeometrySnapshot {
     pub fn open(manifest_path: impl AsRef<Path>) -> Result<Self> {
         let snapshot = Self::open_allow_empty_view(manifest_path)?;
-        if snapshot.manifest().schema_version == GEOMETRY_SCHEMA_VERSION
+        if snapshot.schema_version() == GEOMETRY_SCHEMA_VERSION
             && snapshot.view_tile_records().is_empty()
             && !snapshot.shapes().is_empty()
         {
@@ -353,56 +357,33 @@ impl GeometrySnapshot {
     }
 
     /// Open a checked snapshot for consumers with a shape-based overview fallback.
-    /// For v1 snapshots, the view file and its valid header are still required.
+    /// Only v1 requires a view file with a valid header.
     pub fn open_allow_empty_view(manifest_path: impl AsRef<Path>) -> Result<Self> {
-        let manifest = read_manifest(manifest_path.as_ref())?;
-        let schema_version = manifest.schema_version;
+        Self::open_snapshot(manifest_path.as_ref(), MetadataLoad::Eager)
+    }
 
-        let meta = open_table::<GeometryMetaRecord>(
-            &manifest.meta,
-            schema_version,
-            GeometryFileKind::Meta,
-        )?;
-        let flat_shapes =
-            open_table::<ShapeRecord>(&manifest.shapes, schema_version, GeometryFileKind::Shapes)?;
-        let flat_owners =
-            open_table::<OwnerRef>(&manifest.owners, schema_version, GeometryFileKind::Owners)?;
-        let flat_payload =
-            open_table::<u8>(&manifest.payload, schema_version, GeometryFileKind::Payload)?;
-        let names = open_table::<u8>(&manifest.names, schema_version, GeometryFileKind::Names)?;
-        let flat_name_index = open_table::<GeometryNameRecord>(
-            &manifest.name_index,
-            schema_version,
-            GeometryFileKind::NameIndex,
-        )?;
-        let sidmap = open_table::<GeometrySidMapRecord>(
-            &manifest.sidmap,
-            schema_version,
-            GeometryFileKind::SidMap,
-        )?;
-        let delta = manifest
-            .delta
-            .as_deref()
-            .map(|delta_path| {
-                open_table::<GeometryDeltaRecord>(
-                    delta_path,
-                    schema_version,
-                    GeometryFileKind::Delta,
-                )
-            })
-            .transpose()?;
-        let view = manifest
-            .view
-            .as_deref()
-            .map(|view_path| {
-                open_table::<GeometryViewTileRecord>(
-                    view_path,
-                    schema_version,
-                    GeometryFileKind::View,
-                )
-            })
-            .transpose()?;
+    /// Initial interactive open only. Allows empty views and defers binary
+    /// connectivity, bus and group records, but not net classification.
+    pub fn open_for_viewer(manifest_path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_snapshot(manifest_path.as_ref(), MetadataLoad::Viewer)
+    }
 
+    fn open_snapshot(manifest_path: &Path, load: MetadataLoad) -> Result<Self> {
+        let manifest = read_manifest(manifest_path)?;
+        let version = manifest.schema_version;
+        let (meta, shapes, owners, payload, names, name_index, sidmap, delta, view, instancing) = parallel_reads!(
+            meta = Table::open(&manifest.meta, GeometryFileKind::Meta, version),
+            shapes = Table::open(&manifest.shapes, GeometryFileKind::Shapes, version),
+            owners = Table::open(&manifest.owners, GeometryFileKind::Owners, version),
+            payload = Table::open(&manifest.payload, GeometryFileKind::Payload, version),
+            names = Table::open(&manifest.names, GeometryFileKind::Names, version),
+            name_index = Table::open(&manifest.name_index, GeometryFileKind::NameIndex, version),
+            sidmap = Table::open(&manifest.sidmap, GeometryFileKind::SidMap, version),
+            delta =
+                OptionalRecords::open(manifest.delta.as_deref(), GeometryFileKind::Delta, version),
+            view = OptionalRecords::open(manifest.view.as_deref(), GeometryFileKind::View, version),
+            instancing = Instancing::open(&manifest),
+        )?;
         // Sidecar files are independent, so parse them concurrently. Results
         // are checked in the same fixed order the sequential code used, so a
         // failing file produces the same error as before.
@@ -416,115 +397,36 @@ impl GeometrySnapshot {
             net_metadata,
             bus_metadata,
             group_metadata,
-        ) = std::thread::scope(
-            |scope| -> Result<(
-                Vec<LayerMetadata>,
-                Vec<SiteMetadata>,
-                Vec<MasterMetadata>,
-                Vec<ViaMetadata>,
-                Vec<GridMetadata>,
-                Vec<ConnectivityMetadata>,
-                Vec<NetMetadata>,
-                Vec<BusMetadata>,
-                Vec<GroupMetadata>,
-            )> {
-                let layers = scope.spawn(|| read_layer_metadata(manifest.layers.as_deref()));
-                let sites = scope.spawn(|| read_site_metadata(manifest.sites.as_deref()));
-                let masters = scope.spawn(|| read_master_metadata(manifest.masters.as_deref()));
-                let vias = scope.spawn(|| read_via_metadata(manifest.vias.as_deref()));
-                let grids = scope.spawn(|| read_grid_metadata(manifest.grids.as_deref()));
-                let connectivity =
-                    scope.spawn(|| read_connectivity_metadata(manifest.connectivity.as_deref()));
-                let nets = scope.spawn(|| read_net_metadata(manifest.nets.as_deref()));
-                let buses = scope.spawn(|| read_bus_metadata(manifest.buses.as_deref()));
-                let groups = scope.spawn(|| read_group_metadata(manifest.groups.as_deref()));
-                Ok((
-                    layers.join().expect("layer metadata worker panicked")?,
-                    sites.join().expect("site metadata worker panicked")?,
-                    masters.join().expect("master metadata worker panicked")?,
-                    vias.join().expect("via metadata worker panicked")?,
-                    grids.join().expect("grid metadata worker panicked")?,
-                    connectivity
-                        .join()
-                        .expect("connectivity metadata worker panicked")?,
-                    nets.join().expect("net metadata worker panicked")?,
-                    buses.join().expect("bus metadata worker panicked")?,
-                    groups.join().expect("group metadata worker panicked")?,
-                ))
-            },
+        ) = parallel_reads!(
+            layers = read_layer_metadata(manifest.layers.as_deref()),
+            sites = read_site_metadata(manifest.sites.as_deref()),
+            masters = read_master_metadata(manifest.masters.as_deref()),
+            vias = read_via_metadata(manifest.vias.as_deref()),
+            grids = read_grid_metadata(manifest.grids.as_deref()),
+            connectivity = LazyDisplayTable::open(
+                manifest.connectivity.as_deref(),
+                "connectivity",
+                load,
+                read_connectivity_text
+            ),
+            nets = read_net_metadata(manifest.nets.as_deref()),
+            buses = LazyDisplayTable::open(manifest.buses.as_deref(), "bus", load, read_bus_text),
+            groups =
+                LazyDisplayTable::open(manifest.groups.as_deref(), "group", load, read_group_text),
         )?;
-
-        if schema_version == GEOMETRY_SCHEMA_VERSION_V2 {
-            let inst_manifest = manifest
-                .instanced
-                .as_ref()
-                .context("schema_version 2 manifest is missing instanced section")?;
-            let meta_record = hydrate::validate_v2_flat_prefix(
-                &manifest,
-                meta.as_slice(),
-                flat_shapes.as_slice(),
-                flat_owners.as_slice(),
-                flat_payload.as_slice(),
-                names.as_slice(),
-                flat_name_index.as_slice(),
-                sidmap.as_slice(),
-            )?;
-            let instanced = InstancedTables::open(
-                inst_manifest,
-                schema_version,
-                flat_shapes.as_slice().len() as u64,
-                meta_record.next_shape_id,
-                flat_name_index.as_slice().len(),
-            )?;
-            let hydrated = hydrate::hydrate_v2(
-                meta_record,
-                flat_shapes,
-                flat_owners,
-                flat_payload,
-                flat_name_index,
-                names.as_slice(),
-                &instanced,
-                &layer_metadata,
-                &grid_metadata,
-            )?;
-
-            return Ok(Self {
-                manifest,
-                meta,
-                shapes: hydrated.shapes,
-                owners: hydrated.owners,
-                payload: hydrated.payload,
-                names,
-                name_index: hydrated.name_index,
-                sidmap,
-                delta,
-                view,
-                instanced: Some(instanced),
-                layer_metadata,
-                site_metadata,
-                master_metadata,
-                via_metadata,
-                grid_metadata,
-                connectivity_metadata,
-                net_metadata,
-                bus_metadata,
-                group_metadata,
-                clock_tree: OnceLock::new(),
-            });
-        }
 
         let snapshot = Self {
             manifest,
             meta,
-            shapes: flat_shapes.records,
-            owners: flat_owners.records,
-            payload: flat_payload.records,
+            shapes,
+            owners,
+            payload,
             names,
-            name_index: flat_name_index.records,
+            name_index,
             sidmap,
             delta,
             view,
-            instanced: None,
+            instancing,
             layer_metadata,
             site_metadata,
             master_metadata,
@@ -544,44 +446,57 @@ impl GeometrySnapshot {
         &self.manifest
     }
 
-    pub fn instanced(&self) -> Option<&InstancedTables> {
-        self.instanced.as_ref()
+    pub fn schema_version(&self) -> u32 {
+        self.manifest.schema_version
+    }
+
+    pub fn is_v2(&self) -> bool {
+        self.schema_version() == GEOMETRY_SCHEMA_VERSION_V2
+    }
+
+    pub fn is_instanced(&self) -> bool {
+        self.is_v2()
     }
 
     pub fn shapes(&self) -> &[ShapeRecord] {
-        self.shapes.as_slice()
+        self.shapes.records()
     }
 
     pub fn meta_records(&self) -> &[GeometryMetaRecord] {
-        self.meta.as_slice()
+        self.meta.records()
     }
 
     pub fn owners(&self) -> &[OwnerRef] {
-        self.owners.as_slice()
+        self.owners.records()
     }
 
     pub fn payload_bytes(&self) -> &[u8] {
-        self.payload.as_slice()
+        self.payload.records()
     }
 
     pub fn name_bytes(&self) -> &[u8] {
-        self.names.as_slice()
+        self.names.records()
     }
 
     pub fn name_records(&self) -> &[GeometryNameRecord] {
-        self.name_index.as_slice()
+        self.name_index.records()
     }
 
     pub fn sidmap_records(&self) -> &[GeometrySidMapRecord] {
-        self.sidmap.as_slice()
+        self.sidmap.records()
     }
 
     pub fn view_tile_records(&self) -> &[GeometryViewTileRecord] {
-        self.view.as_ref().map_or(&[], BinaryTable::as_slice)
+        self.view.records()
+    }
+
+    /// Persisted overview tiles. V2 synthesizes its overview in the database instead.
+    pub fn view_tiles(&self) -> &[GeometryViewTileRecord] {
+        self.view_tile_records()
     }
 
     pub fn delta_records(&self) -> &[GeometryDeltaRecord] {
-        self.delta.as_ref().map_or(&[], BinaryTable::as_slice)
+        self.delta.records()
     }
 
     pub fn layer_metadata(&self) -> &[LayerMetadata] {
@@ -604,8 +519,33 @@ impl GeometrySnapshot {
         &self.grid_metadata
     }
 
+    /// Declared endpoint count, without decoding deferred records.
+    pub fn connectivity_count(&self) -> usize {
+        self.connectivity_metadata.count()
+    }
+
+    pub fn net_count(&self) -> usize {
+        self.net_metadata.len()
+    }
+
+    pub fn bus_count(&self) -> usize {
+        self.bus_metadata.count()
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.group_metadata.count()
+    }
+
+    /// An already observed sidecar failure, without forcing or waiting for decoding.
+    pub fn deferred_metadata_error(&self) -> Option<&str> {
+        self.connectivity_metadata
+            .error()
+            .or_else(|| self.bus_metadata.error())
+            .or_else(|| self.group_metadata.error())
+    }
+
     pub fn connectivity_metadata(&self) -> &[ConnectivityMetadata] {
-        &self.connectivity_metadata
+        self.connectivity_metadata.records()
     }
 
     pub fn net_metadata(&self) -> &[NetMetadata] {
@@ -613,11 +553,11 @@ impl GeometrySnapshot {
     }
 
     pub fn bus_metadata(&self) -> &[BusMetadata] {
-        &self.bus_metadata
+        self.bus_metadata.records()
     }
 
     pub fn group_metadata(&self) -> &[GroupMetadata] {
-        &self.group_metadata
+        self.group_metadata.records()
     }
 
     /// Whether the manifest declares the optional clock-tree extension.
@@ -642,40 +582,36 @@ impl GeometrySnapshot {
 
     pub fn mapped_bytes(&self) -> GeometryMappedBytes {
         GeometryMappedBytes {
-            meta: self.meta.mapped_bytes(),
-            shapes: self.shapes.mapped_bytes(),
-            owners: self.owners.mapped_bytes(),
-            payload: self.payload.mapped_bytes(),
-            names: self.names.mapped_bytes(),
-            name_index: self.name_index.mapped_bytes(),
-            sidmap: self.sidmap.mapped_bytes(),
-            delta: self.delta.as_ref().map_or(0, BinaryTable::mapped_bytes),
-            view: self.view.as_ref().map_or(0, BinaryTable::mapped_bytes),
+            meta: self.meta.mapped_len(),
+            shapes: self.shapes.mapped_len(),
+            owners: self.owners.mapped_len(),
+            payload: self.payload.mapped_len(),
+            names: self.names.mapped_len(),
+            name_index: self.name_index.mapped_len(),
+            sidmap: self.sidmap.mapped_len(),
+            delta: self.delta.mapped_len(),
+            view: self.view.mapped_len(),
+            ..self.instancing.mapped_bytes()
         }
     }
 
-    /// Bytes retained via memory mappings across raw v2 instanced tables.
-    pub fn instanced_mapped_bytes(&self) -> usize {
-        self.instanced
-            .as_ref()
-            .map_or(0, InstancedTables::mapped_bytes)
+    /// Aligned heap storage retained instead of compressed mappings.
+    pub fn decoded_heap_bytes(&self) -> usize {
+        self.meta.decoded_len()
+            + self.shapes.decoded_len()
+            + self.owners.decoded_len()
+            + self.payload.decoded_len()
+            + self.names.decoded_len()
+            + self.name_index.decoded_len()
+            + self.sidmap.decoded_len()
+            + self.delta.decoded_len()
+            + self.view.decoded_len()
+            + self.instancing.decoded_heap_bytes()
     }
 
-    /// Heap bytes retained for hydrated unified vectors and decompressed tables.
-    pub fn owned_bytes(&self) -> usize {
-        self.meta.owned_bytes()
-            + self.shapes.owned_bytes()
-            + self.owners.owned_bytes()
-            + self.payload.owned_bytes()
-            + self.names.owned_bytes()
-            + self.name_index.owned_bytes()
-            + self.sidmap.owned_bytes()
-            + self.delta.as_ref().map_or(0, BinaryTable::owned_bytes)
-            + self.view.as_ref().map_or(0, BinaryTable::owned_bytes)
-            + self
-                .instanced
-                .as_ref()
-                .map_or(0, InstancedTables::owned_bytes)
+    /// Sizes of mapped geometry files, including their headers.
+    pub fn file_sizes(&self) -> GeometryMappedBytes {
+        self.mapped_bytes()
     }
 
     pub fn owner_name(&self, record: &GeometryNameRecord) -> Option<&str> {
@@ -684,6 +620,7 @@ impl GeometrySnapshot {
         std::str::from_utf8(self.name_bytes().get(begin..end)?).ok()
     }
 
+    /// Resolve a one-based name index, with zero denoting an absent name.
     pub fn name_by_id(&self, name_id: NameId) -> Option<&str> {
         if name_id == 0 {
             return None;
@@ -714,6 +651,10 @@ impl GeometrySnapshot {
         {
             anyhow::bail!("geometry.meta.bin counts do not match snapshot files");
         }
+        if self.is_instanced() {
+            self.instancing
+                .validate(&self.manifest, meta.next_shape_id)?;
+        }
         if self.sidmap_records().len() != self.shapes().len() {
             anyhow::bail!("geometry.sidmap.bin count does not match geometry.shapes.bin");
         }
@@ -725,34 +666,37 @@ impl GeometrySnapshot {
 pub fn read_clock_tree(manifest: &GeometryManifest) -> Result<Option<ClockTreeSnapshot>> {
     match clock_tree::load(manifest) {
         ClockTreeRead::Absent => Ok(None),
-        ClockTreeRead::Available(snapshot) => Ok(Some(snapshot)),
+        ClockTreeRead::Available(snapshot) => Ok(Some(*snapshot)),
         ClockTreeRead::Invalid(message) => anyhow::bail!("{message}"),
     }
 }
 
-/// Read and validate clock-tree metadata and sibling file headers without
-/// decompressing or decoding node/edge/timing/string payloads.
+/// Read optional clock-tree metadata without decoding the four sibling tables.
+///
+/// Returns `None` when the extension is absent. Invalid manifests, metadata or
+/// sibling headers produce an error. Use [`read_clock_tree`] to also validate
+/// sibling payloads and references between records.
 pub fn read_clock_tree_summary(manifest: &GeometryManifest) -> Result<Option<ClockTreeMetaRecord>> {
     clock_tree::read_summary(manifest)
 }
 
-/// Read the first live die rectangle using only the flat shape and owner tables.
+/// Read the first live die rectangle using only the shape and owner tables.
 pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_format::Rect32>> {
     use chipgeom_format::{OwnerRef, OwnerType, ShapeRecord, ShapeState};
 
-    let shapes = open_table::<ShapeRecord>(
+    let shapes = Table::<ShapeRecord>::open(
         &manifest.shapes,
-        manifest.schema_version,
         GeometryFileKind::Shapes,
-    )?;
-    let owners = open_table::<OwnerRef>(
-        &manifest.owners,
         manifest.schema_version,
-        GeometryFileKind::Owners,
     )?;
-    let owners = owners.as_slice();
+    let owners = Table::<OwnerRef>::open(
+        &manifest.owners,
+        GeometryFileKind::Owners,
+        manifest.schema_version,
+    )?;
+    let owners = owners.records();
     Ok(shapes
-        .as_slice()
+        .records()
         .iter()
         .find(|shape| {
             shape.state == ShapeState::Alive as u8
@@ -763,8 +707,7 @@ pub fn read_die_bounds(manifest: &GeometryManifest) -> Result<Option<chipgeom_fo
         .map(|shape| shape.bbox))
 }
 
-/// Read only geometry metadata, without opening shape buffers.
-pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+fn manifest_values(path: &Path) -> Result<HashMap<String, String>> {
     use std::io::Read;
 
     const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
@@ -796,29 +739,102 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         );
     }
 
+    Ok(values)
+}
+
+fn path_resolver(path: &Path) -> Result<impl Fn(&str, &str) -> Result<PathBuf> + '_> {
     let base = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let canonical_base = base.canonicalize()?;
-    let safe_path = |key: &str, value: &str| -> Result<PathBuf> {
+    Ok(move |key: &str, value: &str| {
+        let unsafe_path = || GeometryReadError::UnsafePath {
+            key: key.to_owned(),
+            path: value.to_owned(),
+        };
         let relative = Path::new(value);
         if relative.as_os_str().is_empty()
             || !relative
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)))
         {
-            anyhow::bail!("unsafe {key} snapshot path: {value}");
+            return Err(unsafe_path().into());
         }
         let candidate = base.join(relative);
-        if candidate.exists() && !candidate.canonicalize()?.starts_with(&canonical_base) {
-            anyhow::bail!("{key} snapshot path escapes geometry directory: {value}");
+        // Check existing ancestors too: a missing file can be below an escaping symlink.
+        for ancestor in candidate.ancestors().take_while(|p| *p != base) {
+            match ancestor.canonicalize() {
+                Ok(resolved) if !resolved.starts_with(&canonical_base) => {
+                    return Err(unsafe_path().into())
+                }
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
         Ok(candidate)
-    };
+    })
+}
+
+const CLOCK_PATH_KEYS: [&str; 5] = [
+    "clock_tree_meta",
+    "clock_tree_nodes",
+    "clock_tree_edges",
+    "clock_tree_timing",
+    "clock_tree_strings",
+];
+
+/// Validate declared sidecar paths without requiring a schema or opening any tables.
+/// Unlike `read_manifest`, this also rejects unsafe optional clock-tree sidecars.
+pub fn validate_manifest_paths_only(path: &Path) -> Result<()> {
+    let values = manifest_values(path)?;
+    let safe_path = path_resolver(path)?;
+    for (key, value) in &values {
+        if matches!(
+            key.as_str(),
+            "meta"
+                | "shapes"
+                | "owners"
+                | "payload"
+                | "names"
+                | "name_index"
+                | "sidmap"
+                | "delta"
+                | "view"
+                | "masters_geom"
+                | "masters_rects"
+                | "vias_geom"
+                | "vias_rects"
+                | "instances"
+                | "via_instances"
+                | "wires"
+                | "layers"
+                | "sites"
+                | "masters"
+                | "vias"
+                | "grids"
+                | "connectivity"
+                | "nets"
+                | "buses"
+                | "groups"
+                | "drc"
+        ) || key.starts_with("display.")
+            || (CLOCK_PATH_KEYS.contains(&key.as_str()) && !value.is_empty())
+        {
+            safe_path(key, value)?;
+        }
+    }
+    Ok(())
+}
+
+/// Read only geometry metadata, without opening shape buffers.
+pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
+    let values = manifest_values(path)?;
+    let safe_path = path_resolver(path)?;
     let drc = values
         .get("drc")
-        .map(|value| safe_path("DRC", value))
+        .map(|value| safe_path("drc", value))
         .transpose()?;
     let mut display_keys: Vec<_> = values
         .keys()
@@ -835,7 +851,37 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
             .map(String::as_str)
             .ok_or_else(|| GeometryReadError::MissingManifestKey(key).into())
     };
-    let parse_u64 = |key: &'static str| -> Result<u64> { Ok(required(key)?.parse()?) };
+    let schema_version = required("schema_version")?
+        .parse::<u32>()
+        .context("invalid schema_version")?;
+    let view = match schema_version {
+        GEOMETRY_SCHEMA_VERSION => Some(safe_path("view", required("view")?)?),
+        GEOMETRY_SCHEMA_VERSION_V2 => {
+            anyhow::ensure!(
+                !values.contains_key("view"),
+                "v{schema_version} geometry manifest must not declare view"
+            );
+            None
+        }
+        _ => anyhow::bail!("unsupported geometry schema_version: {schema_version}"),
+    };
+    let instanced = schema_version == GEOMETRY_SCHEMA_VERSION_V2;
+    let instanced_path = |key| {
+        instanced
+            .then(|| safe_path(key, required(key)?))
+            .transpose()
+    };
+    let grids = if instanced {
+        Some(required("grids")?)
+    } else {
+        values.get("grids").map(String::as_str)
+    };
+    let parse_u64 = |key: &'static str| -> Result<u64> {
+        required(key)?
+            .parse()
+            .with_context(|| format!("invalid {key}"))
+    };
+    let instanced_count = |key| instanced.then(|| parse_u64(key)).transpose();
     let optional_string = |key: &'static str| -> Option<String> {
         values
             .get(key)
@@ -863,13 +909,8 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
     };
 
     let mut clock_tree_error = None;
-    let clock_keys = [
-        "clock_tree_meta",
-        "clock_tree_nodes",
-        "clock_tree_edges",
-        "clock_tree_timing",
-        "clock_tree_strings",
-    ];
+    let mut clock_tree_unsafe_path = None;
+    let clock_keys = CLOCK_PATH_KEYS;
     let present_clock_keys = clock_keys
         .iter()
         .filter(|key| values.get(**key).is_some_and(|value| !value.is_empty()))
@@ -882,6 +923,9 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         match safe_path(key, value) {
             Ok(path) => Some(path),
             Err(error) => {
+                if let Some(GeometryReadError::UnsafePath { key, path }) = error.downcast_ref() {
+                    clock_tree_unsafe_path.get_or_insert_with(|| (key.clone(), path.clone()));
+                }
                 clock_tree_error = Some(error.to_string());
                 None
             }
@@ -909,87 +953,9 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         clock_tree_error = Some("clock-tree manifest extension is incomplete".to_string());
     }
 
-    let schema_version: u32 = required("schema_version")?.parse()?;
-    anyhow::ensure!(
-        supported_geometry_schema(schema_version),
-        "unsupported geometry schema_version {schema_version}"
-    );
-    let active_epoch = optional_u64("active_epoch")?;
-
-    let optional_path = |key: &'static str| -> Result<Option<PathBuf>> {
-        values
-            .get(key)
-            .map(|value| safe_path(key, value))
-            .transpose()
-    };
-    let required_path = |key: &'static str| -> Result<PathBuf> { safe_path(key, required(key)?) };
-
-    let (
-        delta,
-        view,
-        instanced,
-        layers,
-        sites,
-        masters,
-        vias,
-        grids,
-        connectivity,
-        nets,
-        buses,
-        groups,
-    ) = if schema_version == GEOMETRY_SCHEMA_VERSION_V2 {
-        if values.contains_key("view") {
-            anyhow::bail!("schema_version 2 manifest must not contain key view");
-        }
-        let instanced = InstancedManifest {
-            wire_count: parse_u64("wire_count")?,
-            instance_count: parse_u64("instance_count")?,
-            via_instance_count: parse_u64("via_instance_count")?,
-            master_geom_count: parse_u64("master_geom_count")?,
-            via_geom_count: parse_u64("via_geom_count")?,
-            wires: required_path("wires")?,
-            masters_geom: required_path("masters_geom")?,
-            masters_rects: required_path("masters_rects")?,
-            vias_geom: required_path("vias_geom")?,
-            vias_rects: required_path("vias_rects")?,
-            instances: required_path("instances")?,
-            via_instances: required_path("via_instances")?,
-        };
-        (
-            Some(required_path("delta")?),
-            None,
-            Some(instanced),
-            Some(required_path("layers")?),
-            Some(required_path("sites")?),
-            Some(required_path("masters")?),
-            Some(required_path("vias")?),
-            Some(required_path("grids")?),
-            Some(required_path("connectivity")?),
-            Some(required_path("nets")?),
-            Some(required_path("buses")?),
-            Some(required_path("groups")?),
-        )
-    } else {
-        (
-            optional_path("delta")?,
-            Some(required_path("view")?),
-            None,
-            optional_path("layers")?,
-            optional_path("sites")?,
-            optional_path("masters")?,
-            optional_path("vias")?,
-            optional_path("grids")?,
-            optional_path("connectivity")?,
-            optional_path("nets")?,
-            optional_path("buses")?,
-            optional_path("groups")?,
-        )
-    };
-
     Ok(GeometryManifest {
         path: path.to_path_buf(),
         schema_version,
-        active_epoch,
         design_name: optional_string("design_name"),
         display,
         design_version: optional_string("design_version"),
@@ -997,30 +963,68 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         manufacture_grid: optional_i32("manufacture_grid")?,
         shape_count: parse_u64("shape_count")?,
         owner_count: parse_u64("owner_count")?,
+        instance_count: instanced_count("instance_count")?,
+        via_instance_count: instanced_count("via_instance_count")?,
+        master_geom_count: instanced_count("master_geom_count")?,
+        via_geom_count: instanced_count("via_geom_count")?,
+        wire_count: instanced_count("wire_count")?,
         payload_size: parse_u64("payload_size")?,
         dirty_lod_tile_count: optional_u64("dirty_lod_tile_count")?,
         dirty_lod_rebuild_candidate_count: optional_u64("dirty_lod_rebuild_candidate_count")?,
         written_side_file_count: optional_u64("written_side_file_count")?,
         reused_side_file_count: optional_u64("reused_side_file_count")?,
-        meta: required_path("meta")?,
-        shapes: required_path("shapes")?,
-        owners: required_path("owners")?,
-        payload: required_path("payload")?,
-        names: required_path("names")?,
-        name_index: required_path("name_index")?,
-        sidmap: required_path("sidmap")?,
-        delta,
+        meta: safe_path("meta", required("meta")?)?,
+        shapes: safe_path("shapes", required("shapes")?)?,
+        owners: safe_path("owners", required("owners")?)?,
+        payload: safe_path("payload", required("payload")?)?,
+        names: safe_path("names", required("names")?)?,
+        name_index: safe_path("name_index", required("name_index")?)?,
+        sidmap: safe_path("sidmap", required("sidmap")?)?,
+        delta: values
+            .get("delta")
+            .map(|value| safe_path("delta", value))
+            .transpose()?,
         view,
-        instanced,
-        layers,
-        sites,
-        masters,
-        vias,
-        grids,
-        connectivity,
-        nets,
-        buses,
-        groups,
+        masters_geom: instanced_path("masters_geom")?,
+        masters_rects: instanced_path("masters_rects")?,
+        vias_geom: instanced_path("vias_geom")?,
+        vias_rects: instanced_path("vias_rects")?,
+        instances: instanced_path("instances")?,
+        via_instances: instanced_path("via_instances")?,
+        wires: instanced_path("wires")?,
+        layers: values
+            .get("layers")
+            .map(|value| safe_path("layers", value))
+            .transpose()?,
+        sites: values
+            .get("sites")
+            .map(|value| safe_path("sites", value))
+            .transpose()?,
+        masters: values
+            .get("masters")
+            .map(|value| safe_path("masters", value))
+            .transpose()?,
+        vias: values
+            .get("vias")
+            .map(|value| safe_path("vias", value))
+            .transpose()?,
+        grids: grids.map(|value| safe_path("grids", value)).transpose()?,
+        connectivity: values
+            .get("connectivity")
+            .map(|value| safe_path("connectivity", value))
+            .transpose()?,
+        nets: values
+            .get("nets")
+            .map(|value| safe_path("nets", value))
+            .transpose()?,
+        buses: values
+            .get("buses")
+            .map(|value| safe_path("buses", value))
+            .transpose()?,
+        groups: values
+            .get("groups")
+            .map(|value| safe_path("groups", value))
+            .transpose()?,
         drc,
         clock_tree_schema_version,
         clock_tree_meta,
@@ -1029,6 +1033,7 @@ pub fn read_manifest(path: &Path) -> Result<GeometryManifest> {
         clock_tree_timing,
         clock_tree_strings,
         clock_tree_error,
+        clock_tree_unsafe_path,
     })
 }
 
@@ -1365,21 +1370,12 @@ fn read_grid_metadata(path: Option<&Path>) -> Result<Vec<GridMetadata>> {
 /// is validated here, so callers can decode with `str::from_utf8`
 /// infallibly while the returned mapping is alive.
 fn map_sidecar_text(path: &Path) -> Result<Mmap> {
-    let file = File::open(path).with_context(|| format!("failed to read {}", path.display()))?;
-    let mapped = unsafe { Mmap::map(&file) }
-        .with_context(|| format!("failed to read {}", path.display()))?;
+    let mapped = map_snapshot_file(path)?;
     std::str::from_utf8(&mapped).with_context(|| format!("failed to read {}", path.display()))?;
     Ok(mapped)
 }
 
-fn read_connectivity_metadata(path: Option<&Path>) -> Result<Vec<ConnectivityMetadata>> {
-    let Some(path) = path else {
-        return Ok(Vec::new());
-    };
-    if path.extension().is_some_and(|e| e == "gdisplay") {
-        return display::read_records(path, "connectivity");
-    }
-
+fn read_connectivity_text(path: &Path) -> Result<Vec<ConnectivityMetadata>> {
     let mapped = map_sidecar_text(path)?;
     let content = std::str::from_utf8(&mapped).expect("sidecar text validated by map_sidecar_text");
     parse_sidecar_lines(content, &|line, line_index| {
@@ -1417,7 +1413,7 @@ fn read_net_metadata(path: Option<&Path>) -> Result<Vec<NetMetadata>> {
         return Ok(Vec::new());
     };
     if path.extension().is_some_and(|e| e == "gdisplay") {
-        return display::read_records(path, "net");
+        return display::DisplayAsset::open_table(path, "net")?.into_records();
     }
 
     let mapped = map_sidecar_text(path)?;
@@ -1445,14 +1441,7 @@ fn read_net_metadata(path: Option<&Path>) -> Result<Vec<NetMetadata>> {
     })
 }
 
-fn read_bus_metadata(path: Option<&Path>) -> Result<Vec<BusMetadata>> {
-    let Some(path) = path else {
-        return Ok(Vec::new());
-    };
-    if path.extension().is_some_and(|e| e == "gdisplay") {
-        return display::read_records(path, "bus");
-    }
-
+fn read_bus_text(path: &Path) -> Result<Vec<BusMetadata>> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     let mut buses = Vec::new();
@@ -1490,14 +1479,7 @@ fn read_bus_metadata(path: Option<&Path>) -> Result<Vec<BusMetadata>> {
     Ok(buses)
 }
 
-fn read_group_metadata(path: Option<&Path>) -> Result<Vec<GroupMetadata>> {
-    let Some(path) = path else {
-        return Ok(Vec::new());
-    };
-    if path.extension().is_some_and(|e| e == "gdisplay") {
-        return display::read_records(path, "group");
-    }
-
+fn read_group_text(path: &Path) -> Result<Vec<GroupMetadata>> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     let mut groups = Vec::new();
@@ -1577,6 +1559,14 @@ fn parse_metadata_bool(value: &str, field: &str, line_index: usize) -> Result<bo
     }
 }
 
+fn map_snapshot_file(path: &Path) -> Result<Mmap> {
+    let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
+    // SAFETY: Published snapshot files are immutable for the mapping lifetime;
+    // new epochs replace paths rather than modifying the mapped files in place.
+    unsafe { MmapOptions::new().map(&file) }
+        .with_context(|| format!("failed to mmap {}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1606,7 +1596,7 @@ mod tests {
             bytes.resize(bytes.len() + size.min(4) as usize, 0);
             std::fs::write(&path, bytes).unwrap();
             assert!(
-                open_table::<u32>(&path, GEOMETRY_SCHEMA_VERSION, GeometryFileKind::Shapes)
+                Table::<u32>::open(&path, GeometryFileKind::Shapes, GEOMETRY_SCHEMA_VERSION)
                     .is_err()
             );
         }
@@ -1636,6 +1626,53 @@ mod tests {
         }
         let name = Path::new(manifest.path().file_name().unwrap());
         assert!(read_manifest(name).unwrap().meta.is_file());
+    }
+
+    #[test]
+    fn unsafe_paths_precede_missing_schema_and_survive_clock_version_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_clock_tree_fixture(dir.path());
+        let base = std::fs::read_to_string(&path).unwrap();
+        let invalid = base
+            .replace("geometry.clock_tree.meta.bin", "../outside")
+            .replace(
+                "clock_tree_schema_version=1",
+                "clock_tree_schema_version=invalid",
+            );
+        std::fs::write(&path, invalid).unwrap();
+        let manifest = read_manifest(&path).unwrap();
+        assert_eq!(
+            manifest.clock_tree_unsafe_path,
+            Some(("clock_tree_meta".into(), "../outside".into()))
+        );
+        assert!(manifest.clock_tree_error.is_some());
+        assert!(manifest.clock_tree_meta.is_none());
+        for key in ["shapes", "clock_tree_nodes", "wires", "display.nets"] {
+            std::fs::write(&path, format!("{key}=../outside\n")).unwrap();
+            let error = validate_manifest_paths_only(&path).unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(GeometryReadError::UnsafePath { key: k, path }) if k == key && path == "../outside")
+            );
+        }
+        std::fs::write(&path, "shapes=missing.bin\n").unwrap();
+        validate_manifest_paths_only(&path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn escaped_symlink_is_a_structured_path_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let path = dir.path().join("geometry.manifest");
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+        std::fs::write(&path, "drc=link/drc.json").unwrap();
+        for _ in 0..2 {
+            let error = read_manifest(&path).unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(GeometryReadError::UnsafePath { key, path }) if key == "drc" && path == "link/drc.json")
+            );
+            std::fs::write(outside.path().join("drc.json"), "{}").unwrap();
+        }
     }
 
     #[test]
@@ -1684,6 +1721,7 @@ mod tests {
             sidmap: 70,
             delta: 80,
             view: 90,
+            ..Default::default()
         };
 
         assert_eq!(mapped.total(), 450);
@@ -1820,6 +1858,15 @@ mod tests {
 
         let snapshot = GeometrySnapshot::open(snapshot_dir.join("geometry.manifest")).unwrap();
 
+        assert_eq!(snapshot.schema_version(), GEOMETRY_SCHEMA_VERSION);
+        assert!(!snapshot.is_v2());
+        assert!(!snapshot.is_instanced());
+        assert!(snapshot.master_geometries().is_empty());
+        assert!(snapshot.master_rects().is_empty());
+        assert!(snapshot.via_geometries().is_empty());
+        assert!(snapshot.via_rects().is_empty());
+        assert!(snapshot.instances().is_empty());
+        assert!(snapshot.via_instances().is_empty());
         assert!(snapshot.delta_records().is_empty());
         assert!(snapshot.site_metadata().is_empty());
         assert!(snapshot.master_metadata().is_empty());

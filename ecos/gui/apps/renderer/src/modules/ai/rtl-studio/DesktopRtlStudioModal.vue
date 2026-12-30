@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ui } from '@/i18n/messages'
 
+import DraftVerification from './DraftVerification.vue'
+import ProjectDraftChanges from './ProjectDraftChanges.vue'
 import PpaPreflight from '../PpaPreflight.vue'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { AiRtlDraftPreview } from '@ecos/ai-ui'
@@ -13,6 +15,8 @@ import {
 } from '@ecos/ai-core/rtl-studio'
 import type {
   DesktopRtlStudioDraft,
+  DesktopRtlStudioPreviewDraftResult,
+  DesktopRtlStudioProjectContextResult,
   DesktopRtlStudioGenerateRequest,
   DesktopRtlStudioSimulateRequest,
   DesktopRtlTemplate,
@@ -53,6 +57,66 @@ const frequency = ref(100)
 const edited = ref(false)
 const simulated = ref(false)
 const saved = ref(false)
+const synced = ref(false)
+const context = shallowRef<DesktopRtlStudioProjectContextResult>()
+const targets = ref<string[]>([])
+const preview = shallowRef<DesktopRtlStudioPreviewDraftResult>()
+const confirmed = ref(false)
+const sync = ref(true)
+const overwriteCount = computed(
+  () => preview.value?.filePreviews.filter((f) => f.status === 'overwrite').length ?? 0,
+)
+const ready = computed(
+  () =>
+    draft.value?.readyToApply !== false &&
+    report.value?.structure.state === 'pass' &&
+    report.value.mpc66Check?.passed !== false,
+)
+const blocked = computed(
+  () =>
+    !ready.value ||
+    (!!props.projectRoot &&
+      (!preview.value || (!!overwriteCount.value && !confirmed.value))),
+)
+// The shared preview has a single busy prop for the editor and all actions.
+// Disable only its apply button while review is pending. apply() also enforces the gate.
+function vApplyGate(el: HTMLElement, { value }: { value: boolean }) {
+  const button = el.querySelector<HTMLButtonElement>('footer button.primary')
+  if (button) button.disabled = value
+}
+function syncConfig(d: DesktopRtlStudioDraft) {
+  return {
+    syncEccToml: sync.value,
+    topModule: d.topModule,
+    testbenchPath: d.testbench.path,
+    clockPort: noClock.value ? null : clock.value || null,
+    noClock: noClock.value,
+  }
+}
+async function refreshPreview(d: DesktopRtlStudioDraft) {
+  confirmed.value = false
+  preview.value = undefined
+  if (!props.projectRoot) return
+  if (d.filePreviews && (d.eccTomlPreview || !context.value?.hasEccToml)) {
+    preview.value = { filePreviews: d.filePreviews, eccTomlPreview: d.eccTomlPreview }
+    return
+  }
+  const refreshed = await aiWorkspaceApi.previewDraft?.({
+    projectRoot: props.projectRoot,
+    files: [...d.files, d.testbench],
+    testbenchPath: d.testbench.path,
+    syncProjectConfig: syncConfig(d),
+  })
+  if (draft.value?.files === d.files) preview.value = refreshed
+}
+function accept(d: DesktopRtlStudioDraft) {
+  draft.value = d
+  edited.value = false
+  simulated.value = true
+  clock.value = report.value?.structure.clockPort ?? ''
+  noClock.value = report.value?.structure.noClockRecommended ?? false
+  return refreshPreview(d)
+}
 
 function choosePreset(item: (typeof RTL_STUDIO_PRESETS)[number]) {
   if (offline.value && !hasTemplate(item.id)) {
@@ -77,6 +141,20 @@ watch(offline, (value) => {
   if (value) select(hasTemplate(preset.value.id) ? preset.value : RTL_STUDIO_PRESETS[0])
 })
 onMounted(async () => {
+  if (props.projectRoot) {
+    try {
+      context.value = await aiWorkspaceApi.loadProjectRtlContext?.({
+        projectRoot: props.projectRoot,
+      })
+      if (props.initialPrompt && context.value)
+        targets.value = context.value.files
+          .filter((f) => !f.testbench)
+          .slice(0, 6)
+          .map((f) => f.path)
+    } catch (e) {
+      error.value = e instanceof Error ? e.message : String(e)
+    }
+  }
   if (props.example) {
     select(preset.value)
     await generate()
@@ -114,7 +192,23 @@ function edit(change: DesktopRtlFile) {
   const d = draft.value
   if (!d) return
   const replace = (f: DesktopRtlFile) => (f.path === change.path ? change : f)
-  draft.value = { ...d, files: d.files.map(replace), testbench: replace(d.testbench) }
+  draft.value = {
+    ...d,
+    files: d.files.map(replace),
+    testbench: replace(d.testbench),
+    filePreviews: undefined,
+    eccTomlPreview: undefined,
+    verificationPassed: false,
+  }
+  if (props.projectRoot) {
+    clock.value = report.value?.structure.clockPort ?? ''
+    noClock.value = report.value?.structure.noClockRecommended ?? false
+    const current = draft.value
+    void refreshPreview(current).catch((e) => {
+      if (draft.value?.files === current.files)
+        error.value = e instanceof Error ? e.message : String(e)
+    })
+  }
   edited.value = true
   simulated.value = false
 }
@@ -127,7 +221,8 @@ function generate(instruction?: string) {
     > = {
       clockMode: clockMode.value,
       targetContract: contract.value,
-      mode: instruction ? 'refine' : 'generate',
+      mode:
+        instruction || (!offline.value && targets.value.length) ? 'refine' : 'generate',
       ...(instruction && current ? { draft: contents(current) } : {}),
     }
     const id = preset.value.id
@@ -141,35 +236,30 @@ function generate(instruction?: string) {
     }
     const result = await aiWorkspaceApi.generateDraft({
       ...request,
+      ...(props.projectRoot && {
+        projectRoot: props.projectRoot,
+        targetFiles: offline.value ? [] : [...targets.value],
+      }),
       ppaPreflight: ppaPreflight.value,
       targetFrequencyMhz: frequency.value || undefined,
     })
     draftContract.value = contract.value
-    draft.value = result
-    edited.value = false
-    simulated.value = true
-    clock.value = report.value?.structure.clockPort ?? ''
-    noClock.value = report.value?.structure.noClockRecommended ?? false
+    await accept(result)
     if (!instruction) suggestName(result.topModule)
   })
 }
 const diagnostics = computed(() => {
-  const result = draft.value?.simulation
-  if (!result?.simulatorAvailable || !simulated.value) return null
-  return {
-    ...(result.diagnostics ??
-      classifySimulationOutput(
-        {
-          compiled: true,
-          stdout: result.output,
-        },
-        { passed: result.passed },
-      )),
-    summary: result.summary,
-    xzSignals: [],
-    signals: [],
-    tailEvents: [],
-  }
+  const sim = draft.value?.simulation
+  return simulated.value && sim?.simulatorAvailable ? (sim.diagnostics ?? null) : null
+})
+// Legacy runs can supply a text log without a structured waveform.
+const legacyChecks = computed(() => {
+  const sim = draft.value?.simulation
+  if (!simulated.value || !sim?.simulatorAvailable || diagnostics.value) return []
+  return classifySimulationOutput(
+    { compiled: true, stdout: sim.output },
+    { passed: sim.passed },
+  ).failedChecks
 })
 function generateOfflineCheck() {
   return perform(async () => {
@@ -177,6 +267,7 @@ function generateOfflineCheck() {
     if (!d) return
     const checked = await aiWorkspaceApi.generateDraft({
       mode: 'refine',
+      projectRoot: props.projectRoot,
       ppaPreflight: ppaPreflight.value,
       targetFrequencyMhz: frequency.value || undefined,
       source: 'offline-template',
@@ -184,9 +275,7 @@ function generateOfflineCheck() {
       clockMode: 'auto',
       draft: contents(d),
     })
-    draft.value = { ...checked, source: d.source }
-    edited.value = false
-    simulated.value = true
+    await accept({ ...checked, source: d.source })
   })
 }
 function simulate() {
@@ -194,7 +283,7 @@ function simulate() {
     const d = draft.value
     if (!d) return
     const simulation = await aiWorkspaceApi.simulateDraft(contents(d))
-    draft.value = { ...d, simulation }
+    draft.value = { ...d, simulation, verificationPassed: undefined }
     simulated.value = true
   })
 }
@@ -203,14 +292,29 @@ function apply(current = false, autopilot = false) {
     const d = draft.value
     if (!d) return
     if (created.value) return open(created.value, autopilot)
-    if (
-      report.value?.structure.state !== 'pass' ||
-      report.value.mpc66Check?.passed === false
-    )
-      throw Error(ui('请先修复顶层模块或 MPC66 接口'))
+    if (!ready.value) throw Error(ui('请先修复顶层模块或 MPC66 接口'))
     const all = [...d.files, d.testbench]
     if (current && props.projectRoot) {
-      await aiWorkspaceApi.applyDraft({ projectRoot: props.projectRoot, files: all })
+      if (blocked.value || !preview.value) return
+      const reviewed = preview.value
+      const files = all.map((f) => {
+        const entry = reviewed.filePreviews.find((p) => p.path === f.path)
+        if (!entry) throw Error(ui('请重新预览文件变更'))
+        return entry.baseSha256 ? { ...f, expectedBaseSha256: entry.baseSha256 } : f
+      })
+      const result = await aiWorkspaceApi.applyDraft({
+        projectRoot: props.projectRoot,
+        files,
+        ...(reviewed.eccTomlPreview?.exists && {
+          syncProjectConfig: {
+            ...syncConfig(d),
+            expectedEccTomlSha256: reviewed.eccTomlPreview.eccTomlSha256 ?? undefined,
+            expectedManifestSha256: reviewed.eccTomlPreview.manifestSha256 ?? undefined,
+            expectedFilelistSha256s: reviewed.eccTomlPreview.filelistSha256s,
+          },
+        }),
+      })
+      synced.value = !!result.eccTomlSynced
       saved.value = true
       return
     }
@@ -248,8 +352,12 @@ function apply(current = false, autopilot = false) {
   >
     <template v-if="saved">
       <p role="status">
-        {{ ui('已写入当前项目目录，请在项目管理源码页确认设计 RTL 配置（')
-        }}{{ projectRoot }}）。
+        {{
+          synced
+            ? ui('已安全写入当前项目并同步 ecc.toml')
+            : ui('已写入当前项目目录，请在项目管理源码页确认设计 RTL 配置')
+        }}
+        · <code data-user-content>{{ projectRoot }}</code>
       </p>
       <button class="ai-btn primary" @click="emit('close')">{{ ui('完成') }}</button>
     </template>
@@ -305,6 +413,31 @@ function apply(current = false, autopilot = false) {
           }}{{ offline && !hasTemplate(item.id) ? ' ' + ui('· 打开模型设置') : '' }}
         </button>
       </div>
+      <section v-if="context" class="project-context">
+        <strong>{{ ui('当前项目 RTL') }}</strong> ·
+        <code data-user-content>{{ context.topModule || '—' }}</code>
+        <template v-if="!offline && context.files.length">
+          <p class="ai-note">
+            {{
+              ui(
+                '选择要修改的文件（最多 6 个）。所选源码会发送给当前模型，留空则生成独立模块。',
+              )
+            }}
+          </p>
+          <div class="ai-row targets">
+            <label v-for="file in context.files" :key="file.path" class="ai-choice">
+              <input
+                type="checkbox"
+                name="targetFiles"
+                v-model="targets"
+                :value="file.path"
+                :disabled="busy || (targets.length >= 6 && !targets.includes(file.path))"
+              />
+              <code data-user-content>{{ file.path }}</code>
+            </label>
+          </div>
+        </template>
+      </section>
       <textarea
         v-if="!offline"
         v-model="prompt"
@@ -361,7 +494,7 @@ function apply(current = false, autopilot = false) {
           <span class="ai-note">{{
             draft.simulation.simulatorAvailable
               ? ui('iverilog / vvp · 隔离仿真')
-              : ui('本机未安装 iverilog / vvp · 未验证')
+              : draft.simulation.summary || ui('本机未安装 iverilog / vvp · 未验证')
           }}</span>
           <button
             v-if="edited || ppaPreflight"
@@ -375,6 +508,12 @@ function apply(current = false, autopilot = false) {
             ui('继续优化代码会向当前模型发送草稿和修改要求。')
           }}</span>
         </div>
+        <DraftVerification
+          :draft="draft"
+          :ready="ready"
+          :edited="edited"
+          :diagnostics="diagnostics"
+        />
         <details v-if="report?.designability.findings.length" class="ai-note">
           <summary>
             {{ ui('词法体检发现') }} {{ report.designability.findings.length }}
@@ -440,10 +579,19 @@ function apply(current = false, autopilot = false) {
           </div>
         </template>
         <p v-else class="ai-note">
-          {{ ui('目标项目：') }}{{ projectRoot }}
-          {{ ui('· 仅新增文件，不覆盖已有文件') }}
+          {{ ui('目标项目：') }} <code data-user-content>{{ projectRoot }}</code>
         </p>
+        <ProjectDraftChanges
+          v-if="projectRoot && preview"
+          :preview="preview"
+          :busy="busy"
+          :overwrite-count="overwriteCount"
+          v-model:confirmed="confirmed"
+          v-model:sync="sync"
+        />
+        <code v-for="line in legacyChecks" :key="line" data-user-content>{{ line }}</code>
         <AiRtlDraftPreview
+          v-apply-gate="busy || blocked"
           :files="files"
           :top-module="draft.topModule"
           :clock-port="clock"
@@ -469,7 +617,7 @@ function apply(current = false, autopilot = false) {
         <button
           v-if="!projectRoot"
           class="ai-btn"
-          :disabled="busy"
+          :disabled="busy || blocked"
           @click="apply(false, true)"
         >
           {{ ui('交给 AI 托管全自动流片') }}
@@ -478,3 +626,17 @@ function apply(current = false, autopilot = false) {
     </template>
   </DesktopAiDialog>
 </template>
+
+<style scoped>
+.targets {
+  max-height: 144px;
+  overflow: auto;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.project-context {
+  background: var(--bg-primary);
+  padding: 10px;
+  border-radius: 6px;
+}
+</style>

@@ -57,8 +57,6 @@ struct Args {
     nearest: bool,
     #[arg(long, default_value_t = 100)]
     iterations: usize,
-    #[arg(long)]
-    clock_tree: bool,
 }
 
 fn main() -> Result<()> {
@@ -131,12 +129,6 @@ fn main() -> Result<()> {
         print_open_timings(timings);
     }
     println!("schema_version={}", db.snapshot().manifest().schema_version);
-    print_instanced_summary_text(&db);
-    if db.snapshot().manifest().schema_version == chipgeom_format::GEOMETRY_SCHEMA_VERSION_V2
-        || args.clock_tree
-    {
-        print_clock_tree_summary_text(&db);
-    }
     if let Some(name) = db.snapshot().manifest().design_name.as_deref() {
         println!("design.name={name}");
     }
@@ -182,7 +174,7 @@ fn main() -> Result<()> {
     if let Some(bbox) = stats.bbox {
         println!("bbox={} {} {} {}", bbox.lx, bbox.ly, bbox.hx, bbox.hy);
     }
-    for (owner_type, count) in stats.owner_type_counts {
+    for (&owner_type, count) in &stats.owner_type_counts {
         println!(
             "owner_type.{}={}",
             ChipViewDb::owner_type_label(owner_type),
@@ -425,17 +417,7 @@ fn main() -> Result<()> {
                 shape_ids.len()
             );
         } else {
-            let mut count = 0usize;
-            let mut first_shape = None;
-            for shape in db.snapshot().shapes() {
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
-                if ChipViewDb::owner_type_label(owner.owner_type) == owner_type {
-                    count += 1;
-                    first_shape.get_or_insert(shape.id);
-                }
-            }
+            let (count, first_shape) = query_owner_type(&db, &stats, &owner_type);
             println!("owner_type_query.{}={}", owner_type, count);
             if let Some(shape_id) = first_shape {
                 println!(
@@ -446,7 +428,7 @@ fn main() -> Result<()> {
         }
     }
     if let Some(shape_id) = args.shape_id {
-        if let Some(shape) = db.find_shape(shape_id) {
+        if let Some((shape, owner)) = query_shape(&db, shape_id) {
             println!("shape.{}.version={}", shape_id, shape.version);
             println!("shape.{}.layer={}", shape_id, shape.layer_id);
             println!("shape.{}.kind={}", shape_id, shape_kind_label(shape.kind));
@@ -459,7 +441,7 @@ fn main() -> Result<()> {
                 "shape.{}.bbox={} {} {} {}",
                 shape_id, shape.bbox.lx, shape.bbox.ly, shape.bbox.hx, shape.bbox.hy
             );
-            if let Some(owner) = db.owner_for_shape(shape) {
+            if let Some(owner) = owner.as_ref() {
                 println!(
                     "shape.{}.owner={} {} {} {} {} {}",
                     shape_id,
@@ -475,7 +457,7 @@ fn main() -> Result<()> {
                     print_owner_local_info_text(shape_id, local_name);
                 }
             }
-            print_shape_geometry_text(shape_id, db.shape_geometry(shape));
+            print_shape_geometry_text(shape_id, db.shape_geometry(&shape));
         } else {
             println!("shape.{}.missing=true", shape_id);
         }
@@ -613,6 +595,61 @@ impl NameQueryKind {
             Self::Group => db.query_group_name(name),
         }
     }
+}
+
+fn query_shape(db: &ChipViewDb, id: ShapeId) -> Option<(ShapeRecord, Option<OwnerRef>)> {
+    if let Some(detail) = db.shape_detail(id) {
+        return Some((detail.shape, Some(detail.owner)));
+    }
+    // Legacy geometry-only snapshots can omit the owner table.
+    db.find_shape(id).map(|shape| (*shape, None))
+}
+
+fn query_owner_type(
+    db: &ChipViewDb,
+    stats: &SnapshotStats,
+    label: &str,
+) -> (usize, Option<ShapeId>) {
+    let Some(kind) = owner_type_from_label(label) else {
+        return (0, None);
+    };
+    let Some(&count) = stats.owner_type_counts.get(&(kind as u8)) else {
+        return (0, None);
+    };
+    let snapshot = db.snapshot();
+    let first = snapshot
+        .shapes()
+        .iter()
+        .find(|s| {
+            s.state == ShapeState::Alive as u8
+                && db
+                    .owner_for_shape(s)
+                    .is_some_and(|owner| owner.owner_type == kind as u8)
+        })
+        .map(|s| s.id)
+        .or_else(|| match kind {
+            // Don't expand all cell interiors to find the first via or grid.
+            OwnerType::NetWireSegment | OwnerType::SpecialWireSegment => snapshot
+                .wires()
+                .iter()
+                .position(|w| w.owner_type() == kind)
+                .map(|i| snapshot.wire_base_shape_id() + i as u64),
+            OwnerType::Via => snapshot
+                .via_instances()
+                .iter()
+                .position(|v| snapshot.via_geometries()[v.via_master_id as usize].rect_count != 0)
+                .map(|i| snapshot.via_base_shape_id() + i as u64),
+            OwnerType::InstanceBBox
+            | OwnerType::InstanceHalo
+            | OwnerType::InstancePinPortShape
+            | OwnerType::Obs => db
+                .instanced_refs()
+                .filter_map(|r| db.resolve_primitive(r))
+                .find(|p| p.owner_type == kind)
+                .map(|p| p.shape_id),
+            _ => None, // Synthesized grid lines have no physical shape ID.
+        });
+    (count, first)
 }
 
 fn query_layer(db: &ChipViewDb, layer_id: u16, bbox: Rect32) -> LayerQueryReport {
@@ -909,7 +946,24 @@ fn open_timings_json(timings: &OpenTimings) -> Value {
     })
 }
 
+// Even an empty v2 table has a mapped header. Omit absent tables to preserve v1 output.
+fn instancing_sizes(stats: &ChipViewMemoryStats) -> impl Iterator<Item = (&'static str, usize)> {
+    let sizes = &stats.mapped_bytes;
+    [
+        ("masters_geom", sizes.masters_geom),
+        ("masters_rects", sizes.masters_rects),
+        ("vias_geom", sizes.vias_geom),
+        ("vias_rects", sizes.vias_rects),
+        ("instances", sizes.instances),
+        ("via_instances", sizes.via_instances),
+        ("wires", sizes.wires),
+    ]
+    .into_iter()
+    .filter(|(_, size)| *size != 0)
+}
+
 fn print_memory_stats(stats: &ChipViewMemoryStats) {
+    println!("decoded_heap_bytes={}", stats.decoded_heap_bytes);
     println!("mmap_bytes.total={}", stats.mapped_bytes.total());
     println!("mmap_bytes.meta={}", stats.mapped_bytes.meta);
     println!("mmap_bytes.shapes={}", stats.mapped_bytes.shapes);
@@ -920,6 +974,9 @@ fn print_memory_stats(stats: &ChipViewMemoryStats) {
     println!("mmap_bytes.sidmap={}", stats.mapped_bytes.sidmap);
     println!("mmap_bytes.delta={}", stats.mapped_bytes.delta);
     println!("mmap_bytes.view={}", stats.mapped_bytes.view);
+    for (key, size) in instancing_sizes(stats) {
+        println!("mmap_bytes.{key}={size}");
+    }
     println!("index_bytes.total={}", stats.index_bytes.total_bytes);
     println!("index_bytes.layer={}", stats.index_bytes.layer_index_bytes);
     println!("index_bytes.shape={}", stats.index_bytes.shape_index_bytes);
@@ -953,7 +1010,8 @@ fn print_delta_stats(stats: &DeltaStats) {
 }
 
 fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
-    json!({
+    let mut result = json!({
+        "decoded_heap_bytes": stats.decoded_heap_bytes,
         "mmap_bytes": {
             "total": stats.mapped_bytes.total(),
             "meta": stats.mapped_bytes.meta,
@@ -976,7 +1034,11 @@ fn memory_stats_json(stats: &ChipViewMemoryStats) -> Value {
             "connectivity": stats.index_bytes.connectivity_index_bytes,
         },
         "mapped_plus_index_bytes": stats.mapped_plus_index_bytes,
-    })
+    });
+    for (key, size) in instancing_sizes(stats) {
+        result["mmap_bytes"][key] = Value::from(size);
+    }
+    result
 }
 
 fn delta_stats_json(stats: &DeltaStats) -> Value {
@@ -1220,7 +1282,7 @@ fn print_json(
             )
         })
         .collect::<serde_json::Map<_, _>>();
-    let mut value = json!({
+    let value = json!({
         "manifest": args.manifest,
         "schema_version": db.snapshot().manifest().schema_version,
         "open_ms": open_timings.map(open_timings_json),
@@ -1430,11 +1492,16 @@ fn print_json(
                 owner_query_json(owner_type, owner_id, shape_ids)
             })
         }),
+        "owner_type_query": args.owner_type.as_deref().filter(|_| args.owner_id.is_none()).map(|label| {
+            let (hits, first) = query_owner_type(db, stats, label);
+            json!({"owner_type": label, "hits": hits, "first_shape_id": first})
+        }),
         "shape_query": args.shape_id.map(|shape_id| {
+            let detail = query_shape(db, shape_id);
             shape_query_json(
                 shape_id,
-                db.find_shape(shape_id).map(|shape| {
-                    let owner = db.owner_for_shape(shape);
+                detail.as_ref().map(|(shape, owner)| {
+                    let owner = owner.as_ref();
                     let owner_local_name = owner.and_then(|owner| db.owner_local_name(owner));
                     (shape, owner, owner_local_name, db.shape_geometry(shape))
                 }),
@@ -1462,134 +1529,8 @@ fn print_json(
             "p95_ns": report.p95_ns,
         })),
     });
-    if let Some(object) = value.as_object_mut() {
-        if let Some(instanced) = instanced_summary_json(db) {
-            object.insert("instanced".to_string(), instanced);
-        }
-        if (db.snapshot().manifest().schema_version == chipgeom_format::GEOMETRY_SCHEMA_VERSION_V2
-            || args.clock_tree)
-            && db.snapshot().has_clock_tree_manifest()
-        {
-            if let Some(clock_tree) = clock_tree_summary_json(db) {
-                object.insert("clock_tree".to_string(), clock_tree);
-            }
-        }
-    }
     println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
-}
-
-fn print_instanced_summary_text(db: &ChipViewDb) {
-    let manifest = db.snapshot().manifest();
-    let (Some(inst_manifest), Some(inst_tables)) = (&manifest.instanced, db.snapshot().instanced())
-    else {
-        return;
-    };
-    if let Some(epoch) = manifest.active_epoch {
-        println!("active_epoch={epoch}");
-    }
-    println!("flat_shape_count={}", manifest.shape_count);
-    println!("flat_owner_count={}", manifest.owner_count);
-    println!("flat_payload_size={}", manifest.payload_size);
-    println!("wire_count={}", inst_manifest.wire_count);
-    println!("instance_count={}", inst_manifest.instance_count);
-    println!("via_instance_count={}", inst_manifest.via_instance_count);
-    println!("master_geom_count={}", inst_manifest.master_geom_count);
-    println!("via_geom_count={}", inst_manifest.via_geom_count);
-    println!("wire_base_shape_id={}", inst_tables.wire_base_shape_id());
-    println!("via_base_shape_id={}", inst_tables.via_base_shape_id());
-    if let Some(meta) = db.snapshot().meta_records().first() {
-        println!("next_shape_id={}", meta.next_shape_id);
-    }
-    println!("owned_snapshot_bytes={}", db.owned_snapshot_bytes());
-    println!("instanced_mapped_bytes={}", db.instanced_mapped_bytes());
-}
-
-fn instanced_summary_json(db: &ChipViewDb) -> Option<Value> {
-    let manifest = db.snapshot().manifest();
-    let inst_manifest = manifest.instanced.as_ref()?;
-    let inst_tables = db.snapshot().instanced()?;
-    let next_shape_id = db
-        .snapshot()
-        .meta_records()
-        .first()
-        .map(|meta| meta.next_shape_id);
-    Some(json!({
-        "active_epoch": manifest.active_epoch,
-        "flat_shape_count": manifest.shape_count,
-        "flat_owner_count": manifest.owner_count,
-        "flat_payload_size": manifest.payload_size,
-        "wire_count": inst_manifest.wire_count,
-        "instance_count": inst_manifest.instance_count,
-        "via_instance_count": inst_manifest.via_instance_count,
-        "master_geom_count": inst_manifest.master_geom_count,
-        "via_geom_count": inst_manifest.via_geom_count,
-        "wire_base_shape_id": inst_tables.wire_base_shape_id(),
-        "via_base_shape_id": inst_tables.via_base_shape_id(),
-        "next_shape_id": next_shape_id,
-        "owned_snapshot_bytes": db.owned_snapshot_bytes(),
-        "instanced_mapped_bytes": db.instanced_mapped_bytes(),
-    }))
-}
-
-fn print_clock_tree_summary_text(db: &ChipViewDb) {
-    if !db.snapshot().has_clock_tree_manifest() {
-        return;
-    }
-    match db.snapshot().clock_tree() {
-        Ok(Some(ct)) => {
-            println!("clock_tree.schema_version={}", ct.meta.schema_version);
-            println!(
-                "clock_tree.stage={}",
-                ct.stage()
-                    .map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}"))
-            );
-            println!(
-                "clock_tree.status={}",
-                ct.status()
-                    .map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}"))
-            );
-            println!(
-                "clock_tree.analysis_source={}",
-                ct.analysis_source()
-                    .map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}"))
-            );
-            println!("clock_tree.clock_count={}", ct.clocks.len());
-            println!("clock_tree.root_count={}", ct.roots.len());
-            println!("clock_tree.node_count={}", ct.nodes.len());
-            println!("clock_tree.edge_count={}", ct.edges.len());
-            println!("clock_tree.timing_count={}", ct.timing.len());
-            println!("clock_tree.string_size={}", ct.strings.len());
-        }
-        Ok(None) => {}
-        Err(error) => {
-            println!("clock_tree.error={error:#}");
-        }
-    }
-}
-
-fn clock_tree_summary_json(db: &ChipViewDb) -> Option<Value> {
-    if !db.snapshot().has_clock_tree_manifest() {
-        return None;
-    }
-    match db.snapshot().clock_tree() {
-        Ok(Some(ct)) => Some(json!({
-            "schema_version": ct.meta.schema_version,
-            "stage": ct.stage().map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}")),
-            "status": ct.status().map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}")),
-            "analysis_source": ct.analysis_source().map_or_else(|| "Unknown".to_string(), |s| format!("{s:?}")),
-            "clock_count": ct.clocks.len(),
-            "root_count": ct.roots.len(),
-            "node_count": ct.nodes.len(),
-            "edge_count": ct.edges.len(),
-            "timing_count": ct.timing.len(),
-            "string_size": ct.strings.len(),
-        })),
-        Ok(None) => None,
-        Err(error) => Some(json!({
-            "error": format!("{error:#}"),
-        })),
-    }
 }
 
 fn shape_kind_label(kind: u8) -> &'static str {
@@ -1666,6 +1607,7 @@ mod tests {
                 sidmap: 7,
                 delta: 8,
                 view: 9,
+                ..Default::default()
             },
             index_bytes: chip_view_db::ChipViewIndexMemoryStats {
                 layer_index_bytes: 10,
@@ -1676,17 +1618,32 @@ mod tests {
                 connectivity_index_bytes: 50,
                 total_bytes: 150,
             },
+            decoded_heap_bytes: 128,
             mapped_plus_index_bytes: 195,
         });
+
+        assert_eq!(value["decoded_heap_bytes"], 128);
 
         assert_eq!(value["mmap_bytes"]["total"], 45);
         assert_eq!(value["mmap_bytes"]["delta"], 8);
         assert_eq!(value["mmap_bytes"]["view"], 9);
+        assert!(value["mmap_bytes"].get("instances").is_none());
         assert_eq!(value["index_bytes"]["total"], 150);
         assert_eq!(value["index_bytes"]["name"], 40);
         assert_eq!(value["index_bytes"]["net"], 0);
         assert_eq!(value["index_bytes"]["connectivity"], 50);
         assert_eq!(value["mapped_plus_index_bytes"], 195);
+    }
+
+    #[test]
+    fn memory_stats_json_includes_mapped_instancing_tables() {
+        let mut stats = chip_view_db::ChipViewMemoryStats::default();
+        stats.mapped_bytes.instances = 136;
+        stats.mapped_bytes.via_instances = 56;
+        let value = memory_stats_json(&stats);
+        assert_eq!(value["mmap_bytes"]["instances"], 136);
+        assert_eq!(value["mmap_bytes"]["via_instances"], 56);
+        assert_eq!(value["mmap_bytes"]["total"], 192);
     }
 
     #[test]
@@ -2013,258 +1970,5 @@ mod tests {
         assert_eq!(value["owner_id"], 7);
         assert_eq!(value["hits"], 2);
         assert_eq!(value["shape_ids"], json!([10, 20]));
-    }
-
-    #[test]
-    fn v2_probe_reports_instanced_counts_and_isolates_invalid_clock_tree() {
-        use chipgeom_format::{
-            GeometryDeltaRecord, GeometryFileHeader, GeometryFileKind, GeometryMetaRecord,
-            GeometryNameRecord, GeometrySidMapRecord, InstanceRecord, MasterGeomRecord,
-            MasterLocalRectRecord, ViaInstanceRecord, ViaLocalRectRecord, ViaMasterGeomRecord,
-            WireSegmentRecord, GEOMETRY_FILE_HEADER_SIZE, GEOMETRY_FILE_MAGIC,
-            GEOMETRY_SCHEMA_VERSION_V2,
-        };
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir =
-            std::env::temp_dir().join(format!("chipgeom-probe-v2-{}-{unique}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        let write = |name: &str,
-                     kind: GeometryFileKind,
-                     raw: &[u8],
-                     rec_size: u32,
-                     count: u64,
-                     base: u64| {
-            let mut buf = Vec::with_capacity(GEOMETRY_FILE_HEADER_SIZE + raw.len());
-            buf.extend_from_slice(&GEOMETRY_FILE_MAGIC.to_le_bytes());
-            buf.extend_from_slice(&GEOMETRY_SCHEMA_VERSION_V2.to_le_bytes());
-            buf.extend_from_slice(&(GEOMETRY_FILE_HEADER_SIZE as u32).to_le_bytes());
-            buf.extend_from_slice(&(kind as u16).to_le_bytes());
-            buf.extend_from_slice(&0u16.to_le_bytes());
-            buf.extend_from_slice(&rec_size.to_le_bytes());
-            buf.extend_from_slice(&count.to_le_bytes());
-            buf.extend_from_slice(&(raw.len() as u64).to_le_bytes());
-            buf.extend_from_slice(&base.to_le_bytes());
-            buf.extend_from_slice(&0u64.to_le_bytes());
-            buf.extend_from_slice(raw);
-            std::fs::write(dir.join(name), buf).unwrap();
-        };
-
-        let mut wire_bytes = Vec::with_capacity(core::mem::size_of::<WireSegmentRecord>());
-        wire_bytes.extend_from_slice(&1u64.to_le_bytes()); // owner_id
-        wire_bytes.extend_from_slice(&0u32.to_le_bytes()); // path0
-        wire_bytes.extend_from_slice(&0u32.to_le_bytes()); // path1
-        wire_bytes.extend_from_slice(&0u16.to_le_bytes()); // path2
-        wire_bytes.extend_from_slice(&1u16.to_le_bytes()); // layer_id
-        wire_bytes.extend_from_slice(&0u16.to_le_bytes()); // flags
-        wire_bytes.push(0); // is_special
-        wire_bytes.push(0); // mask
-        for coord in [0i32, 0, 10, 10] {
-            wire_bytes.extend_from_slice(&coord.to_le_bytes());
-        }
-        let mut meta_bytes = Vec::with_capacity(core::mem::size_of::<GeometryMetaRecord>());
-        for field in [0u64, 0, 0, 0, 0, 2, 0, 0] {
-            meta_bytes.extend_from_slice(&field.to_le_bytes());
-        }
-        write(
-            "geometry.meta.bin",
-            GeometryFileKind::Meta,
-            &meta_bytes,
-            core::mem::size_of::<GeometryMetaRecord>() as u32,
-            1,
-            0,
-        );
-        write(
-            "geometry.shapes.bin",
-            GeometryFileKind::Shapes,
-            &[],
-            core::mem::size_of::<ShapeRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.owners.bin",
-            GeometryFileKind::Owners,
-            &[],
-            core::mem::size_of::<OwnerRef>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.payload.bin",
-            GeometryFileKind::Payload,
-            &[],
-            1,
-            0,
-            0,
-        );
-        write("geometry.names.bin", GeometryFileKind::Names, &[], 1, 0, 0);
-        write(
-            "geometry.name_index.bin",
-            GeometryFileKind::NameIndex,
-            &[],
-            core::mem::size_of::<GeometryNameRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.sidmap.bin",
-            GeometryFileKind::SidMap,
-            &[],
-            core::mem::size_of::<GeometrySidMapRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.delta.bin",
-            GeometryFileKind::Delta,
-            &[],
-            core::mem::size_of::<GeometryDeltaRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.wires.bin",
-            GeometryFileKind::Wires,
-            &wire_bytes,
-            core::mem::size_of::<WireSegmentRecord>() as u32,
-            1,
-            1,
-        );
-        write(
-            "geometry.masters.geom.bin",
-            GeometryFileKind::MasterGeomTable,
-            &[],
-            core::mem::size_of::<MasterGeomRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.masters.rects.bin",
-            GeometryFileKind::MasterGeomRects,
-            &[],
-            core::mem::size_of::<MasterLocalRectRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.vias.geom.bin",
-            GeometryFileKind::ViaGeomTable,
-            &[],
-            core::mem::size_of::<ViaMasterGeomRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.vias.rects.bin",
-            GeometryFileKind::ViaGeomRects,
-            &[],
-            core::mem::size_of::<ViaLocalRectRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.instances.bin",
-            GeometryFileKind::Instances,
-            &[],
-            core::mem::size_of::<InstanceRecord>() as u32,
-            0,
-            0,
-        );
-        write(
-            "geometry.vias.bin",
-            GeometryFileKind::ViaInstances,
-            &[],
-            core::mem::size_of::<ViaInstanceRecord>() as u32,
-            0,
-            0,
-        );
-        for name in [
-            "geometry.layers.txt",
-            "geometry.sites.txt",
-            "geometry.masters.txt",
-            "geometry.vias.txt",
-            "geometry.grids.txt",
-            "geometry.connectivity.txt",
-            "geometry.nets.txt",
-            "geometry.buses.txt",
-            "geometry.groups.txt",
-        ] {
-            std::fs::write(dir.join(name), "").unwrap();
-        }
-        // Corrupt clock tree file: physical snapshot must still open and report clock_tree.error!
-        std::fs::write(dir.join("geometry.clock_tree.meta.bin"), b"bad").unwrap();
-        for name in [
-            "geometry.clock_tree.nodes.bin",
-            "geometry.clock_tree.edges.bin",
-            "geometry.clock_tree.timing.bin",
-            "geometry.clock_tree.strings.bin",
-        ] {
-            std::fs::write(dir.join(name), b"").unwrap();
-        }
-        let manifest = dir.join("geometry.manifest");
-        std::fs::write(
-            &manifest,
-            "schema_version=2\n\
-             active_epoch=42\n\
-             shape_count=0\n\
-             owner_count=0\n\
-             payload_size=0\n\
-             wire_count=1\n\
-             instance_count=0\n\
-             via_instance_count=0\n\
-             master_geom_count=0\n\
-             via_geom_count=0\n\
-             meta=geometry.meta.bin\n\
-             shapes=geometry.shapes.bin\n\
-             owners=geometry.owners.bin\n\
-             payload=geometry.payload.bin\n\
-             names=geometry.names.bin\n\
-             name_index=geometry.name_index.bin\n\
-             sidmap=geometry.sidmap.bin\n\
-             delta=geometry.delta.bin\n\
-             wires=geometry.wires.bin\n\
-             masters_geom=geometry.masters.geom.bin\n\
-             masters_rects=geometry.masters.rects.bin\n\
-             vias_geom=geometry.vias.geom.bin\n\
-             vias_rects=geometry.vias.rects.bin\n\
-             instances=geometry.instances.bin\n\
-             via_instances=geometry.vias.bin\n\
-             layers=geometry.layers.txt\n\
-             sites=geometry.sites.txt\n\
-             masters=geometry.masters.txt\n\
-             vias=geometry.vias.txt\n\
-             grids=geometry.grids.txt\n\
-             connectivity=geometry.connectivity.txt\n\
-             nets=geometry.nets.txt\n\
-             buses=geometry.buses.txt\n\
-             groups=geometry.groups.txt\n\
-             clock_tree_schema_version=1\n\
-             clock_tree_meta=geometry.clock_tree.meta.bin\n\
-             clock_tree_nodes=geometry.clock_tree.nodes.bin\n\
-             clock_tree_edges=geometry.clock_tree.edges.bin\n\
-             clock_tree_timing=geometry.clock_tree.timing.bin\n\
-             clock_tree_strings=geometry.clock_tree.strings.bin\n",
-        )
-        .unwrap();
-
-        let db = ChipViewDb::open(&manifest).unwrap();
-        let inst = instanced_summary_json(&db).unwrap();
-        assert_eq!(inst["active_epoch"], 42);
-        assert_eq!(inst["flat_shape_count"], 0);
-        assert_eq!(inst["wire_count"], 1);
-        assert_eq!(inst["wire_base_shape_id"], 1);
-        assert_eq!(inst["via_base_shape_id"], 0);
-        assert_eq!(inst["next_shape_id"], 2);
-
-        let ct = clock_tree_summary_json(&db).unwrap();
-        assert!(ct["error"].is_string());
-
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

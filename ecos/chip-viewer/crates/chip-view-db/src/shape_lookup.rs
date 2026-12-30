@@ -35,11 +35,53 @@ impl ShapeIdIndex {
         shapes: &'a [ShapeRecord],
         shape_id: ShapeId,
     ) -> Option<&'a ShapeRecord> {
-        let index = match self.dense_base {
-            Some(base) => usize::try_from(shape_id.checked_sub(base)?).ok()?,
-            None => *self.by_id.get(&shape_id)?,
-        };
-        shapes.get(index)
+        shapes.get(self.index(shape_id)?)
+    }
+
+    pub(super) fn index(&self, shape_id: ShapeId) -> Option<usize> {
+        match self.dense_base {
+            Some(base) => usize::try_from(shape_id.checked_sub(base)?).ok(),
+            None => self.by_id.get(&shape_id).copied(),
+        }
+    }
+}
+
+/// The reader validates contiguous route IDs and sorted instance/halo pairs.
+/// Only the two route ranges need to be stored, regardless of placement count.
+pub(super) struct V2ShapeIdIndex {
+    wires: std::ops::Range<ShapeId>,
+    vias: std::ops::Range<ShapeId>,
+}
+
+impl V2ShapeIdIndex {
+    pub fn new(s: &GeometrySnapshot) -> Self {
+        let range = |base: ShapeId, len: usize| base..base + len as u64;
+        Self {
+            wires: range(s.wire_base_shape_id(), s.wires().len()),
+            vias: range(s.via_base_shape_id(), s.via_instances().len()),
+        }
+    }
+
+    pub fn find(&self, s: &GeometrySnapshot, id: ShapeId) -> Option<PrimitiveRef> {
+        if self.wires.contains(&id) {
+            return Some(PrimitiveRef::WireSegment((id - self.wires.start) as u32));
+        }
+        if self.vias.contains(&id) {
+            return Some(PrimitiveRef::ViaPart {
+                via_idx: (id - self.vias.start) as u32,
+                local_rect_idx: 0,
+            });
+        }
+        let instances = s.instances();
+        match instances.binary_search_by_key(&id, |inst| inst.shape_id) {
+            Ok(i) => Some(PrimitiveRef::InstanceBBox(i as u32)),
+            Err(pos) => {
+                let i = pos.checked_sub(1)?;
+                let inst = &instances[i];
+                (inst.has_halo != 0 && id == inst.shape_id + 1)
+                    .then_some(PrimitiveRef::InstanceHalo(i as u32))
+            }
+        }
     }
 }
 

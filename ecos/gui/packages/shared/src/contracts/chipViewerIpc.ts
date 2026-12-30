@@ -59,6 +59,7 @@ export interface ChipViewerWireSelection {
   cell_kind?: string | null
   shape_id: number | null
   layer_id: number | null
+  mask?: number
   layer_name: string | null
   instance_name: string | null
   net_name: string | null
@@ -90,6 +91,7 @@ export interface ChipViewerSelectionEvent {
   mode: ChipViewerIpcMode
   shapeId: number | null
   layerId: number | null
+  mask?: number
   layerName: string | null
   instanceName: string | null
   netName: string | null

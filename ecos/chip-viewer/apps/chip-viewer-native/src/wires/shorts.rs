@@ -90,32 +90,33 @@ impl WireEditState {
     ) {
         for &(net, rect) in records {
             let [lx, ly, hx, hy] = rect;
-            for shape in db.query_layer_intersect_records(id, Rect32 { lx, ly, hx, hy }) {
-                if self.suppressed_shapes.contains(&shape.id) {
+            for primitive in db.query_layer_primitives(
+                id,
+                Rect32 { lx, ly, hx, hy },
+                chip_view_db::PrimitiveDetailMode::FullDetail,
+            ) {
+                if self.suppressed_shapes.contains(&primitive.shape_id) {
                     continue;
                 }
-                let Some(owner) = db.owner_for_shape(shape) else {
-                    continue;
-                };
                 if !matches!(
-                    OwnerType::from_raw(owner.owner_type),
-                    Some(
-                        OwnerType::NetWireSegment | OwnerType::SpecialWireSegment | OwnerType::Via
-                    )
+                    primitive.owner_type,
+                    OwnerType::NetWireSegment | OwnerType::SpecialWireSegment | OwnerType::Via
                 ) {
                     continue;
                 }
-                let Some(other) = db.owner_name(owner).filter(|v| !v.is_empty() && *v != net)
+                let Some(other) = db
+                    .owner_name(&primitive.owner_ref)
+                    .filter(|v| !v.is_empty() && *v != net)
                 else {
                     continue;
                 };
                 // A diagonal centerline's AABB overestimates its conductive area.
                 // Leave those uncommon cases to the geometry engine during Verify.
-                if matches!(db.shape_geometry(shape),ShapeGeometry::Line(l) if l.begin.x!=l.end.x && l.begin.y!=l.end.y)
+                if matches!(primitive.geometry,ShapeGeometry::Line(l) if l.begin.x!=l.end.x && l.begin.y!=l.end.y)
                 {
                     continue;
                 }
-                let b = shape.bbox;
+                let b = primitive.bbox;
                 warnings.insert(overlap(layer, net, other, rect, [b.lx, b.ly, b.hx, b.hy]));
             }
         }
@@ -132,5 +133,32 @@ fn overlap(layer: &str, net: &str, other: &str, a: [i32; 4], b: [i32; 4]) -> Loc
             a[2].min(b[2]),
             a[3].min(b[3]),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v2_snapshot_via_parts_participate_in_short_detection() {
+        crate::v2_fixture::pair(|_v1, db| {
+            let mut state = WireEditState::default();
+            state.add_wire(OverlayWire {
+                domain: "net".into(),
+                net: "other".into(),
+                layer: "M1".into(),
+                status: "routed".into(),
+                width: 20,
+                points: vec![[480, 400], [520, 400]],
+            });
+            let shorts = state.local_shorts(Some(&db));
+            assert!(
+                shorts.iter().any(|short| {
+                    short.layer == "M1" && short.net == "data" && short.other_net == "other"
+                }),
+                "expanded v2 via enclosure must collide with an edited wire"
+            );
+        });
     }
 }

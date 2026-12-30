@@ -597,6 +597,8 @@ function getDesktopServices() {
     (root, id, runId) => eccRuntimeService.isProjectProcessAlive(root, id, runId),
   )
   const backendWorkspaceService = new BackendWorkspaceService({
+    onOverviewPublished: (workspaceRoot, overview) =>
+      chipViewerService.prewarmLatestMaterializableStep(workspaceRoot, overview),
     projectManagementReadService,
     qualityService: new WorkspaceQualityService(
       eccCliProcess,
@@ -650,6 +652,7 @@ function getDesktopServices() {
     envProvider: runtimeEnvProvider,
     isPackaged: app.isPackaged,
     platform: process.platform,
+    resolveEccExecutable: () => resolveDurableEccExecutable(eccRuntimeOptions),
     resourcesPath: process.resourcesPath,
     viewerLogDirectory: join(logSessionDirectory, 'chip-viewer'),
     layoutEditRuntime: eccRuntimeService,
@@ -835,6 +838,11 @@ function getDesktopServices() {
       studio: new DesktopRtlStudioService(copilotService.rtlProvider(), assess),
       policy: () => copilotService.workspacePolicy(),
       authorize: (root) => workspaceService.authorizeProjectManagementReadRoot(root),
+      managedWorkspaceRoots: () => workspaceService.managedWorkspaceRoots(),
+      windowGeneration: () => workspaceService.windowGeneration(),
+      recordManagedWorkspaceRoots: (owner, roots) =>
+        workspaceService.recordManagedWorkspaceRoots(owner, roots),
+      managedWorkspace: () => workspaceService.managedWorkspaceScope(),
       register: (root) => workspaceService.registerProjectManagementReadRoot(root),
       defaultPdk: async () =>
         selectDefaultIcs55Pdk(await pdkInventoryService.listInstallations())?.root,

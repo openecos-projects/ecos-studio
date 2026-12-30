@@ -223,6 +223,10 @@ mod tests {
     pub(super) fn empty_viewer(root: &std::path::Path) -> LoadedViewer {
         crate::app::tests::write_empty_snapshot(root, false);
         let db = chip_view_db::ChipViewDb::open(root.join("geometry.manifest")).unwrap();
+        viewer_with_db(db)
+    }
+
+    pub(super) fn viewer_with_db(db: chip_view_db::ChipViewDb) -> LoadedViewer {
         LoadedViewer::new(
             chip_display::ColorTheme::Vivid,
             db,

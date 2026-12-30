@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::mem::size_of;
+use std::sync::OnceLock;
 
 use chipgeom_format::{GeometryViewTileRecord, Rect32};
 use rstar::{RTree, RTreeObject, AABB};
@@ -20,6 +21,7 @@ use crate::rect_envelope;
 #[derive(Clone, Debug, Default)]
 pub struct ViewTileIndex {
     by_lod_layer: BTreeMap<(u8, u16), ViewTileGroup>,
+    heap_bytes: OnceLock<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -68,22 +70,25 @@ impl ViewTileIndex {
             // bounding boxes in debug builds (and wraps in release).
             group.tree = RTree::bulk_load(std::mem::take(&mut group.entries));
         }
-        Self { by_lod_layer }
+        Self {
+            by_lod_layer,
+            heap_bytes: OnceLock::new(),
+        }
     }
 
     pub fn estimated_heap_bytes(&self) -> usize {
-        size_of::<Self>()
-            + self
-                .by_lod_layer
-                .values()
-                .map(|group| {
-                    size_of::<(u8, u16)>()
-                        + size_of::<ViewTileGroup>()
-                        + group.indices.capacity() * size_of::<usize>()
-                        + size_of::<RTree<ViewTileEntry>>()
-                        + group.tree.size() * size_of::<ViewTileEntry>()
-                })
-                .sum::<usize>()
+        *self.heap_bytes.get_or_init(|| {
+            size_of::<Self>()
+                + self
+                    .by_lod_layer
+                    .values()
+                    .map(|group| {
+                        size_of::<((u8, u16), ViewTileGroup)>()
+                            + group.indices.capacity() * size_of::<usize>()
+                            + crate::tree_storage_bytes(group.tree.root())
+                    })
+                    .sum::<usize>()
+        })
     }
 
     pub fn query_tiles<'a>(

@@ -168,27 +168,43 @@ impl LoadedViewer {
 }
 
 impl Job {
+    fn cell(&self, idx: usize) -> Option<(OwnerRef, Rect32)> {
+        let snapshot = self.db.snapshot();
+        if snapshot.is_instanced() {
+            let cell = self
+                .db
+                .resolve_primitive(PrimitiveRef::InstanceBBox(idx.try_into().ok()?))?;
+            return (!self.special.suppressed_primitive(&cell))
+                .then_some((cell.owner_ref, cell.bbox));
+        }
+        let shape = snapshot.shapes().get(idx)?;
+        if shape.state != ShapeState::Alive as u8 || self.special.suppressed(&self.db, shape) {
+            return None;
+        }
+        let owner = self.db.owner_for_shape(shape)?;
+        (owner.owner_type == OwnerType::InstanceBBox as u8).then_some((*owner, shape.bbox))
+    }
+
     fn draw(&self, stale: impl Fn() -> bool) -> Option<egui::ColorImage> {
         let mut raster = Raster::new(self.key.world, self.key.size, self.background);
-        let shapes = self.db.snapshot().shapes();
+        let snapshot = self.db.snapshot();
+        let count = if snapshot.is_instanced() {
+            snapshot.instances().len()
+        } else {
+            snapshot.shapes().len()
+        };
         let mut std_cells = Vec::new();
         let mut io_cells = Vec::new();
-        for (idx, shape) in shapes.iter().enumerate() {
+        for idx in 0..count {
             if idx & 4095 == 0 && stale() {
                 return None;
             }
-            if shape.state != ShapeState::Alive as u8 || self.special.suppressed(&self.db, shape) {
-                continue;
-            }
-            let Some(owner) = self.db.owner_for_shape(shape) else {
+            let Some((owner, bbox)) = self.cell(idx) else {
                 continue;
             };
-            if owner.owner_type != OwnerType::InstanceBBox as u8 {
-                continue;
-            }
             match self.special.get(owner.path0) {
                 Some((CellKind::Macro, _)) => {}
-                Some((CellKind::IoCell, _)) => io_cells.push(shape.bbox),
+                Some((CellKind::IoCell, _)) => io_cells.push(bbox),
                 _ => std_cells.push(idx),
             }
         }
@@ -196,15 +212,14 @@ impl Job {
             if step & 1023 == 0 && stale() {
                 return None;
             }
-            let shape = &shapes[idx];
-            let Some(owner) = self.db.owner_for_shape(shape) else {
+            let Some((owner, bbox)) = self.cell(idx) else {
                 continue;
             };
-            let kind = crate::cell_style::classify_db_instance(&self.db, owner, None);
+            let kind = crate::cell_style::classify_db_instance(&self.db, &owner, None);
             if kind == CellKind::Filler {
                 continue;
             }
-            raster.fill(shape.bbox, minimap_cell_color(kind, self.key.dark_mode));
+            raster.fill(bbox, minimap_cell_color(kind, self.key.dark_mode));
         }
         let io_color = if self.key.dark_mode {
             egui::Color32::from_rgb(132, 166, 206)
@@ -546,8 +561,10 @@ mod tests {
             ctx: egui::Context::default(),
         };
         let image = job.draw(|| false).unwrap();
-        // Top-left quadrant (25, 25) has functional std cell -> painted!
-        assert_ne!(image[(25, 25)], bg);
+        assert_eq!(
+            image[(25, 25)],
+            bg.blend(minimap_cell_color(CellKind::Logic, true))
+        );
         // Bottom-right (75, 75) filler, bottom-left (25, 75) power stripe,
         // and top-right (75, 25) signal wire + full-die layer 7 tile -> clean background!
         assert_eq!(image[(75, 75)], bg);
@@ -557,6 +574,81 @@ mod tests {
         drop(job);
         drop(db);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Capture the real job (including staging and suppression) before texture upload.
+    fn capture_jobs(viewer: &mut LoadedViewer) -> impl Fn(&mut LoadedViewer) -> Job {
+        let (jobs, rx) = mpsc::channel();
+        viewer.minimap.cache.worker = Some(Worker {
+            jobs,
+            images: mpsc::channel().1,
+            latest: Arc::new(AtomicU64::new(0)),
+        });
+        let ctx = egui::Context::default();
+        ctx.set_visuals(egui::Visuals::dark());
+        let body = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let map = Layout {
+            bounds: crate::v2_fixture::WORLD,
+            outer: body,
+            body,
+        };
+        move |viewer| {
+            viewer.minimap_texture(&ctx, map);
+            rx.try_recv().expect("cache change should enqueue a redraw")
+        }
+    }
+
+    #[test]
+    fn minimap_draws_standard_cells_once_and_omits_via_only_layers() {
+        crate::v2_fixture::calibration::standard_cell_pair(|flat, instanced| {
+            let mut viewer = picking::fixture_viewer(flat);
+            let capture = capture_jobs(&mut viewer);
+            let draw = |viewer: &mut LoadedViewer| {
+                let job = capture(viewer);
+                let image = job.draw(|| false).unwrap();
+                assert_eq!(
+                    image[(26, 89)],
+                    job.background
+                        .blend(minimap_cell_color(CellKind::Logic, true))
+                );
+                // Layer 2 contains only the cut at (400, 64), below the cells.
+                assert_eq!(image[(40, 93)], job.background);
+                image
+            };
+            let reference = draw(&mut viewer);
+            viewer.replace_db(instanced.into());
+            assert_eq!(draw(&mut viewer), reference);
+            assert_eq!(viewer.minimap.cache.generation, 2);
+        });
+    }
+
+    #[test]
+    fn minimap_moves_v2_macro_without_painting_the_old_body_or_its_details() {
+        crate::v2_fixture::pair(|_, db| {
+            let mut viewer = picking::fixture_viewer(db);
+            let capture = capture_jobs(&mut viewer);
+            let initial = capture(&mut viewer);
+            let bg = initial.background;
+            let before = initial.draw(|| false).unwrap();
+            let outline = Color32::from_rgb(235, 166, 91);
+            let fill = bg.blend(outline.gamma_multiply(0.55));
+            let io = bg.blend(Color32::from_rgb(132, 166, 206).gamma_multiply(0.85));
+            assert_eq!(before[(35, 65)], fill);
+            assert_eq!(before[(87, 65)], io);
+            assert_eq!(before[(40, 15)], bg);
+
+            let mut staging = MacroStagingState::snapshot_inventory(&viewer.db).unwrap();
+            staging.stage_placed("U1", 4, crate::v2_fixture::rect(100, 400, 700, 1000));
+            viewer.macro_staging = Some(staging);
+            Arc::make_mut(&mut viewer.special_paths).suppress_placed(&viewer.db, 4);
+            viewer.minimap.macros_changed();
+            let after = capture(&mut viewer).draw(|| false).unwrap();
+            assert_eq!(after[(35, 65)], bg);
+            assert_eq!(after[(50, 61)], bg); // Exposed via cut under the old macro.
+            assert_eq!(after[(40, 15)], fill);
+            assert_eq!(after[(40, 59)], outline);
+            assert_eq!(after[(87, 65)], io);
+        });
     }
 
     #[test]
@@ -587,8 +679,12 @@ mod tests {
         viewer.minimap.macros_changed();
         viewer.minimap_texture(&ctx, map);
         viewer.geometry_epoch += 1;
-        assert_ne!(fetch(&mut viewer), initial);
+        let updated = fetch(&mut viewer);
+        assert_ne!(updated, initial);
         assert_eq!(viewer.minimap.cache.generation, 3);
+        viewer.snapshot_epoch += 1;
+        assert_ne!(fetch(&mut viewer), updated);
+        assert_eq!(viewer.minimap.cache.generation, 4);
         drop(viewer);
         fs::remove_dir_all(dir).unwrap();
     }

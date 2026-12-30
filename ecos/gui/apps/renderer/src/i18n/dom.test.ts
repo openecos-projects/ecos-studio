@@ -202,3 +202,34 @@ it.each([false, true])(
     }
   },
 )
+
+it('translates the RTL file kind without translating the protected tab filename', () => {
+  root.innerHTML =
+    '<section class="ecos-ai"><button role="tab">保存<small>测试台</small></button></section>'
+  stop = installDomTranslator(root)
+  expect(root.textContent).toBe('保存Testbench')
+  setLocale('zh-CN')
+  expect(root.textContent).toBe('保存测试台')
+  setLocale('en')
+  expect(root.textContent).toBe('保存Testbench')
+})
+
+it('translates only the unknown-state column in the RTL waveform table', () => {
+  root.innerHTML =
+    '<section class="ecos-ai"><div class="wave"><table><tbody>' +
+    ['有', '无']
+      .map(
+        (value) =>
+          '<tr><td>保存</td><td>1</td><td>2</td><td>无</td><td>' + value + '</td></tr>',
+      )
+      .join('') +
+    '</tbody></table></div></section>'
+  const cells = () => Array.from(root.querySelectorAll('td'), (cell) => cell.textContent)
+  stop = installDomTranslator(root)
+  const english = ['保存', '1', '2', '无', 'Yes', '保存', '1', '2', '无', 'None']
+  expect(cells()).toEqual(english)
+  setLocale('zh-CN')
+  expect(cells()).toEqual(['保存', '1', '2', '无', '有', '保存', '1', '2', '无', '无'])
+  setLocale('en')
+  expect(cells()).toEqual(english)
+})

@@ -222,13 +222,18 @@ pub(in crate::app::cpu_scene) struct PriorityBuilder {
 
 impl PriorityBuilder {
     pub(in crate::app::cpu_scene) fn eligible(request: &SceneRequest) -> bool {
-        request.data_bounds.is_some_and(|world| {
-            let view = request.key.viewport;
-            view.lx <= world.lx && view.ly <= world.ly && view.hx >= world.hx && view.hy >= world.hy
-        }) && !request
-            .priority
-            .as_ref()
-            .is_some_and(|cache| cache.compatible(request))
+        !request.db.snapshot().is_instanced()
+            && request.data_bounds.is_some_and(|world| {
+                let view = request.key.viewport;
+                view.lx <= world.lx
+                    && view.ly <= world.ly
+                    && view.hx >= world.hx
+                    && view.hy >= world.hy
+            })
+            && !request
+                .priority
+                .as_ref()
+                .is_some_and(|cache| cache.compatible(request))
     }
 
     pub(in crate::app::cpu_scene) fn new(request: &SceneRequest) -> Option<Self> {

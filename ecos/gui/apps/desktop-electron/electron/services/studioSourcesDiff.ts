@@ -76,6 +76,7 @@ export function workspaceSourceDiff(
   relativePath: string,
   snapshot?: string,
   project?: string,
+  counts?: { addedLines: number; removedLines: number },
 ): WorkspaceSourceDiffFile {
   const before = textLines(snapshot)
   const after = textLines(project)
@@ -118,6 +119,15 @@ export function workspaceSourceDiff(
   const oldMiddle = before.slice(prefix, before.length - suffix)
   const newMiddle = after.slice(prefix, after.length - suffix)
   const middle = shortestEdits(oldMiddle, newMiddle)
+  // Count edits before applying the display budget.
+  if (counts) {
+    counts.addedLines = middle
+      ? middle.filter((edit) => edit.kind === '+').length
+      : newMiddle.length
+    counts.removedLines = middle
+      ? middle.filter((edit) => edit.kind === '-').length
+      : oldMiddle.length
+  }
   const truncated =
     !middle && oldMiddle.length + newMiddle.length > MAX_PREVIEW_LINES - 2 * CONTEXT
   // A large replacement gets a bounded preview with accurate hunk ranges.

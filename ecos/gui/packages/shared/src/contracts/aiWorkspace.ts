@@ -95,7 +95,83 @@ export interface DesktopRtlStudioSimulateRequest {
   testbench: DesktopRtlFile
   testbenchTop: string
 }
+export interface DesktopRtlStudioFilePreview {
+  path: string
+  kind: 'rtl' | 'testbench'
+  status: 'create' | 'overwrite' | 'unchanged'
+  isNew: boolean
+  baseSha256: string | null
+  unifiedDiff: string
+  addedLines: number
+  removedLines: number
+}
+export interface DesktopRtlStudioEccTomlPreview {
+  eccTomlSha256?: string | null
+  manifestSha256?: string | null
+  filelistSha256s?: Record<string, string>
+  exists: boolean
+  willSync: boolean
+  currentTopModule: string | null
+  nextTopModule: string | null
+  currentRtlFiles: string[]
+  nextRtlFiles: string[]
+  addedRtlFiles: string[]
+  clockPort?: string | null
+  noClock?: boolean
+}
+export interface DesktopRtlStudioProjectContextRequest {
+  projectRoot: string
+}
+export interface DesktopRtlStudioProjectFileSummary {
+  path: string
+  sizeBytes: number
+  sha256: string
+  testbench: boolean
+  inEccToml: boolean
+}
+export interface DesktopRtlStudioProjectContextResult extends DesktopRtlStudioProjectContextRequest {
+  hasEccToml: boolean
+  topModule: string | null
+  clockPort: string | null
+  noClock: boolean
+  rtlFiles: string[]
+  files: DesktopRtlStudioProjectFileSummary[]
+}
+export interface DesktopRtlStudioAttemptSummary {
+  round: number
+  phase: 'initial' | 'mpc66_repair' | 'fastcheck_repair' | 'simulation_repair'
+  fastcheckPassed: boolean
+  fastcheckErrorCount: number
+  mpc66Passed?: boolean
+  simulationRan: boolean
+  simulationPassed: boolean | null
+  failureKind?: RtlStudioSimulationDiagnostics['failureKind']
+  note?: string
+}
+export interface DesktopRtlStudioProjectSyncConfig {
+  expectedEccTomlSha256?: string
+  expectedManifestSha256?: string
+  expectedFilelistSha256s?: Record<string, string>
+  syncEccToml?: boolean
+  topModule: string
+  testbenchPath?: string
+  clockPort?: string | null
+  noClock?: boolean
+}
+export interface DesktopRtlStudioPreviewDraftRequest extends DesktopRtlStudioProjectContextRequest {
+  files: DesktopRtlFile[]
+  testbenchPath?: string
+  syncProjectConfig?: DesktopRtlStudioProjectSyncConfig
+}
+export interface DesktopRtlStudioPreviewDraftResult {
+  filePreviews: DesktopRtlStudioFilePreview[]
+  eccTomlPreview?: DesktopRtlStudioEccTomlPreview
+}
 export type DesktopRtlStudioGenerateRequest = {
+  projectRoot?: string
+  targetFiles?: string[]
+  runSimulation?: boolean
+  maxFixRounds?: number
   ppaPreflight?: boolean
   targetFrequencyMhz?: number
   mode: 'generate' | 'refine'
@@ -113,7 +189,8 @@ export type DesktopRtlStudioGenerateRequest = {
     }
 )
 export interface DesktopRtlStudioSimulateResult {
-  diagnostics?: Pick<RtlStudioSimulationDiagnostics, 'failureKind' | 'failedChecks'>
+  diagnostics?: RtlStudioSimulationDiagnostics
+  vcdOversized?: boolean
   simulatorAvailable: boolean
   available: boolean
   passed: boolean
@@ -122,6 +199,11 @@ export interface DesktopRtlStudioSimulateResult {
   vcdTail?: string
 }
 export interface DesktopRtlStudioDraft extends DesktopRtlStudioSimulateRequest {
+  readyToApply?: boolean
+  verificationPassed?: boolean
+  attempts?: DesktopRtlStudioAttemptSummary[]
+  filePreviews?: DesktopRtlStudioFilePreview[]
+  eccTomlPreview?: DesktopRtlStudioEccTomlPreview
   ppa?: import('./timingEstimate.ts').PpaPreflightResult
   source: DesktopRtlStudioGenerateRequest['source']
   designability: DesignabilityFinding[]
@@ -133,12 +215,16 @@ export type DraftProjectSettings = Pick<
   'projectName' | 'topModule' | 'clockPort' | 'noClock' | 'frequencyMhz' | 'mpcContract'
 > & { testbenchPath: string }
 export interface DesktopRtlStudioApplyRequest {
+  syncProjectConfig?: DesktopRtlStudioProjectSyncConfig
   /** With newProject, projectRoot must be the parent selected in the native target picker. */
   newProject?: DraftProjectSettings
   projectRoot: string
   files: (DesktopRtlFile & { expectedBaseSha256?: string })[]
 }
 export interface DesktopRtlStudioApplyResult {
+  eccTomlSynced?: boolean
+  syncedTopModule?: string
+  syncedRtlFiles?: string[]
   project?: LocalRtlCreateProjectResult
   written: { path: string; sha256: string }[]
 }
@@ -186,6 +272,12 @@ export interface AiWorkspaceApi {
   createDemoProject(
     input: DesktopDemoCreateProjectRequest,
   ): Promise<DesktopDemoCreateProjectResult>
+  loadProjectRtlContext(
+    input: DesktopRtlStudioProjectContextRequest,
+  ): Promise<DesktopRtlStudioProjectContextResult>
+  previewDraft(
+    input: DesktopRtlStudioPreviewDraftRequest,
+  ): Promise<DesktopRtlStudioPreviewDraftResult>
   generateDraft(input: DesktopRtlStudioGenerateRequest): Promise<DesktopRtlStudioDraft>
   simulateDraft(
     input: DesktopRtlStudioSimulateRequest,
