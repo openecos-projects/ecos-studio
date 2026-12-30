@@ -1,4 +1,3 @@
-import { activePlanStep } from './flowSteps.js'
 import { redactCopilotText } from './playbook.js'
 import type {
   StaPathAttribution,
@@ -232,6 +231,11 @@ const metricFields = {
   maxDrcCount: 'drcCount',
   maxPowerMw: 'powerTotalUw',
   maxIrDropMv: 'irDropMv',
+  maxVddDropMv: 'vddDropMv',
+  maxVssBounceMv: 'vssBounceMv',
+  maxVddDropRatio: 'vddDropRatio',
+  maxVssBounceRatio: 'vssBounceRatio',
+  maxWorstVoltageDeviationRatio: 'irDropRatio',
   maxTdrcCount: 'tdrcCount',
 } as const satisfies Record<Metric, keyof WorkspaceMetricsSummary>
 const metricKeys = Object.keys(metricFields) as Metric[]
@@ -246,8 +250,8 @@ export function mergeTuningTargets(
       Object.entries(overrides ?? {}).filter(([, v]) => v !== undefined),
     ),
     objective: overrides?.objective ?? 'balanced',
-    fromStep: activePlanStep(overrides?.fromStep ?? 'synthesis'),
-    toStep: activePlanStep(overrides?.toStep ?? 'sta'),
+    fromStep: overrides?.fromStep ?? 'synthesis',
+    toStep: overrides?.toStep ?? 'sta',
   }
   if (!metricKeys.some((key) => Number.isFinite(targets[key]))) {
     Object.assign(targets, { minSetupWnsNs: 0, minHoldWnsNs: 0, maxDrcCount: 0 })

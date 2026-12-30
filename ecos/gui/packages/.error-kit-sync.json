@@ -4,7 +4,7 @@
   "envelopeSchemaVersion": 1,
   "diagnosticSchemaVersion": 2,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "0137c6739428f69760fde87054ad1f086edb654a",
+  "sourceCommit": "b61e53767320de4272b883a248df9bfafbd96dbf",
   "files": [
     {
       "path": "error-core/package.json",
@@ -20,7 +20,7 @@
     },
     {
       "path": "error-core/src/errorCore.test.ts",
-      "sha256": "6ec579862659696a3c4afe1176fd2dabf88ea5d6921a93bca0b15a67767279f1"
+      "sha256": "283a6119d0f86e5f807bc914d75e4e1ca5f3b9aed0c8a9a85d2eb882fa10f7a9"
     },
     {
       "path": "error-core/src/index.ts",
@@ -32,7 +32,7 @@
     },
     {
       "path": "error-core/src/privacy.ts",
-      "sha256": "43992a71d268397a4f4bc68321d4714a5ed556302439f91bf748638acbbeee03"
+      "sha256": "97ba4d75ef5199efec66a86b28192041f87e37f36ca8215c157b081f567fad74"
     },
     {
       "path": "error-core/src/ranking.ts",
@@ -76,7 +76,7 @@
     },
     {
       "path": "error-ui/src/errorUi.test.ts",
-      "sha256": "1fa4f2d1308fd93084c3804ef3005055450f278dee0a27923bc8eca643a94aed"
+      "sha256": "fed9034d6e09c3ece5fece0d4fd90c9d42268dfd0607a9f97d7749b77b71e6f6"
     },
     {
       "path": "error-ui/src/index.ts",
@@ -87,5 +87,5 @@
       "sha256": "2244c7b967fe524bcb0a3e1f717436fe50f1733f140e340a09921aae2786bdcc"
     }
   ],
-  "bundleSha256": "5eb1704b00d9f9dd824c0f436a45bde3b9d1ca78a5105f2c6d48e4e5d9aedd84"
+  "bundleSha256": "7a20d88c0cdacf6d195c467a5189072810705ee731200f908e2ffc898e12b69e"
 }

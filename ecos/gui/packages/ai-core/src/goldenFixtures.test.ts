@@ -425,18 +425,7 @@ describe('Web SSE and Studio IPC', () => {
           actions: [
             { ...base, kind: 'jump_layout', xUm: 0, yUm: 1 },
             { ...base, kind: 'jump_source', file: 'a.v' },
-            {
-              ...base,
-              kind: 'sandbox_params',
-              sets: ['routing.repair_antenna=true'],
-              fromStep: 'timing_optimization',
-            },
-            {
-              ...base,
-              kind: 'sandbox_params',
-              sets: ['timing_optimization:timing_opt.hold_margin=0.2'],
-              fromStep: 'sta',
-            },
+            { ...base, kind: 'sandbox_params', sets: ['a=b'], fromStep: 'sta' },
             { ...base, kind: 'open_analysis', analysisTab: 'timing' },
           ],
         },
@@ -446,7 +435,7 @@ describe('Web SSE and Studio IPC', () => {
       actions: [
         { layoutTarget: { kind: 'point', xUm: 0, yUm: 1 } },
         { kind: 'open_file', filePath: 'a.v' },
-        { kind: 'fork_and_run', stepId: 'routing', requiresConfirmation: true },
+        { kind: 'fork_and_run', requiresConfirmation: true },
         { kind: 'jump_step', stepId: 'timing' },
       ],
     })
@@ -615,7 +604,7 @@ describe('ICS55 9T memory', () => {
     [{ failedStep: 'antenna_check' }, 'antenna', 'repair_antenna', null],
     [{ errorText: 'IR drop' }, 'emir_pdn', 'pitch', null],
     [{ stdCellUtilization: 0.91 }, 'density_cliff', '实测标准单元利用率', 'density hint'],
-    [{ holdWns: -0.01 }, 'hold_bloat', 'cts.skew_bound', 'hold hint'],
+    [{ holdWns: -0.01 }, 'hold_bloat', 'hold_margin', 'hold hint'],
     [
       { setupWns: -0.2, errorText: 'logic depth' },
       'setup_logic_depth',
@@ -681,32 +670,32 @@ describe('three-part triage', () => {
         stepLabel: '时序分析',
         holdWns: -0.2,
         experienceMode: 'beginner',
-        currentParams: { 'cts.skew_bound': 0.06, 'bad.key': 'run shell' },
+        currentParams: { 'timing_opt.hold_margin': 0.24, 'bad.key': 'run shell' },
       },
       calibrated,
     )
     expect(result).toMatchObject({
       plainConclusion: expect.stringContaining('先说结论：时序分析'),
       rootCauseLabel: '数据变化过早',
-      recommendedNextStep: expect.stringContaining('时钟偏斜'),
+      recommendedNextStep: expect.stringContaining('修复裕量'),
       fallbackStep: expect.stringContaining('短路径'),
       knownCase: { advice: 'hold hint' },
       quickPrompt: expect.stringContaining('通俗语言'),
       repairFields: [
         {
-          key: 'cts.skew_bound',
-          currentValue: 0.06,
-          recommendedValue: 0.05,
+          key: 'timing_opt.hold_margin',
+          currentValue: 0.24,
+          recommendedValue: 0.25,
           unit: 'ns',
         },
       ],
-      rerunFromStep: 'cts',
+      rerunFromStep: 'placement',
     })
     expect(result.actions).toContainEqual(
       expect.objectContaining({
         kind: 'fork_and_run',
         requiresConfirmation: true,
-        sets: ['cts.skew_bound=0.05'],
+        sets: ['timing_opt.hold_margin=0.25'],
       }),
     )
     expect(JSON.stringify(result)).not.toContain('bad.key')
@@ -729,18 +718,6 @@ describe('three-part triage', () => {
       { key, recommendedValue: value, valueType: typeof value },
     ])
   })
-  it.each(['07_routing_placeopt', '11_timing_optimization_sizer'])(
-    'targets active CTS skew for hold evidence from %s',
-    (failedStep) => {
-      const triage = buildFailureTriageSummary({
-        failedStep,
-        errorText: 'hold violation',
-        currentParams: { 'timing_opt.hold_margin': 0.15 },
-      })
-      expect(triage.rerunFromStep).toBe('cts')
-      expect(triage.repairFields).toMatchObject([{ key: 'cts.skew_bound' }])
-    },
-  )
   it('bounds congestion repairs, respects active settings and rejects unsafe evidence', () => {
     expect(
       buildFailureTriageSummary({
@@ -759,7 +736,7 @@ describe('three-part triage', () => {
       {
         failedStep: 'sta',
         errorText: 'hold violation',
-        currentParams: { 'cts.skew_bound': 0.04 },
+        currentParams: { 'timing_opt.hold_margin': 0.25 },
       },
       {},
     ]) {
@@ -1062,6 +1039,7 @@ describe('ICS55 9T recipes', () => {
     ])
     expect(recipes[1].sets).toEqual([
       'placement:place.target_density=0.65',
+      'timing_opt.hold_margin=0.05',
       'cts.skew_bound=0.06',
       'cts.max_fanout=16',
       'placement:place.stop_overflow=0.08',
@@ -1079,7 +1057,7 @@ describe('ICS55 9T recipes', () => {
     expect(sparse.sets).toContain('placement:place.cell_padding_sites=1')
     expect(sparse.sets).toContain('placement:place.routability_opt_flag=1')
     const request = buildIcs55_9tSweepRequest(recipes)
-    expect(request).toMatchObject({ from: 'pre_floorplan', prefix: 'closure_9t' })
+    expect(request).toMatchObject({ from: 'Floorplan', prefix: 'closure_9t' })
     expect(buildIcs55_9tSweepRequest(recipes, { policy: 'candidate' })).toEqual({
       ...request,
       prefix: 'cand_closure_9t',
@@ -1511,9 +1489,6 @@ describe('portable engineering demos', () => {
       expect(demo.topModule).toMatch(/^[a-zA-Z_]\w*$/)
       const top = new RegExp('^module\\s+' + demo.topModule + '\\b', 'm')
       expect(rtl.some((file) => top.test(file.content))).toBe(true)
-      expect(
-        [...demo.skipSteps, demo.defaultWorkspace.from, demo.defaultWorkspace.to].join(),
-      ).not.toMatch(/preplace|diff_opt|diff_sizing|legalization|timing_optimization/)
       expect(demo.defaultWorkspace.workspaceId).toMatch(/^ws_/)
     },
   )

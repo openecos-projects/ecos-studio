@@ -2,8 +2,6 @@ import * as transport from '../copilot/providerTransport'
 import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { TestRunner, outcome } from './runnerTestKit'
 import { tuningParameters } from './tuningParameters'
-import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core'
-import { HOLD_RECIPE_ID } from './floorplanSettings'
 import {
   estimateBackendInflationSafetyWindow,
   selectParetoFrontier,
@@ -99,7 +97,7 @@ it.each([
   },
 )
 
-it('prefers a dedicated Hold trial if available without blocking an explicitly approved experiment', async () => {
+it('prefers a dedicated Hold trial without blocking an explicitly approved experiment', async () => {
   h.ecc.baseline.mockResolvedValue({ ...outcome.metrics, holdWns: -0.04 })
   await h.start({
     ecc: {
@@ -120,12 +118,7 @@ it('prefers a dedicated Hold trial if available without blocking an explicitly a
   )
   const [proposal] = (await h.wait('awaiting_approval', 'tune')).tuning!.rounds[0]
     .pendingProposals!
-  if (buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)) {
-    expect(proposal.sets).toEqual(['cts.skew_bound=0.05'])
-  } else {
-    expect(proposal.sets).toContain('placement:place.stop_overflow=0.08')
-    expect(proposal.sets.join(' ')).not.toMatch(/hold_margin|floorplan\./)
-  }
+  expect(proposal.sets).toEqual(['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'])
   const sets = ['cts.skew_bound=0.05']
   await h.client.approveTuningRound('tune', [
     { label: 'control', rationale: 'explicit trial', sets },

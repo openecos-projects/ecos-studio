@@ -1,4 +1,3 @@
-import { normalizeAutopilotStepToken } from './flowSteps.js'
 import {
   estimatePhysicalImplementation,
   mappingUtilization,
@@ -21,6 +20,12 @@ export interface DesignSpecTargets {
   maxTdrcCount?: number | null
   maxPowerMw?: number | null
   maxIrDropMv?: number | null
+  maxVddDropMv?: number | null
+  maxVssBounceMv?: number | null
+  maxVddDropRatio?: number | null
+  maxVssBounceRatio?: number | null
+  /** Worst normalized voltage deviation across VDD and VSS, as a fraction. */
+  maxWorstVoltageDeviationRatio?: number | null
   notes?: string | null
 }
 
@@ -34,7 +39,7 @@ export interface WorkspaceMetricsSummary extends RoutingEvidence {
   lvsCount: number | null
   dieArea: number | null
   coreUtilization: number | null
-  /** Measured standard cell utilization as a fraction, independent of the planned core utilization. */
+  /** Post-sizing standard cell utilization as a fraction, independent of the planned core utilization. */
   stdCellUtilization?: number | null
   congestionSeverity?: number | null
   /** Electrical transition, capacitance and fanout violations. */
@@ -42,6 +47,11 @@ export interface WorkspaceMetricsSummary extends RoutingEvidence {
   powerTotalUw: number | null
   frequencyMaxMhz: number | null
   irDropMv?: number | null
+  vddDropMv?: number | null
+  vssBounceMv?: number | null
+  irDropRatio?: number | null
+  vddDropRatio?: number | null
+  vssBounceRatio?: number | null
 }
 
 export interface StaPathAttribution {
@@ -250,6 +260,10 @@ const coreKnobs = new Set([
 ])
 const ppaKnobs = new Set([
   'synthesis.strategy',
+  'timing_opt.hold_margin',
+  'placeopt.hold_margin',
+  'timing_opt.vt_suffixes',
+  'placeopt.vt_suffixes',
   'place.timing_objective_lane',
   'place.timing_sizing_action',
   'qor.profile',
@@ -267,14 +281,7 @@ export function classifyAvailablePpaKnobs(
       if (typeof value !== 'string') continue
       const key = value.slice(value.lastIndexOf(':') + 1).trim()
       if (coreKnobs.has(key)) core.add(key)
-      // Expose a margin or VT control only when an active tool catalogs it.
-      if (
-        ppaKnobs.has(key) ||
-        /^(?:placeopt|place|cts|route|routing|timing_opt)\.(?:hold_margin|vt_suffixes)$/.test(
-          key,
-        )
-      )
-        ppa.add(key)
+      if (ppaKnobs.has(key)) ppa.add(key)
     }
   }
   const summary =
@@ -287,8 +294,10 @@ export function classifyAvailablePpaKnobs(
     ppaKeys: [...ppa],
     summary,
     supportsSynthesisStrategy: ppa.has('synthesis.strategy'),
-    supportsHoldMargin: [...ppa].some((key) => key.endsWith('.hold_margin')),
-    supportsVtSuffixes: [...ppa].some((key) => key.endsWith('.vt_suffixes')),
+    supportsHoldMargin:
+      ppa.has('timing_opt.hold_margin') || ppa.has('placeopt.hold_margin'),
+    supportsVtSuffixes:
+      ppa.has('timing_opt.vt_suffixes') || ppa.has('placeopt.vt_suffixes'),
     supportsTimingObjectiveLane: ppa.has('place.timing_objective_lane'),
     supportsQorProfile: ppa.has('qor.profile'),
     supportsPowerBudget: ppa.has('qor.power_budget_w'),
@@ -304,7 +313,7 @@ export function parsePlacementFailure(log: string) {
   return {
     areaInfeasible:
       pct !== undefined ||
-      /(?:placement|placeopt)\.(?:area_or_density_infeasible|utilization_overflow)|(?:placeopt|dreamplace)[^\n]*(?:legalization|density|area)[ _.-]+(?:failed|infeasible|overflow)|ordinary\s+(?:legality|legalization|row-segment\s+repair)[^\n]*failed|Greedy\s+legalization[^\n]*failed/i.test(
+      /placement\.area_or_density_infeasible|ordinary\s+(?:legality|legalization|row-segment\s+repair)[^\n]*failed|Greedy\s+legalization[^\n]*failed/i.test(
         log,
       ),
     observedUtilizationRatio: pct === undefined ? undefined : Number(pct) / 100,
@@ -461,7 +470,14 @@ for (const token of [
 }
 
 function canonicalPersistedStepToken(input: string): string {
-  const name = normalizeAutopilotStepToken(input)
+  const name = input
+    .trim()
+    .replace(/^\d+_/, '')
+    .replace(
+      /_(ecc|yosys|dreamplace|sizer|placeopt|kepler_formal|opensta|magic|netgen|klayout)$/i,
+      '',
+    )
+    .toLowerCase()
   const insertion = /^lec\s*@\s*([^@]+)$/.exec(name.trim())
   const token = stepAliases.get((insertion?.[1] ?? name).replace(/[\s_-]/g, ''))
   if (!token || (insertion && !lecAnchors.includes(token))) return name
@@ -492,24 +508,7 @@ export function readPreRouteWarning(input: PreRouteReadings): PpaPreRouteWarning
   const { stdUtGuard, congestionLimit, setupWnsPeriodRatioGuard, triggerStages } = (
     input.priors ?? DEFAULT_RESOLVED_AGENT_PRIORS
   ).preRoutePruneGates
-  // Historical checkpoints are diagnostic inputs only.
-  const checkpoints =
-    completed.has('diff_sizing') ||
-    completed.has('diff_opt') ||
-    completed.has('preplace') ||
-    completed.has('timing_optimization') ||
-    completed.has('legalization')
-      ? [
-          'timing_optimization',
-          'legalization',
-          'cts',
-          'diff_sizing',
-          'diff_opt',
-          'placement',
-          'preplace',
-        ]
-      : triggerStages
-  const lastStage = checkpoints
+  const lastStage = triggerStages
     .map(canonicalPersistedStepToken)
     .find((step) => completed.has(step))
   if (!lastStage || completed.has('routing') || completed.has('final_route')) return null

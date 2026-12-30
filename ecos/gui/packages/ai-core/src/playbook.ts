@@ -1,4 +1,3 @@
-import { retiredAdvice } from './flowSteps.js'
 import {
   ICS55_AUTO_CORE_UTIL_FLOOR,
   ICS55_DEFAULT_CORE_UTIL,
@@ -67,12 +66,11 @@ ICS55 9T Engineering & Diagnosis Playbook
 ${density}
 For ICS55 v2 preserve fixed outlines and existing floorplan.core_util. Default a new free design to ${ICS55_DEFAULT_CORE_UTIL}. Only final routing layer-assignment overflow above zero AND final DRC > 1 permit one decrease of ${ICS55_CORE_UTIL_STEP}, stopping before the result would fall below ${ICS55_AUTO_CORE_UTIL_FLOOR}. Pre-route alerts never stop a candidate. Check native support and observed consumption separately from acceptance, and require comparable measurements to claim improvement.
 mpc66_v1 is sequential only, with five fixed ports (clock, reset, io_in[65:0], io_out[65:0], io_oe[65:0]) and a standard 1x slot of 500×500 µm (250,000 µm²).
-Use PlaceOpt for placement, cts (legalized output) and routing. Only begin signoff repair after filler completes. Treat historical stages as read-only evidence.
 Triage one cause at a time, in order:
 1. RTL, elaboration, SDC and ports.
 2. Area and congestion (core_util, target_density, macro channels).
 3. Setup timing (synthesis.strategy, frequency_mhz, RTL pipelining).
-4. Hold (cts.skew_bound, cts.max_fanout).
+4. Hold (cts, hold_margin).
 5. DRC, Antenna, LVS and EMIR.`
 }
 
@@ -85,7 +83,6 @@ function calibratedDensity(p: ResolvedAgentPriors, secrets: readonly string[]) {
   ]
   // Quote a single bounded field per line, including opaque identifiers and provenance.
   function fact(label: string, value: string) {
-    if ((label === 'knob' || label === 'observation') && retiredAdvice.test(value)) return
     const text = sanitizePriorText(value, secrets)
     let quoted = JSON.stringify(text)
     if (label.length + quoted.length + 1 > 160) {

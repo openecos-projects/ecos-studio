@@ -1,4 +1,3 @@
-import { activePlanStep } from './flowSteps.js'
 import {
   ICS55_DEFAULT_CORE_UTIL,
   isConfirmedCongestion,
@@ -108,6 +107,7 @@ const PARAM_LABELS: Readonly<Record<string, string>> = {
   'placement:place.cell_padding_sites': '单元水平间距 (Sites)',
   'placement:place.routability_opt_flag': '布线拥塞感知优化',
   'placement:place.timing_objective_lane': '布局时序优化模式',
+  'timing_opt.hold_margin': '保持时间裕量 (ns)',
   'cts.max_fanout': '时钟最大扇出',
   'cts.skew_bound': '时钟偏斜上限 (ns)',
 }
@@ -154,6 +154,7 @@ export function buildIcs55_9tClosureRecipes(
   const hasHoldViolation = isFiniteNumber(metrics?.holdWnsNs) && metrics.holdWnsNs < 0
   const hasDrcViolation = isFiniteNumber(metrics?.drcCount) && metrics.drcCount > 0
   const holdRecommended = !hasSetupViolation && hasHoldViolation
+  const currentHoldMargin = isFiniteNumber(params?.holdMargin) ? params.holdMargin : 0.05
   const holdOnly = holdRecommended && !hasDrcViolation
   const fixedOutline = params?.fixedOutline || metrics?.fixedOutline
   const configured = params?.coreUtil ?? metrics?.plannedCoreUtil
@@ -196,7 +197,7 @@ export function buildIcs55_9tClosureRecipes(
     isFiniteNumber(metrics.holdWnsNs)
   const congestionRecommended =
     isConfirmedCongestion(metrics) && !hasSetupViolation && !hasHoldViolation
-  const fromStep = initial == null ? 'placement' : 'pre_floorplan'
+  const fromStep = initial == null ? 'placement' : 'Floorplan'
 
   const recipes = [
     makePreset({
@@ -238,6 +239,7 @@ export function buildIcs55_9tClosureRecipes(
       params: {
         ...util(initial),
         ...(holdOnly ? {} : { 'placement:place.target_density': 0.65 }),
+        ...(hasHoldViolation ? {} : { 'timing_opt.hold_margin': 0.05 }),
         'cts.skew_bound': '0.06',
         'cts.max_fanout': 16,
         'placement:place.stop_overflow': 0.08,
@@ -257,7 +259,7 @@ export function buildIcs55_9tClosureRecipes(
       ...(congestionRecommended
         ? { recommendReason: `路由分层阶段存在溢出，最终 DRC 共 ${metrics?.drcCount} 项` }
         : {}),
-      fromStep: congestionUtil == null ? 'placement' : 'pre_floorplan',
+      fromStep: congestionUtil == null ? 'placement' : 'Floorplan',
       params: {
         ...util(congestionUtil),
         'placement:place.target_density': congestionDensity,
@@ -278,14 +280,15 @@ export function buildIcs55_9tClosureRecipes(
         suffix: 'hold_closure_9t',
         title: '9T Hold 收敛',
         badge: '专治 Hold',
-        summary: '从 CTS 收紧偏斜上限，保留现有布局并复查短路径保持时间。',
+        summary: '从布局开始重跑，提高保持时间裕量并收紧 CTS 偏斜上限。',
         tradeoff: '禁止降低 floorplan.core_util 修 Hold。插入缓冲后请复查 Setup 和功耗。',
         recommended: holdRecommended,
         ...(holdRecommended
           ? { recommendReason: `Hold WNS ${metrics?.holdWnsNs} ns < 0` }
           : {}),
-        fromStep: 'cts',
+        fromStep: 'placement',
         params: {
+          'timing_opt.hold_margin': Math.max(0.14, round2(currentHoldMargin + 0.08)),
           'cts.skew_bound': '0.05',
         },
       }),
@@ -308,14 +311,14 @@ export function buildIcs55_9tSweepRequest(
 ): AutoClosureSweepPayload {
   const from =
     options?.from?.trim() ||
-    presets.find((preset) => preset.fromStep === 'pre_floorplan')?.fromStep ||
+    presets.find((preset) => preset.fromStep === 'Floorplan')?.fromStep ||
     presets.find((preset) => preset.fromStep === 'placement')?.fromStep ||
     presets[0]?.fromStep ||
-    'pre_floorplan'
+    'Floorplan'
   const prefix = options?.prefix?.trim() || 'closure_9t'
   return {
-    from: activePlanStep(from),
-    ...(options?.to ? { to: activePlanStep(options.to) } : {}),
+    from,
+    ...(options?.to ? { to: options.to } : {}),
     prefix: policy ? mapAutoClosureWorkspacePrefix(prefix, policy) : prefix,
     variants: presets.map((preset) => ({
       suffix: preset.suffix,

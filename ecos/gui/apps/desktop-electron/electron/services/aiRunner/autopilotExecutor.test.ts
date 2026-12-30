@@ -3,8 +3,7 @@ import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { buildIcs55_9tClosureRecipes, DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
-import { HOLD_RECIPE_ID } from './floorplanSettings'
+import { DEFAULT_RESOLVED_AGENT_PRIORS } from '@ecos/ai-core'
 import type { AutopilotStartRequest } from '@ecos-studio/shared'
 import { EccCliCommandError } from '../eccCli/cliProcess'
 import { outcome, rtl, TestRunner } from './runnerTestKit'
@@ -1082,11 +1081,9 @@ it('emits live ECC calibrated setup/hold repair knobs without duplicate keys or 
   expect(holdRepair.category).toBe('hold_timing')
   expect(
     holdRepair.appliedSets.filter((s) => s.startsWith('timing_opt.hold_margin=')),
-  ).toEqual([])
+  ).toEqual(['timing_opt.hold_margin=0.14'])
   expect(holdRepair.appliedSets.filter((s) => s.startsWith('cts.skew_bound='))).toEqual([
-    buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)
-      ? 'cts.skew_bound=0.05'
-      : 'cts.skew_bound=0.04',
+    'cts.skew_bound=0.05',
   ])
 })
 

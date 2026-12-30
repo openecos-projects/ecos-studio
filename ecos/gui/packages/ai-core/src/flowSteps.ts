@@ -22,6 +22,7 @@ export function normalizeAutopilotStepToken(step?: string | null): string {
     .replace(/^\d+[_ -]+/, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
+    .replace(/^lec\s*@\s*/, 'lec@')
     .replace(/[\s-]+/g, '_')
     .replace(
       /_(ecc|yosys|placeopt|dreamplace|sizer|kepler_formal|opensta|magic|netgen|klayout|yosys_lec)$/,
@@ -55,6 +56,3 @@ export function activePlanStep(step: string): string {
       return token
   }
 }
-
-export const retiredAdvice =
-  /timing[_ -]?opt(?:imization)?(?:[.: ]|$)|sizer|dreamplace|diff[_ -]?(?:sizing|opt)|preplace|legalization/i

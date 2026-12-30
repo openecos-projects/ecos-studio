@@ -41,7 +41,16 @@ const metrics = computed(() => {
       metric(m.stdCellUtilization == null ? null : m.stdCellUtilization * 100, '%'),
     ],
     ['功耗', metric(m.powerMw, 'mW')],
-    ['压降', metric(m.irDropMv, 'mV')],
+    ...(m.irDropMv == null ? [] : [['压降', metric(m.irDropMv, 'mV')]]),
+    ...(m.irDropRatio == null
+      ? []
+      : [['最差电压偏差', metric(m.irDropRatio * 100, '%')]]),
+    ...(m.vddDropRatio == null
+      ? []
+      : [['VDD 供电压降', metric(m.vddDropRatio * 100, '%')]]),
+    ...(m.vssBounceRatio == null
+      ? []
+      : [['VSS 地弹', metric(m.vssBounceRatio * 100, '%')]]),
   ]
 })
 </script>

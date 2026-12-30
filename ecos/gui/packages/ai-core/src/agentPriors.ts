@@ -398,7 +398,7 @@ export const DEFAULT_AGENT_PRIORS_DOCUMENT: AgentPriorsDocument = {
     std_ut_guard: 0.86,
     congestion_limit: 0.35,
     setup_wns_period_ratio_guard: -0.25,
-    trigger_stages: ['cts', 'placement'],
+    trigger_stages: ['timing_optimization', 'cts', 'diff_sizing', 'placement'],
     sample_count: 0,
     estimated_false_prune_rate: 0,
   },

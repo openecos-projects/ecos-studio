@@ -3,7 +3,7 @@
   "aiKitVersion": "0.5.0",
   "aiContractVersion": 1,
   "sourceRepo": "ecc_web",
-  "sourceCommit": "0137c6739428f69760fde87054ad1f086edb654a",
+  "sourceCommit": "b61e53767320de4272b883a248df9bfafbd96dbf",
   "files": [
     {
       "path": "ai-core/package.json",
@@ -19,7 +19,7 @@
     },
     {
       "path": "ai-core/src/agentPriors.ts",
-      "sha256": "89b503764a788368b3f654b98d43c7dcb774bcf5391b6dbd2db677bcc7e55126"
+      "sha256": "3a4f71d8bd01678bccb4132b8c35519f6b27fdd1ca7078b63b466d4071bdc11e"
     },
     {
       "path": "ai-core/src/areaEstimator.test.ts",
@@ -43,11 +43,11 @@
     },
     {
       "path": "ai-core/src/closureRecipes.test.ts",
-      "sha256": "6a48b45680c5d8139a1a5ec1003a0e2be4c72d7130e24c5e8dafd8ebbd649a8f"
+      "sha256": "24cfc5a6c470870ffff78966836b783088fc0391959dc7c5c17f42e0e1361c22"
     },
     {
       "path": "ai-core/src/closureRecipes.ts",
-      "sha256": "90270aaea534a470bd8daec436f1b9e8ef6ce72b8e6f9defe18987eb0e5968df"
+      "sha256": "665c93697d82713c04c53bd46eb4fa333a43a839a1df8d901ff844f0d1d18e01"
     },
     {
       "path": "ai-core/src/contracts.ts",
@@ -55,7 +55,7 @@
     },
     {
       "path": "ai-core/src/demoTemplates.ts",
-      "sha256": "4f6baaab7aa02eee9bbcc4e8b0f5951ab4a0c6e9092952779b79dd4673b25615"
+      "sha256": "b34a7596e6c39620a03b818bfc3de65105633252f5716eda7d7b6514893360f6"
     },
     {
       "path": "ai-core/src/designability.ts",
@@ -63,19 +63,23 @@
     },
     {
       "path": "ai-core/src/diagnosis.ts",
-      "sha256": "77f7a3318686697fe32c4a7159e20121bd645bf3fb2bd9752d53ee44691f6e5b"
+      "sha256": "0aa7528e24eedbbb91c144f0815fce210ec782c26c06c9fd9d4937585cf0eee6"
     },
     {
       "path": "ai-core/src/eventNormalizer.ts",
-      "sha256": "dacc38e7aaa9fd0522674d8e57c79947393e511a3bed2af72fe648e6af925c83"
+      "sha256": "683c57907efe8bde8dfef6fa3ac98f2bc7fc48b61c4d188670f1c8c9dafe2a56"
+    },
+    {
+      "path": "ai-core/src/flowSteps.test.ts",
+      "sha256": "3959124a63a5b234916897c84b2875f9514311e45fe4874557103b4513707e9b"
     },
     {
       "path": "ai-core/src/flowSteps.ts",
-      "sha256": "dc7542bbc6feac5d9dcba45f61ff08dfd602067006606e0ed5242cffbe698985"
+      "sha256": "018ea6b294bbe60d7369eaea64164d83f3a8d0c6b2c8bf29fdd95b174c06fbca"
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "9deab8cefcd610c18e414076c4c1adf3b1b6999332f04db32f9a339c115bab9a"
+      "sha256": "6d4a8822db2795306cc7de16851ad323fc322f496b62088c4a462147ab97b132"
     },
     {
       "path": "ai-core/src/index.ts",
@@ -87,19 +91,19 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.test.ts",
-      "sha256": "70466cbd012317cf4e050baf04fc5eccac47a62c55383b23c92ba1ea84a60e3a"
+      "sha256": "6c54e8dfc15fb318f1276f954b4041d5b415840b212c20f66771e41a4e91f535"
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
-      "sha256": "10d6b3eeccc9cf02e177555df3297ec9639beaa590d7bbf2f0a7831adb7afc0e"
+      "sha256": "7a0cbcdad11c0cf6432e90e75db991de045640e07b18792c9826f2c238391ee4"
     },
     {
       "path": "ai-core/src/playbook.ts",
-      "sha256": "d9d7626a5c08bfb85a07bb806e6201fb359f46e93911f4f69bd9815b0ee62091"
+      "sha256": "d4c5ba637afa35ce22a487baae1fc2e0d677914d548dd310bb200ec5626c35f0"
     },
     {
       "path": "ai-core/src/ppaSolver.ts",
-      "sha256": "13ef065889172ed3c430da47439cf9e3a8a11ebe9470a0cc3914fbd664246db5"
+      "sha256": "4064171cce280107d07d42c5418c0908d15f39028244bde3b9af651c52ae16bc"
     },
     {
       "path": "ai-core/src/proposalPolicy.test.ts",
@@ -127,19 +131,19 @@
     },
     {
       "path": "ai-core/src/tuning.ts",
-      "sha256": "da10b2840bd3d830cc433c93b9539f4a5c59eaf089244d85a97213e3b5cb14b8"
+      "sha256": "78a3b979b5d24eba98ae72924e11c173b5aacfda2fd8325fbe185de4f0c26509"
     },
     {
       "path": "ai-core/src/tuningSupport.test.ts",
-      "sha256": "b81e747d0ddd7f383cae3be386456caedf810ee2048e5662ea80538386a9bf11"
+      "sha256": "faaa9c6ca57469e503010195dc2a0f71a5babbc307f4ffd3cc3bcfc03f88fdba"
     },
     {
       "path": "ai-core/src/tuningSupport.ts",
-      "sha256": "daf31c090dcb0101b2c9e96e7bb4a9d563594a4e1701cbd448425e20f9ada2f9"
+      "sha256": "852f23903d9cb82dfd88e6e7c0f007fd1525d207fc380db4381c4b0b7039410c"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
-      "sha256": "685063651423b2008cc312bc363cf2cb4bb6652f5a3a2b8185b699c4e96c0436"
+      "sha256": "50a50d6702cf48dfb014c8955e83b13a084e7066af3bf865613f6297700e1d07"
     },
     {
       "path": "ai-core/src/verilog.ts",
@@ -183,7 +187,7 @@
     },
     {
       "path": "ai-ui/src/components/AiDeliveryScorecard.vue",
-      "sha256": "5a72cf61a08e50c8d21e471aaa9a510227cc962c3ecbdf0ebd01246ffcd86e7b"
+      "sha256": "b53483f8b6ac0078a9c004533596b23ae20780181edd5a62375ed412c19f1220"
     },
     {
       "path": "ai-ui/src/components/AiDemoGallery.test.ts",
@@ -223,7 +227,7 @@
     },
     {
       "path": "ai-ui/src/components/AiPhase2Cards.test.ts",
-      "sha256": "430bd03a674ac01acd1f408426d247ee107734c9332911f9f2af6400187ed71c"
+      "sha256": "d24a3190a64ff5caa53a9a2d7355cca7cc127976e34138cde1d7d34caba65e48"
     },
     {
       "path": "ai-ui/src/components/AiPhase3Cards.test.ts",
@@ -302,5 +306,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "b71109b9f27e7526b8fbf8b6b14256a98e8bed7799dd4fcd3718bb4ca20c5e51"
+  "bundleSha256": "e9b2e881c0f6411928190ec6c8907654a3cbb6d6128b82a94f5b09524e4a745d"
 }

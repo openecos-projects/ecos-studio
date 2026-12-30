@@ -11,6 +11,7 @@ export function isProtectedWorkspaceParameter(
   valueLiteral: string,
 ): boolean {
   return (
+    /^(?:sizer|dreamplace)\./i.test(unqualifiedKey) ||
     /(^|[._-])(pdk|mpc|paths?|root|filelist|scripts?|command|executable|netlist|sdc|tech_lef|liberty|lef|gds)([._-]|$)/i.test(
       unqualifiedKey,
     ) ||
@@ -40,6 +41,28 @@ const names = (row: CatalogEntry) =>
 
 const unqualified = (key: string) => key.slice(key.lastIndexOf(':') + 1).trim()
 
+const retiredSteps = new Set([
+  'preplace',
+  'diff_opt',
+  'diff_sizing',
+  'legalization',
+  'timing_optimization',
+  'dreamplace',
+])
+
+function retiredStep(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const step = value.trim().replace(/^lec\s*@\s*/i, '')
+  return retiredSteps.has(normalizeAutopilotStepToken(step))
+}
+
+function retiredParameter(key: string): boolean {
+  const name = unqualified(key)
+  return (
+    key.split(':').slice(0, -1).some(retiredStep) || /^(?:sizer|dreamplace)\./i.test(name)
+  )
+}
+
 // Resource budgets and reporting controls do not constitute a design experiment.
 // Keep them out of candidate sets even when an older CLI exposes them as writable.
 function nonDesignControl(key: string): boolean {
@@ -65,40 +88,18 @@ export function isProtectedTuningKey(rawKey: string): boolean {
   )
 }
 
-// Legacy records can still claim native support. They cannot make a retired
-// tool or step writable in a new PlaceOpt tuning session.
-const retiredScope =
-  /^(?:preplace|diff[_ -]?(?:opt|sizing)|legal(?:ization)?|timing[_ -]?opt(?:imization)?|sizer|dreamplace)(?:$|[.:])/i
+// Compatibility only. Current ECC evaluates the registered native option and
+// optimizer model destination, which can change independently of the public spelling.
 const retiredRoutingOption = /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i
-
-export function retiredParameter(key: string): boolean {
-  const trimmed = key.trim()
-  const colon = trimmed.indexOf(':')
-  if (colon >= 0) {
-    const scope = trimmed.slice(0, colon).trim()
-    const normalized = normalizeAutopilotStepToken(scope)
-    const anchor = /^lec@([^@]+)$/.exec(normalized)?.[1]
-    if (
-      retiredScope.test(scope) ||
-      retiredScope.test(normalized) ||
-      (anchor !== undefined && retiredScope.test(anchor))
-    )
-      return true
-  }
-  // PlaceOpt consumes these two timing_opt parameters at CTS and routing.
-  // Match the whole key so a retired step cannot qualify an active parameter.
-  if (/^(?:(?:cts|routing):)?timing_opt\.(?:hold_margin|vt_suffixes)$/.test(trimmed))
-    return false
-  return retiredScope.test(trimmed) || retiredScope.test(unqualified(trimmed))
-}
+const legacyModelInput =
+  /^timing_opt\.(?:vt_suffixes|(?:setup_)?global_routing_rc|placement_wire_(?:rc_corner|resistance_ohm_per_um|capacitance_pf_per_um))$/i
 
 export function isUnsupportedTuningKey(key: string): boolean {
   const name = unqualified(key)
   return (
     nonDesignControl(name) ||
     retiredRoutingOption.test(name) ||
-    // VT suffixes require an explicit recommendation from the runtime catalog.
-    name === 'timing_opt.vt_suffixes' ||
+    legacyModelInput.test(name) ||
     retiredParameter(key)
   )
 }
@@ -117,10 +118,7 @@ export function supportsTuningProposal(row: CatalogEntry, key?: string): boolean
       row.stepId,
       row.step_id,
       row.tool,
-    ].some(
-      (value) =>
-        typeof value === 'string' && retiredParameter(normalizeAutopilotStepToken(value)),
-    ) ||
+    ].some(retiredStep) ||
     row.output_only === true ||
     row.outputOnly === true ||
     row.reporting_only === true ||

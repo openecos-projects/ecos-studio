@@ -29,18 +29,22 @@ it.each([
   },
 )
 
-it('registers Hold and preserves the floorplan when rerunning CTS', () => {
+it('registers Hold and preserves the floorplan when rerunning from placement', () => {
   expect(buildIcs55_9tClosureRecipes().some((r) => r.id === 'hold_closure_9t')).toBe(true)
-  for (const holdMargin of [undefined, 0.123]) {
+  for (const [holdMargin, target] of [
+    [undefined, 0.14],
+    [0.123, 0.2],
+  ]) {
     const [recipe] = buildIcs55_9tClosureRecipes(
       { holdMargin, coreUtil: 0.52 },
       { holdWnsNs: -0.01 },
     )
     expect(recipe.params).toEqual({
+      'timing_opt.hold_margin': target,
       'cts.skew_bound': '0.05',
     })
     expect(recipe.tradeoff).toContain('禁止降低 floorplan.core_util')
-    expect(buildIcs55_9tSweepRequest([recipe]).from).toBe('cts')
+    expect(buildIcs55_9tSweepRequest([recipe]).from).toBe('placement')
   }
 })
 
@@ -52,6 +56,6 @@ it('keeps hold-only comparison candidates off the floorplan and placement densit
   expect(recipes.flatMap((recipe) => recipe.sets).join()).not.toMatch(
     /core_util|target_density/,
   )
-  expect(recipes.flatMap((recipe) => recipe.sets).join()).not.toMatch(/timing_opt|sizer/)
+  expect(recipes[0].params['timing_opt.hold_margin']).toBe(0.14)
   expect(buildIcs55_9tSweepRequest(recipes).from).toBe('placement')
 })

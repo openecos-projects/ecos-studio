@@ -68,7 +68,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   // P0-N01: No leading \b on distinctive token prefixes so adjacent text like `v1ecc_pat_...` is ALWAYS caught!
   /(?:ecc|ecos)_(?:pat|tok|sk|pk)_[A-Za-z0-9_-]{8,}/gi,
   /(?:ghp|gho|ghu|ghs|glpat)_[A-Za-z0-9_-]{8,}/gi,
-  /\b(?:sk|pk|tok|pat|ecos|ecc)_[A-Za-z0-9_-]{8,}/gi,
+  /\b(?:sk|pk|tok|pat)_[A-Za-z0-9_-]{8,}/gi,
   /(?:sk-[A-Za-z0-9_-]{12,}|glpat-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/g,
   /-----BEGIN [A-Z0-9 ]*(?:PRIVATE KEY|OPENSSH PRIVATE KEY|RSA PRIVATE KEY|EC PRIVATE KEY)-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,

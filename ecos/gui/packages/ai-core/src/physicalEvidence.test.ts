@@ -56,7 +56,7 @@ it.each(['setupWnsNs', 'holdWnsNs'] as const)(
       expect(recipes.length).toBeGreaterThan(0)
       for (const recipe of recipes) {
         expect(recipe.params).not.toHaveProperty([util])
-        expect(recipe.fromStep).not.toBe('pre_floorplan')
+        expect(recipe.fromStep).not.toBe('Floorplan')
       }
     }
   },
@@ -253,62 +253,4 @@ it('keeps aliases in the same checkpoint and refuses ambiguous units or conflict
     { ...la, scope: 'final_route', value: 0 },
   ])
     expect(readPpaPhysicalMetrics([la, other]).routeLaTotalOverflow).toBeNull()
-})
-
-it('reads PlaceOpt utilization through CTS and stops warning after routing', () => {
-  const completedSteps = ['05_placement_placeopt', '06_cts_placeopt']
-  const rows = completedSteps.map((scope, index) => ({
-    scope,
-    id: 'effective_std_cell_utilization',
-    value: index ? 0.96 : 0.54,
-  }))
-  const metrics = readPpaPhysicalMetrics(rows)
-  expect(metrics).toMatchObject({
-    stdCellUtilization: 0.96,
-    stdCellUtilizationStage: 'cts',
-  })
-  expect(readPreRouteWarning({ ...metrics, completedSteps })).toMatchObject({
-    stage: 'cts',
-    autoStop: false,
-  })
-  completedSteps.push('07_routing_placeopt')
-  expect(readPreRouteWarning({ ...metrics, completedSteps })).toBeNull()
-  expect(
-    readPpaPhysicalMetrics([
-      ...rows,
-      { scope: '07_routing_placeopt', id: 'route_la_total_overflow', value: 2 },
-    ]).routeLaTotalOverflow,
-  ).toBe(2)
-})
-
-it('discovers only catalogued active timing controls', () => {
-  const legacy = { param: 'timing_opt.hold_margin', firstAffected: 'timing_optimization' }
-  expect(classifyAvailablePpaKnobs([legacy]).supportsHoldMargin).toBe(false)
-  expect(
-    classifyAvailablePpaKnobs([
-      { param: 'cts:timing_opt.hold_margin', firstAffected: 'cts', tool: 'placeopt' },
-      {
-        param: 'routing:timing_opt.vt_suffixes',
-        support: {
-          schemaVersion: 1,
-          catalogued: true,
-          native: 'supported',
-          consumption: 'unknown',
-          recommendable: true,
-        },
-        firstAffected: 'routing',
-        tool: 'placeopt',
-      },
-    ]),
-  ).toMatchObject({
-    supportsHoldMargin: true,
-    supportsVtSuffixes: true,
-    ppaKeys: ['timing_opt.hold_margin', 'timing_opt.vt_suffixes'],
-  })
-  expect(
-    classifyAvailablePpaKnobs([
-      legacy,
-      { param: 'routing:placeopt.hold_margin', tool: 'placeopt' },
-    ]),
-  ).toMatchObject({ supportsHoldMargin: true, ppaKeys: ['placeopt.hold_margin'] })
 })

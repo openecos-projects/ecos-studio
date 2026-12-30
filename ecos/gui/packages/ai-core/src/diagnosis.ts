@@ -1,4 +1,3 @@
-import { normalizeAutopilotStepToken, retiredAdvice } from './flowSteps.js'
 import type { ResolvedAgentPriors } from './agentPriors.js'
 import type {
   AiActionSuggestion,
@@ -52,10 +51,10 @@ export const GUIDED_REPAIR_KNOBS = {
     max: null,
     step: 1,
   },
-  'cts.skew_bound': {
-    label: '时钟偏斜上限',
-    min: 0.04,
-    max: 0.06,
+  'timing_opt.hold_margin': {
+    label: '保持时间修复裕量',
+    min: 0,
+    max: 0.5,
     step: 0.01,
     unit: 'ns',
     valueType: 'number',
@@ -109,10 +108,8 @@ const setupFailure =
   /timing[ _.-](?:violation|fail|not met)|setup[ _.-]+(?:violation|fail|slack|wns|shortfall|timing)|negative slack|wns\s*[:=]?\s*-/i
 
 export function utilizationOverflow(evidence: string): number | null {
-  const physicalTool =
-    /placeopt|dreamplace|sizer|input_error|tool_error|utilization_overflow/i.test(
-      evidence,
-    )
+  const optimizer =
+    /\b(?:placeopt|sizer)\b|input_error|tool_error|utilization_overflow/i.test(evidence)
   for (const match of evidence.matchAll(
     /\butilization\s*(?:is|[:=])?\s*(\d+(?:\.\d+)?)\s*%([^\n]*)/gi,
   )) {
@@ -120,7 +117,7 @@ export function utilizationOverflow(evidence: string): number | null {
     if (
       percent > 99 &&
       Number.isFinite(percent) &&
-      (physicalTool || /(?:larger than|exceeds?|>)\s*99(?:\.0+)?\s*%/i.test(match[2]))
+      (optimizer || /(?:larger than|exceeds?|>)\s*99(?:\.0+)?\s*%/i.test(match[2]))
     )
       return percent
   }
@@ -134,7 +131,6 @@ export function utilizationRescue(current?: number | null) {
 }
 
 export function inspectStepFailureEvidence(stepId: string, evidence: string) {
-  stepId = normalizeAutopilotStepToken(stepId)
   const sources = (category: string, rootCauseLabel: string, summary: string) =>
     ({ kind: 'sources', category, rootCauseLabel, summary }) as const
   if (
@@ -154,7 +150,7 @@ export function inspectStepFailureEvidence(stepId: string, evidence: string) {
     return {
       kind: 'congestion',
       category: 'utilization_overflow',
-      rootCauseLabel: '标准单元利用率溢出',
+      rootCauseLabel: '布局利用率溢出',
       summary: `实测利用率 ${overflow}%。固定框架请先核对可用面积，勿自动扩框。`,
     } as const
   if (
@@ -327,7 +323,6 @@ function repairFor({
   notice?: RepairNotice
   setupWns?: number | null
 }) {
-  stepId = normalizeAutopilotStepToken(stepId)
   function setting(key: Knob) {
     const value = params[key]
     if (typeof value === 'string' || typeof value === 'boolean') return value
@@ -409,10 +404,14 @@ function repairFor({
     (!stepId || ['sta', 'routing', 'timing_optimization', 'cts'].includes(stepId)) &&
     category === 'hold'
   ) {
-    const skew = current('cts.skew_bound')
-    if (skew !== null && skew <= 0.05) return null
-    return plan('cts', '收紧时钟偏斜上限，并复查保持时间和建立时间。', [
-      field('cts.skew_bound', 0.05, '调整时钟树后，重新布线并复查各时序角的短路径。'),
+    const margin = current('timing_opt.hold_margin') ?? 0
+    if (margin >= 0.25) return null
+    return plan('placement', '提高保持时间修复裕量，并复查建立时间。', [
+      field(
+        'timing_opt.hold_margin',
+        Math.min(0.25, Math.max(0.03, margin + 0.03)),
+        '为短路径增加保持时间裕量，修复后检查新增延迟对建立时间的影响。',
+      ),
     ])
   }
   if (
@@ -531,10 +530,9 @@ export function matchKnownCase(
     ? priors.preRoutePruneGates.stdUtGuard
     : 0.85
   function advice(hint: string | null | undefined, fallback: string) {
-    const calibrated =
-      retiredAdvice.test(hint ?? '') || /core_util|enable_timing/i.test(hint ?? '')
-        ? ''
-        : sanitizePriorText(hint ?? '')
+    const calibrated = /core_util|enable_timing/i.test(hint ?? '')
+      ? ''
+      : sanitizePriorText(hint ?? '')
     return calibrated ? { advice: calibrated, calibrated: true } : { advice: fallback }
   }
   const text = [input.category, input.failedStep, input.errorText].join(' ')
@@ -601,7 +599,7 @@ export function matchKnownCase(
       title: '标准单元密度过高',
       ...advice(
         hints?.densityCliffAdvice,
-        '请检查 CTS 后的实测标准单元利用率、路由分层溢出与最终 DRC 总数。高密度只能提示风险。',
+        '请检查时序优化后的实测标准单元利用率、路由分层溢出与最终 DRC 总数。高密度只能提示风险。',
       ),
     }
   }
@@ -611,7 +609,7 @@ export function matchKnownCase(
       title: '短路径保持时间违例',
       ...advice(
         hints?.holdBloatAdvice,
-        'ICS55 9T 短路径 Hold 违例优先通过 cts.skew_bound=0.05 与 cts.max_fanout 平衡修复，避免过度降频。',
+        'ICS55 9T 短路径 Hold 违例优先通过 timing_opt.hold_margin=0.05 与 cts.max_fanout 平衡修复，避免过度降频。',
       ),
     }
   }

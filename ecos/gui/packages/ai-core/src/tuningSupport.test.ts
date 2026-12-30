@@ -1,11 +1,8 @@
 import { expect, it } from 'vitest'
 import {
-  activePlanStep,
-  mergeTuningTargets,
   createTuningParameterFilter,
   isForbiddenTuningParam,
   isProtectedTuningKey,
-  isUnsupportedTuningKey,
   resolveTuningParameter,
   supportsTuningProposal,
 } from './index.js'
@@ -48,7 +45,7 @@ it('allows future audited support without rewriting the old routing fallback', (
 
 it('keeps model inputs, output switches and budget controls out of older catalogs', () => {
   for (const param of [
-    'timing_opt.hold_rc_mode',
+    'timing_opt.vt_suffixes',
     'timing_opt.setup_global_routing_rc',
     'timing_opt.global_routing_rc',
     'timing_opt.placement_wire_rc_corner',
@@ -56,7 +53,6 @@ it('keeps model inputs, output switches and budget controls out of older catalog
     'timing_opt.placement_wire_resistance_ohm_per_um',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
-    expect(supportsTuningProposal({ param, support })).toBe(false)
     expect(
       supportsTuningProposal({ param, support: { ...support, recommendable: false } }),
     ).toBe(false)
@@ -71,11 +67,13 @@ it('keeps model inputs, output switches and budget controls out of older catalog
     'routing:route.RT.-thread_number',
     'floorplan.die_builder.mode',
     'pdk.gds',
+    'sizer.hold_stage.hold_margin',
+    'placement:dreamplace.target_density',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
     expect(supportsTuningProposal({ param, support })).toBe(false)
   }
-  const row = { param: 'cts.skew_bound', support }
+  const row = { param: 'timing_opt.hold_margin', support }
   expect(supportsTuningProposal(row)).toBe(true)
   expect(supportsTuningProposal({ ...row, output_only: true })).toBe(false)
   expect(supportsTuningProposal({ ...row, support: null })).toBe(false)
@@ -102,84 +100,40 @@ it('disambiguates exact readers and rejects unknown or conflicting declarations'
   expect(resolveTuningParameter([route, route], key)).toBeUndefined()
 })
 
-it.each([
-  ['preplace', 'placement'],
-  ['diff_opt', 'placement'],
-  ['diff_sizing', 'placement'],
-  ['legalization', 'cts'],
-  ['timing_optimization', 'routing'],
-])(
-  'keeps %s out of new tuning runs even for a historical supported row',
-  (step, active) => {
-    expect(mergeTuningTargets(null, { fromStep: step }).fromStep).toBe(active)
-    expect(
-      supportsTuningProposal({ param: step + ':place.target_density', support }),
-    ).toBe(false)
-    expect(
-      supportsTuningProposal({
-        param: 'place.target_density',
-        firstAffected: step,
-        support,
-      }),
-    ).toBe(false)
-    expect(
-      supportsTuningProposal({
-        param: 'place.target_density',
-        firstAffected: 'placement',
-        tool: 'placeopt',
-        support,
-      }),
-    ).toBe(true)
-  },
-)
-
-it.each(['timing_opt.hold_margin', 'timing_opt.vt_suffixes'])(
-  'resolves catalogued PlaceOpt parameter %s only for active scopes',
-  (param) => {
-    const row = { param, firstAffected: 'cts', tool: 'placeopt', support }
-    if (param === 'timing_opt.vt_suffixes')
-      expect(supportsTuningProposal({ param })).toBe(false)
-    for (const key of [param, 'cts:' + param, 'routing:' + param]) {
-      expect(isProtectedTuningKey(key)).toBe(false)
-      expect(isUnsupportedTuningKey(key)).toBe(param === 'timing_opt.vt_suffixes')
-      expect(resolveTuningParameter([row], key)).toBe(row)
-      expect(resolveTuningParameter([], key)).toBeUndefined()
-      expect(
-        resolveTuningParameter([{ ...row, recommendable: false }], key),
-      ).toBeUndefined()
-    }
-  },
-)
-
-it.each([
-  'timing_optimization:timing_opt.hold_margin',
-  'timing_opt:timing_opt.hold_margin',
-  'timing_optimization:timing_opt.vt_suffixes',
-  'placement:timing_opt.hold_margin',
-  'lec@diff_sizing:place.target_density',
-  '11_timing_optimization_sizer:place.target_density',
-  'sizer.hold_stage.hold_margin',
-  'dreamplace.target_density',
-  'placement:dreamplace.target_density',
-  'preplace.target_density',
-  'legalization.mode',
-  'diff_opt.mode',
-  'diff_sizing.mode',
-])('rejects retired or invalid tuning key %s even with declared support', (param) => {
-  expect(isProtectedTuningKey(param)).toBe(true)
-  expect(isUnsupportedTuningKey(param)).toBe(true)
-  expect(isForbiddenTuningParam(param, { param, support })).toBe(true)
-})
-
-it('translates historical selectors only at plan construction', () => {
-  expect(activePlanStep('11_timing_optimization_sizer')).toBe('routing')
-  expect(activePlanStep('lec@diff_sizing')).toBe('lec@placement')
-  expect(activePlanStep('06_cts_placeopt')).toBe('cts')
-  expect(
-    supportsTuningProposal({
-      param: 'place.target_density',
-      stepId: '08_diff_sizing_dreamplace',
-      support,
-    }),
-  ).toBe(false)
+it('blocks retired scopes and tools even for otherwise supported rows', () => {
+  for (const param of [
+    'preplace:place.target_density',
+    'diff_opt:place.target_density',
+    'diff_sizing:place.target_density',
+    'legalization:place.target_density',
+    'legal:place.target_density',
+    'lec@diff_opt:place.target_density',
+    'lec@diff_sizing:place.target_density',
+    '11_timing_optimization_sizer:place.target_density',
+    'timing_optimization:timing_opt.hold_margin',
+    'timing_opt:timing_opt.hold_margin',
+    'sizer.hold_stage.hold_margin',
+    'placement:dreamplace.target_density',
+  ]) {
+    expect(supportsTuningProposal({ param })).toBe(false)
+    expect(supportsTuningProposal({ param, support })).toBe(false)
+  }
+  expect(supportsTuningProposal({ param: 'timing_opt.vt_suffixes' })).toBe(false)
+  expect(supportsTuningProposal({ param: 'timing_opt.vt_suffixes', support })).toBe(true)
+  const param = 'timing_opt.hold_margin'
+  for (const field of [
+    'firstAffected',
+    'first_affected',
+    'step',
+    'stepId',
+    'step_id',
+    'tool',
+  ]) {
+    const retired = field === 'tool' ? 'dreamplace' : '11_timing_optimization_sizer'
+    expect(supportsTuningProposal({ param, support, [field]: retired })).toBe(false)
+  }
+  const row = { param, firstAffected: 'placement', tool: 'placeopt', support }
+  expect(supportsTuningProposal(row)).toBe(true)
+  expect(supportsTuningProposal({ ...row, param: 'placement:' + param })).toBe(true)
+  expect(createTuningParameterFilter([row])('timing_opt:' + param)).toBe(false)
 })

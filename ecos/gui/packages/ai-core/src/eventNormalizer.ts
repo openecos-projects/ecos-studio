@@ -1,5 +1,3 @@
-import { activePlanStep } from './flowSteps.js'
-import { retiredParameter } from './tuningSupport.js'
 import {
   AI_CONTRACT_VERSION,
   type AiActionSuggestion,
@@ -282,19 +280,7 @@ function normalizePayload(
     case 'visual.capture':
       return { type: 'visual_capture', capture: event.capture }
     case 'action_suggestions':
-      return {
-        type: 'action_suggestions',
-        actions: event.actions.map(normalizeAction).flatMap((action) => {
-          if (action.kind !== 'fork_and_run') return [action]
-          // A retired setting invalidates the whole proposal. Never run a
-          // partial patch or rewrite historical jump-to-step actions.
-          if (action.sets?.some((entry) => retiredParameter(entry.split('=', 1)[0])))
-            return []
-          return [
-            action.stepId ? { ...action, stepId: activePlanStep(action.stepId) } : action,
-          ]
-        }),
-      }
+      return { type: 'action_suggestions', actions: event.actions.map(normalizeAction) }
     case 'rtl.proposal':
       return { type: 'rtl_diff_proposal', proposal: proposalCard(event.proposal) }
     case 'macro.proposal':

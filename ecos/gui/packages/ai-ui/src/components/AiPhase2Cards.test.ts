@@ -303,7 +303,7 @@ describe('AiAutoClosurePanel', () => {
     await wrapper.get('.launch-btn').trigger('click')
     expect(wrapper.emitted('launchSweep')?.[0][0]).toMatchObject({
       prefix: 'cand_closure_9t',
-      from: 'placement',
+      from: 'Placement',
     })
     expect(wrapper.emitted('launchSweep')?.[0][1]).toHaveLength(3)
     await wrapper.setProps({ sweepPrefix: 'cand_alt' })
