@@ -801,7 +801,7 @@ export type EccRuntimeEvent =
       interruptedOperationId?: string
       logFile?: string
       message?: string
-      reason: 'unexpected' | 'shutdown'
+      reason: 'unexpected' | 'shutdown' | 'unavailable'
       signal: string | null
       type: 'runtime.exited'
       workspaceDirectory?: string

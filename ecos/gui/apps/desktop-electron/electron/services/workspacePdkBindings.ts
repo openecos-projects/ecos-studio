@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path'
+import { dirname, isAbsolute, resolve } from 'node:path'
 import {
   type EccWorkspaceCreateRequest,
   type EccWorkspaceOpenRequest,
@@ -36,7 +36,12 @@ export interface WorkspacePdkBindingDependencies {
     registerProjectRoot(path: string): Promise<string>
     writeProjectTextFile(path: string, content: string): Promise<void>
   }
+  projectEccConfigService?: Pick<
+    import('./projectEccConfigService').ProjectEccConfigService,
+    'read'
+  >
   pdkInventoryService: {
+    importInstallation?: PdkInventoryService['importInstallation']
     bindInstallation: PdkInventoryService['bindInstallation']
     previewWorkspaceInstallation(
       request: PdkWorkspacePreviewRequest,
@@ -117,7 +122,9 @@ export async function prepareWorkspaceCreateBindingPlan(
       requirement,
     })
     if (!binding) {
-      throw new Error('Project PDK Requirement is unbound')
+      if (!request.deriveFrom || !isIcs55Family(requirement.familyId))
+        throw new Error('Project PDK Requirement is unbound')
+      await bindImportedForkPdk(dependencies, { projectId, projectRoot, requirement })
     }
   }
   const installation = await dependencies.pdkInventoryService.validateWorkspace({
@@ -133,6 +140,44 @@ export async function prepareWorkspaceCreateBindingPlan(
       installation.root,
     ),
   }
+}
+
+async function bindImportedForkPdk(
+  dependencies: WorkspacePdkBindingDependencies,
+  request: PdkResolveBindingRequest,
+) {
+  const { projectRoot, projectId, requirement } = request
+  const { pdkInventoryService: inventory, projectEccConfigService: config } = dependencies
+  const manifest =
+    await dependencies.projectManagementReadService?.readManifest(projectRoot)
+  if (
+    !manifest ||
+    manifest.project_id !== projectId ||
+    !inventory.importInstallation ||
+    !config
+  )
+    throw new Error('Project PDK Requirement is unbound')
+  const declared = await config.read(projectRoot)
+  const family = declared.pdkName.trim() || manifest.base_design.pdk?.trim()
+  if (family && !isIcs55Family(family))
+    throw new Error('Project PDK family does not match the requirement')
+  const configured = declared.pdkRoot.trim() || manifest.base_design.pdk_root?.trim()
+  const root = configured
+    ? resolve(projectRoot, configured)
+    : process.env.ECC_PDK_ROOT || process.env.CHIPCOMPILER_ICS55_PDK_ROOT
+  if (!root || !isAbsolute(root)) throw new Error('Project PDK Requirement is unbound')
+  const installation = await inventory.importInstallation(
+    {
+      root,
+      familyId: requirement.familyId,
+      displayName: 'ICS55',
+    },
+    requirement,
+  )
+  await inventory.bindInstallation(
+    { ...request, installationId: installation.id },
+    { preserveDifferentBinding: true },
+  )
 }
 
 export async function commitDeferredWorkspacePdkBinding(

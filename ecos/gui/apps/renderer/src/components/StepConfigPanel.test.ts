@@ -3,6 +3,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import PrimeVue from 'primevue/config'
+import {
+  createStepConfigSession,
+  stepConfigSessionKey,
+} from './step-config/stepConfigSession'
 import { StepEnum } from '@/api/type'
 
 const testState = vi.hoisted(() => ({
@@ -138,6 +143,56 @@ describe('StepConfigPanel', () => {
     testState.flowProjectionAvailable = undefined
     testState.routeParameter = 'route.bottom_layer'
     useWorkspaceLifecycle().closeSession()
+  })
+
+  it('stages frequency as a number immediately, resets, and saves the workspace key', async () => {
+    const { default: editor } = await vi.importActual<
+      typeof import('./step-config/StepConfigDynamicView.vue')
+    >('./step-config/StepConfigDynamicView.vue')
+    const session = createStepConfigSession()
+    const param = 'design.frequency_mhz'
+    session.load(
+      StepEnum.SYNTHESIS,
+      'synthesis',
+      1,
+      { [param]: 100 },
+      { [param]: { param, type: 'float', defaultValue: 100, hasDefault: true } },
+    )
+    const wrapper = mount(StepConfigPanel, {
+      props: { step: StepEnum.SYNTHESIS },
+      global: {
+        plugins: [PrimeVue],
+        provide: { [stepConfigSessionKey]: session },
+        stubs: { StepConfigDynamicView: editor },
+      },
+    })
+    const input = wrapper.get<HTMLInputElement>('.sc-field input')
+    const save = wrapper.get<HTMLButtonElement>('button.btn-primary')
+    const reset = wrapper
+      .get<HTMLButtonElement>('.ri-arrow-go-back-line')
+      .element.closest('button')!
+    expect(save.element.disabled).toBe(true)
+    await input.setValue('')
+    expect(save.element.disabled).toBe(true)
+    await input.trigger('blur')
+    expect(input.element.value).toBe('100')
+    await input.setValue('200')
+    expect(save.element.disabled).toBe(false)
+    expect(reset.disabled).toBe(false)
+    expect(session.changesFor(StepEnum.SYNTHESIS)).toMatchObject([{ param, after: 200 }])
+    reset.click()
+    await flushPromises()
+    expect(input.element.value).toBe('100')
+    expect(save.element.disabled).toBe(true)
+    expect(reset.disabled).toBe(true)
+    await input.setValue('200.5')
+    await save.trigger('click')
+    expect(wrapper.emitted('saveStaged')).toHaveLength(1)
+    session.markSaved(session.changesFor(StepEnum.SYNTHESIS))
+    await flushPromises()
+    expect(input.element.value).toBe('200.5')
+    expect(save.element.disabled).toBe(true)
+    wrapper.unmount()
   })
 
   it('shows a visible banner when saving parameters fails', () => {

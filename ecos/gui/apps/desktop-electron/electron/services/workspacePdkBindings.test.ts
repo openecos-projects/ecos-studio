@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { PdkInventoryService } from './pdkInventoryService'
+import { ProjectEccConfigService } from './projectEccConfigService'
+import { describe, expect, it, vi, onTestFinished } from 'vitest'
 import {
   authorizeBackendProjectRootForCreate,
   commitDeferredWorkspacePdkBinding,
@@ -283,6 +288,81 @@ describe('prepareWorkspaceCreateBinding', () => {
       projectRoot: '/projects/demo',
       requirement,
     })
+  })
+
+  it.each([
+    'ecc.toml',
+    'ECC_PDK_ROOT',
+    'project.json',
+    'invalid',
+    'wrong version',
+    'missing',
+  ])('checks the imported fork PDK from %s before binding', async (source) => {
+    const root = await mkdtemp(join(tmpdir(), 'fork-pdk-'))
+    onTestFinished(async () => {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    })
+    const pdk = join(root, 'kit')
+    await mkdir(pdk)
+    if (source !== 'missing')
+      await writeFile(
+        join(pdk, 'VERSION'),
+        source === 'invalid' ? 'ics55-v1' : 'ics55-v2',
+      )
+    vi.stubEnv('ECC_PDK_ROOT', source === 'ECC_PDK_ROOT' ? pdk : undefined)
+    vi.stubEnv('CHIPCOMPILER_ICS55_PDK_ROOT', undefined)
+    if (!['ECC_PDK_ROOT', 'project.json'].includes(source))
+      await writeFile(join(root, 'ecc.toml'), '[pdk]\nname="ics55"\nroot="kit"')
+    const inventory = new PdkInventoryService({
+      inventoryPath: join(root, 'inventory.json'),
+      verifyIcs55Root: async () => ({
+        techLef: 'tech.lef',
+        cellLefs: ['cell.lef'],
+        liberty: ['cell.lib'],
+      }),
+    })
+    const { dependencies } = createDependencies()
+    dependencies.projectManagementReadService.readManifest.mockResolvedValue({
+      project_id: 'demo',
+      base_design: {
+        pdk: 'ics55',
+        pdk_root: source === 'project.json' ? pdk : undefined,
+        pdk_requirement:
+          source === 'wrong version'
+            ? { familyId: 'ics55', version: '2.1.0', manualConfig: null }
+            : undefined,
+      },
+    })
+    const prepared = prepareWorkspaceCreateBinding(
+      {
+        ...dependencies,
+        projectEccConfigService: new ProjectEccConfigService(vi.fn()),
+        pdkInventoryService: inventory,
+      },
+      {
+        commandId: 'fork',
+        projectRoot: root,
+        projectId: 'demo',
+        targetDirectory: join(root, 'new'),
+        workspaceBindings: {},
+        workspaceSpec: {},
+        deriveFrom: { workspaceId: 'source' },
+      },
+    )
+    if (['missing', 'invalid', 'wrong version'].includes(source)) {
+      await expect(prepared).rejects.toThrow(/PDK/)
+      expect(await inventory.listBindings()).toEqual([])
+      expect(await inventory.listInstallations()).toEqual([])
+    } else {
+      expect((await prepared).workspaceBindings.pdk).toMatchObject({ root: pdk })
+      expect(await inventory.listBindings()).toMatchObject([
+        { projectId: 'demo', projectRoot: root },
+      ])
+      expect(await inventory.listInstallations()).toMatchObject([
+        { ownership: 'imported', readiness: 'ready', root: pdk },
+      ])
+    }
   })
 
   it('resolves the ECC manifest PDK family through inventory only for derived workspaces', async () => {

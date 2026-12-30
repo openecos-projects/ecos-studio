@@ -45,6 +45,24 @@
           </button>
         </div>
       </header>
+      <div
+        v-if="missingTool"
+        role="alert"
+        class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--warn-color) bg-(--warn-bg) p-3 text-sm"
+      >
+        <span>{{
+          ui(
+            'ecc-fe is missing. Install Frontend Flow to create or open a frontend workspace.',
+          )
+        }}</span>
+        <button
+          type="button"
+          :class="secondaryActionClass"
+          @click="router.push('/tools')"
+        >
+          {{ ui('Open Resource Manager') }}
+        </button>
+      </div>
 
       <section
         aria-labelledby="recent-frontend-workspaces"
@@ -244,7 +262,7 @@
 </template>
 
 <script setup lang="ts">
-import type { FrontendInputs } from '@ecos-studio/shared'
+import { FRONTEND_TOOL_MISSING, type FrontendInputs } from '@ecos-studio/shared'
 import FrontendProjectPreview from '@/components/frontend/FrontendProjectPreview.vue'
 import { ui, formatLocale } from '@/i18n/messages'
 
@@ -323,6 +341,15 @@ function clearFilters() {
   statusFilter.value = 'all'
 }
 
+const missingTool = ref(false)
+onMounted(async () => {
+  try {
+    const catalog = await getDesktopApi().runtime.frontend.catalog()
+    missingTool.value = catalog.code === FRONTEND_TOOL_MISSING.code
+  } catch {
+    // A transient RPC error does not establish that the executable is missing.
+  }
+})
 onMounted(async () => {
   await loadRecentProjects()
   prefillManagedProjectWorkspace()

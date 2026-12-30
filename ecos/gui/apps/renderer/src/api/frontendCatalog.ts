@@ -1,5 +1,6 @@
 import { getDesktopApi } from '@/platform/desktop'
 import { toDesktopBridgeData } from './desktopPayload'
+import { FRONTEND_TOOL_MISSING } from '@ecos-studio/shared'
 import { CMDEnum, ResponseEnum, type ResponseData } from './type'
 
 export interface FrontendCpuPortContract {
@@ -203,6 +204,8 @@ export async function listFrontendCatalogApi(): Promise<
   ResponseData<FrontendCatalogPayload>
 > {
   const data = await getDesktopApi().runtime.frontend.catalog()
+  if (data.code === FRONTEND_TOOL_MISSING.code)
+    throw new Error('Install Frontend Flow (ecc-fe) in Resource Manager.')
   return {
     cmd: CMDEnum.catalog_list,
     data: parseFrontendCatalogPayload(data),

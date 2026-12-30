@@ -144,6 +144,7 @@ export type {
   ProjectWorkspaceFlows,
   ProjectWorkspaceFlowsRequest,
 } from './contracts/projectWorkspaceFlows.ts'
+export { FRONTEND_TOOL_MISSING } from './contracts/designRuntime.ts'
 export type {
   DesignRuntimeCancelRequest,
   DesignRuntimeEvent,

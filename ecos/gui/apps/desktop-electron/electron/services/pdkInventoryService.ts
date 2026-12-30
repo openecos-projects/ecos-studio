@@ -114,6 +114,7 @@ export class PdkInventoryService {
 
   async importInstallation(
     request: PdkImportRequest & Pick<PdkInstallationRecord, 'origin'>,
+    forkRequirement?: PdkRequirement,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const root = await canonicalDirectory(request.root)
@@ -121,6 +122,14 @@ export class PdkInventoryService {
       const existing = inventory.installations.find(
         (installation) => installation.root === root,
       )
+      if (existing && forkRequirement) {
+        if (
+          existing.origin?.provider === 'ecosup' &&
+          existing.root !== this.activeEcosupRoot
+        )
+          throw new Error('Cannot fork with an archived PDK Installation')
+        return this.checkedForkInstallation(existing, forkRequirement)
+      }
       if (existing) {
         if (request.origin && !isDeepStrictEqual(existing.origin, request.origin)) {
           existing.origin = request.origin
@@ -142,10 +151,32 @@ export class PdkInventoryService {
         ownership: 'imported',
         registrySha256: null,
       }
+      const checked =
+        forkRequirement &&
+        (await this.checkedForkInstallation(installation, forkRequirement))
       inventory.installations.push(installation)
       await this.writeInventory(inventory)
-      return await this.snapshot(installation)
+      return checked ?? (await this.snapshot(installation))
     })
+  }
+
+  // Automatic imports must prove readiness before changing the user's inventory.
+  private async checkedForkInstallation(
+    installation: PdkInstallationRecord,
+    requirement: PdkRequirement,
+  ) {
+    const snapshot = await this.snapshot(installation)
+    if (
+      snapshot.readiness !== 'ready' ||
+      !installationSatisfiesRequirement(snapshot, requirement)
+    )
+      throw new Error(
+        'Project PDK is not ready or does not match the requirement. ' +
+          (snapshot.reason ?? describeRequirementMismatch(snapshot, requirement)),
+      )
+    if (requirement.manualConfig)
+      await assertManualPdkConfiguration(installation.root, requirement.manualConfig)
+    return snapshot
   }
 
   async registerManagedInstallation(

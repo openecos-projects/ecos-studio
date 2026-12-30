@@ -414,6 +414,24 @@ describe('WorkspaceStepConfigDialog', () => {
     wrapper.unmount()
   })
 
+  it('persists synthesis frequency as an unscoped workspace parameter', async () => {
+    testState.flowProjectionAvailable = true
+    testState.synthesisParameter = 'design.frequency_mhz'
+    const wrapper = await mountDialog(StepEnum.SYNTHESIS, true)
+    await wrapper.get('.step-config-root input').setValue('200')
+    await clickButton(wrapper, 'Save active')
+    await flushPromises()
+    expect(testState.persist).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stepId: 'synthesis',
+        parameters: { 'design.frequency_mhz': 200 },
+        expectedWorkspaceRevision: 1,
+      }),
+    )
+    expect(wrapper.emitted('saved')).toEqual([[new Map([['design.frequency_mhz', 200]])]])
+    wrapper.unmount()
+  })
+
   it('saves immediately when no executed steps are affected', async () => {
     testState.flowProjectionAvailable = true
     const wrapper = await mountDialog(StepEnum.PLACEMENT)

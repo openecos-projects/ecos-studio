@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { EXPECTED_ECC_BUNDLE_VERSION } from '@ecos-studio/shared'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import {
@@ -756,6 +757,72 @@ describe('ResourceManagerService', () => {
     await expect(service.importPdkPath(pdk)).resolves.toMatchObject({
       description: 'ICSPROUT 55nm 9T process library (ICS55 9T)',
       installed_version: 'ics55-v2',
+    })
+  })
+
+  it('pins the default ECC catalog on remote, cached and offline reads without relabeling old archives', async () => {
+    const root = await createTempDir('ecc-catalog-')
+    const dirs = testResourceDirs(root)
+    const stale = {
+      name: 'ecc',
+      versions: [
+        {
+          version: '0.1.0-alpha.12',
+          platforms: {
+            'linux-x86_64': {
+              url: 'https://example.org/old.tar.gz',
+              sha256: 'a'.repeat(64),
+              size: 500,
+            },
+          },
+        },
+      ],
+    }
+    const offline = async () => {
+      throw new Error('offline')
+    }
+    const online = async () =>
+      new Response(
+        JSON.stringify({ schema_version: 2, tools: [stale], pdks: [], mpcs: [] }),
+      )
+    for (const fetchImpl of [offline, online, offline]) {
+      const service = new ResourceManagerService({ ...dirs, fetchImpl })
+      const ecc = await service.getResource('tool:ecc')
+      expect(ecc).toMatchObject({
+        available_versions: [EXPECTED_ECC_BUNDLE_VERSION],
+        size: null,
+        actions: [],
+      })
+      expect(ecc.installed_version).toBeNull()
+    }
+  })
+
+  it('uses the matching ECC asset even when the registry lists a stale version first', async () => {
+    const root = await createTempDir('ecc-matching-')
+    const tool = {
+      name: 'ecc',
+      versions: ['0.1.0-alpha.12', EXPECTED_ECC_BUNDLE_VERSION].map((version, index) => ({
+        version,
+        platforms: {
+          'all-platform': {
+            url: 'https://example.org/' + version,
+            sha256: 'a'.repeat(64),
+            size: 100 + index,
+          },
+        },
+      })),
+    }
+    const service = new ResourceManagerService({
+      ...testResourceDirs(root),
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ schema_version: 2, tools: [tool], pdks: [], mpcs: [] }),
+        ),
+    })
+    expect(await service.getResource('tool:ecc')).toMatchObject({
+      available_versions: [EXPECTED_ECC_BUNDLE_VERSION],
+      size: 101,
+      actions: ['install'],
     })
   })
 

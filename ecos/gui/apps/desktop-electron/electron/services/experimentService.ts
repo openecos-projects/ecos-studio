@@ -173,8 +173,26 @@ export function diskPressure(
 }
 
 export async function experimentReadiness(
-  context: Context,
+  context: Context | Promise<Context>,
 ): Promise<ExperimentReadiness> {
+  // Include ownership, snapshot and inventory lookups in the same deadline.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      Promise.resolve(context).then(readResources),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Local resource check timed out.')),
+          12000,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function readResources(context: Context): Promise<ExperimentReadiness> {
   const { snapshot, cli } = context
   const { spec, design, params, installation, scope, max } = describe(context)
   const disk = await statfs(context.manifest?.root_path ?? snapshot.directory).catch(

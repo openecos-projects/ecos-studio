@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import PreRunPreflightDialog from './PreRunPreflightDialog.vue'
 import ExperimentCard from './ExperimentCard.vue'
 import ReceiptActions from './ReceiptActions.vue'
 
@@ -32,6 +33,44 @@ const readiness = {
   missingChecks: ['drc', 'lvs'],
   emir: 'synthetic',
 }
+it.each(['rejection', 'timeout'])(
+  'releases preflight after %s and lets the user retry',
+  async (failure) => {
+    vi.useFakeTimers()
+    const stalled = Promise.withResolvers<typeof readiness>()
+    experimentReadiness
+      .mockImplementationOnce(() =>
+        failure === 'timeout' ? stalled.promise : Promise.reject(Error('offline')),
+      )
+      .mockResolvedValueOnce(readiness)
+    const wrapper = mount(PreRunPreflightDialog, {
+      props: { visible: true, handle: 'ws', canRun: true, issues: [] },
+      global: { stubs: { Dialog: { template: '<div><slot/></div>' } } },
+    })
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      if (failure === 'timeout') {
+        expect(wrapper.get('.wb-primary').attributes('disabled')).toBeDefined()
+        await vi.advanceTimersByTimeAsync(15000)
+      }
+      expect(wrapper.text()).not.toContain('Checking local resources')
+      expect(wrapper.get('[role=alert]').text()).toContain('Readiness unavailable')
+      expect(wrapper.get('.wb-primary').attributes('disabled')).toBeUndefined()
+      await wrapper.get('[role=alert] button').trigger('click')
+      await flushPromises()
+      stalled.resolve({ ...readiness, cores: 99 })
+      await flushPromises()
+      expect(wrapper.text()).toContain('8 CPU')
+      expect(wrapper.text()).not.toContain('99 CPU')
+      await wrapper.findAll('button').at(-2)!.trigger('click')
+      expect(wrapper.emitted('close')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  },
+)
+
 it('shows resource pressure, actual selected steps, hard macro risks and incomplete SDC', async () => {
   experimentReadiness.mockResolvedValueOnce(readiness)
   const wrapper = mount(ExperimentCard, {

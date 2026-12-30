@@ -1443,6 +1443,16 @@ export function useWorkspace() {
           await unbindWorkspaceWindow(claimedCreatePath)
           if (!isLatestCreation()) return false
         }
+        // Register the manifest-verified owner before activation triggers reads,
+        // just as when opening an existing backend workspace.
+        if (designTool === 'backend') {
+          const projectRoot = creationConfig?.project_context?.project_root
+          await registerProjectManagedReadScope(
+            canonicalProjectRoot,
+            projectRoot ? { projectRoot } : null,
+          )
+          if (!isLatestCreation()) return false
+        }
         await persistCurrentProjectPath(createdProject.path, candidateRootOwner)
         candidateProjectPathPersisted = true
         if (!isLatestCreation()) return false

@@ -1216,6 +1216,9 @@ describe('registerIpc', () => {
       projectComparisonContextId: 'context-1',
     })
     expect(services.workspaceService.registerProjectRoot).not.toHaveBeenCalled()
+    expect(
+      services.workspaceService.registerProjectManagementReadRoot,
+    ).toHaveBeenCalledWith('/projects/canonical')
     expect(services.workspaceService.registerProjectReadRoot).toHaveBeenCalledWith(
       '/projects/requested',
     )
@@ -1249,6 +1252,9 @@ describe('registerIpc', () => {
       ok: true,
       projectComparisonContextId: 'context-1',
     })
+    expect(
+      services.workspaceService.registerProjectManagementReadRoot,
+    ).toHaveBeenCalledWith('/projects/canonical')
     expect(services.workspaceService.registerProjectRoot).toHaveBeenCalledWith(
       '/projects/requested',
     )
@@ -5943,6 +5949,50 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
+})
+
+it('returns structured catalog unavailability only for a missing frontend executable', async () => {
+  const { handlers, services } = registerHandlers()
+  const catalog = handlers.get(desktopApiIpcChannels.designRuntimeFrontendCatalog)!
+  services.frontendRpcRuntimeService.catalogList
+    .mockRejectedValueOnce(
+      Object.assign(new Error('missing'), { code: 'ecc_fe_missing' }),
+    )
+    .mockRejectedValueOnce(new Error('malformed'))
+  await expect(catalog({ sender: { id: 7 } })).resolves.toEqual({
+    availability: 'unavailable',
+    code: 'ecc_fe_missing',
+  })
+  await expect(catalog({ sender: { id: 7 } })).resolves.toMatchObject({ ok: false })
+})
+
+it('bounds readiness even if the owned snapshot never arrives', async () => {
+  const { handlers, services } = registerHandlers()
+  const event = {
+    sender: Object.assign(new EventEmitter(), {
+      id: 7,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    }),
+  }
+  const session = { directory: '/work/demo', workspaceHandle: 'handle-1' }
+  services.eccRuntimeService.openWorkspace.mockResolvedValue(session)
+  await openBackendWorkspace(handlers, event, { directory: session.directory })
+  services.eccRuntimeService.workspaceSnapshot.mockReturnValue(new Promise(() => {}))
+  vi.useFakeTimers()
+  try {
+    const pending = handlers.get(desktopApiIpcChannels.workspaceExperimentReadiness)!(
+      event,
+      session.workspaceHandle,
+    )
+    await vi.advanceTimersByTimeAsync(15000)
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/timed out/i) },
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('authorizes experiment evidence only for the sender owning the backend session', async () => {

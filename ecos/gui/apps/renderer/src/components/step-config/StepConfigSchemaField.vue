@@ -117,6 +117,15 @@ function setScalar(value: unknown) {
     model.value = value
 }
 
+function stageFrequency(value: string | undefined) {
+  if (value && Number.isFinite(Number(value))) setScalar(Number(value))
+}
+
+function restoreFrequency(event: FocusEvent) {
+  const field = event.target as HTMLInputElement
+  if (!field.value) field.value = String(model.value)
+}
+
 function setPrim(index: number, value: number) {
   if (!Array.isArray(model.value)) return
   setScalar(model.value.map((item, position) => (position === index ? value : item)))
@@ -230,6 +239,20 @@ function applyJsonEdit(): void {
         fluid
         class="w-full min-w-0"
         @update:model-value="setScalar($event)"
+      />
+      <!-- Stage MHz edits on input, including fractional changes to integral values. -->
+      <InputText
+        v-else-if="path === 'design.frequency_mhz' && typeof model === 'number'"
+        type="number"
+        step="any"
+        :aria-label="title"
+        :readonly="readonly"
+        :model-value="String(model)"
+        size="small"
+        fluid
+        class="w-full min-w-0"
+        @update:model-value="stageFrequency"
+        @blur="restoreFrequency"
       />
       <InputNumber
         v-else-if="typeof model === 'number'"

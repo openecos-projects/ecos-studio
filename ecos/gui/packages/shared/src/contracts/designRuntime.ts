@@ -74,6 +74,11 @@ export interface DesignRuntimeCancelResult {
   operationId?: string
 }
 
+export const FRONTEND_TOOL_MISSING = {
+  availability: 'unavailable',
+  code: 'ecc_fe_missing',
+} as const
+
 export interface DesignRuntimeApi {
   cancel(request: DesignRuntimeCancelRequest): Promise<DesignRuntimeCancelResult>
   events: {

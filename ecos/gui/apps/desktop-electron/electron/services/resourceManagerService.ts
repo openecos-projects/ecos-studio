@@ -79,6 +79,7 @@ import { isUpdateCheckStale } from './resourceUpdatePolicy'
 import { includeCrossingTools, reconcileFrontendLocks } from './frontendResourceLocks'
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
+  normalizeEccVersion,
   DEFAULT_ICS55_FAMILY_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
   ECOS_AGENT_RESOURCE_ID,
@@ -2875,7 +2876,7 @@ export class ResourceManagerService {
     } catch {
       diagnostics.push('No registry data available')
       return {
-        registry: createBuiltInMpcRegistry(this.registryUrl),
+        registry: createBuiltInRegistry(this.registryUrl),
         diagnostics,
       }
     }
@@ -3152,7 +3153,9 @@ export class ResourceManagerService {
       this.ecosupRuntime,
     )
     let status: ResourceStatus = 'available'
-    let actions: ResourceAction[] = ['install']
+    const catalogOnly =
+      tool.name === 'ecc' && this.registryUrl === DEFAULT_REGISTRY_URL && !asset
+    let actions: ResourceAction[] = catalogOnly ? [] : ['install']
     let update: { kind: ResourceUpdateKind } | null = null
 
     if (this.installCoordinator.isActive(resourceId)) {
@@ -3169,16 +3172,21 @@ export class ResourceManagerService {
     } else if (local) {
       if (localHealth?.status !== 'ok') {
         status = localHealth?.status ?? 'invalid'
-        actions = local.managed ? ['update', 'uninstall'] : ['remove_reference']
+        actions = local.managed
+          ? catalogOnly
+            ? ['uninstall']
+            : ['update', 'uninstall']
+          : ['remove_reference']
       } else {
-        update = local.managed
-          ? toolHasUpdate(
-              local,
-              versions[0],
-              asset,
-              getUpdateCheck(updateChecks, resourceId),
-            )
-          : null
+        update =
+          local.managed && !catalogOnly
+            ? toolHasUpdate(
+                local,
+                versions[0],
+                asset,
+                getUpdateCheck(updateChecks, resourceId),
+              )
+            : null
         status = update ? 'update_available' : 'installed'
         actions = local.managed
           ? status === 'update_available'
@@ -4002,18 +4010,40 @@ function withBuiltinResources(
   registryUrl: string,
 ): ResourceRegistry {
   if (registryUrl !== DEFAULT_REGISTRY_URL) return registry
+  // The public registry and the cache can predate this Studio release. Never
+  // attach a previous release's asset, size or checksum to the expected version.
+  const tools = includeCrossingTools(registry.tools, currentPlatform()).slice()
+  const index = tools.findIndex((tool) => tool.name === 'ecc')
+  const ecc = tools[index]
+  const matching = ecc?.versions.find(
+    (entry) => normalizeEccVersion(entry.version) === EXPECTED_ECC_BUNDLE_VERSION,
+  )
+  const pinned = {
+    ...(ecc ?? {
+      name: 'ecc',
+      display_name: 'ECOS Chip Compiler',
+      description: 'Backend RTL-to-GDS compiler',
+      category: 'backend',
+      homepage: '',
+    }),
+    versions: [
+      matching ?? { version: EXPECTED_ECC_BUNDLE_VERSION, platforms: {}, requires: [] },
+    ],
+  }
+  if (ecc) tools[index] = pinned
+  else tools.unshift(pinned)
   const mpcs = new Map(registry.mpcs.map((mpc) => [mpc.id, mpc]))
   for (const mpc of BUILTIN_MPCS) {
     if (!mpcs.has(mpc.id)) mpcs.set(mpc.id, mpc)
   }
   return {
     ...registry,
-    tools: includeCrossingTools(registry.tools, currentPlatform()),
+    tools,
     mpcs: Array.from(mpcs.values()),
   }
 }
 
-function createBuiltInMpcRegistry(registryUrl: string): ResourceRegistry | null {
+function createBuiltInRegistry(registryUrl: string): ResourceRegistry | null {
   if (registryUrl !== DEFAULT_REGISTRY_URL) return null
   return withBuiltinResources(
     {

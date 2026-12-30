@@ -292,6 +292,7 @@ const props = defineProps<{
   knobToParamIndex?: Record<string, string>
   requestedKnob?: { id: string }
   stagedSaving?: boolean
+  stagedLocked?: boolean
 }>()
 const emit = defineEmits<{ saveStaged: []; navigateKnob: [knobId: string] }>()
 const session = inject(stepConfigSessionKey, undefined)
@@ -327,13 +328,14 @@ const {
   pendingChanges,
   isSavingStepConfig,
   stepConfigSaveError: parameterSaveError,
-  isMutationLocked,
+  isMutationLocked: flowLocked,
   markStepConfigEditorInitialized,
   saveStepConfig,
   resetStepConfig,
   reloadStepConfigFiles,
 } = useStepConfigInfo(toRef(props, 'step'), session, toRef(props, 'persistedStepId'))
 
+const isMutationLocked = computed(() => flowLocked.value || props.stagedLocked)
 const rerunError = ref('')
 const stepConfigSaveError = computed(() => parameterSaveError.value || rerunError.value)
 const stepConfigParameterMeta = computed(

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   EcosupState,
@@ -159,6 +159,13 @@ export class PdkTierService {
       available: !!this.client,
       platform: this.options.platform ?? process.platform,
       mode: this.mode,
+      hostPdkConfigured:
+        !this.binding?.env.ECC_PDK_ROOT &&
+        isAbsolute(
+          this.options.env.ECC_PDK_ROOT ||
+            this.options.env.CHIPCOMPILER_ICS55_PDK_ROOT ||
+            '',
+        ),
       revision: this.tasks.revision,
       activeTask: this.tasks.activeTask,
       lastResult: this.tasks.lastResult,

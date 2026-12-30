@@ -1067,3 +1067,20 @@ it('compares channel versions with SemVer prerelease precedence', () => {
       'Invalid snapshot release tag',
     )
 })
+
+it('reports host overrides independently of managed profiles', async () => {
+  const service = new PdkTierService({
+    platform: 'linux',
+    external: true,
+    env: { ECC_PDK_ROOT: join(tmpdir(), 'ics55') },
+    mirror: async () => 'auto',
+    emit: vi.fn(),
+    busy: () => false,
+    activate: vi.fn(),
+  })
+  expect(await service.run({ action: 'status' })).toMatchObject({
+    mode: 'external',
+    hostPdkConfigured: true,
+    available: false,
+  })
+})

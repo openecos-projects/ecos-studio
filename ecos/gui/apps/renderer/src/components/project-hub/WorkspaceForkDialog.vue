@@ -27,24 +27,28 @@ const from = ref(
     '',
 )
 const to = ref(props.steps[props.steps.length - 1]?.id ?? '')
-const validId = computed(
-  () =>
-    /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(target.value) &&
-    !props.occupiedIds.includes(target.value),
-)
+const idError = computed(() => {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(target.value)) return t('invalidId')
+  return props.occupiedIds.includes(target.value) ? t('duplicateId') : ''
+})
 const options = computed(() => ({
   target: target.value,
   fromStep: from.value,
   ...(to.value ? { toStep: to.value } : {}),
 }))
-const valid = computed(() => {
+const validationError = computed(() => {
+  if (idError.value) return idError.value
   const ids = props.steps.map((s) => s.id)
-  return (
-    validId.value &&
-    ids.includes(from.value) &&
-    (!to.value || ids.indexOf(to.value) >= ids.indexOf(from.value))
+  if (!ids.length) return t('forkNoSteps')
+  if (props.disabled) return t('forkLocked')
+  if (
+    !ids.includes(from.value) ||
+    (to.value && ids.indexOf(to.value) < ids.indexOf(from.value))
   )
+    return t('forkRange')
+  return ''
 })
+const valid = computed(() => !validationError.value)
 const preview = ref<EccWorkspaceCreateValidationResult>()
 const checking = ref(false)
 watch(
@@ -55,6 +59,11 @@ watch(
     checking.value = Boolean(projectRoot && valid.value)
     if (!projectRoot || !valid.value) return
     let current = true
+    const deadline = setTimeout(() => {
+      current = false
+      checking.value = false
+      preview.value = { availability: 'unavailable', issues: [] }
+    }, 15000)
     const timer = setTimeout(async () => {
       try {
         const result = await getOptionalDesktopApi()?.workspaceCreationModel.validate({
@@ -69,14 +78,16 @@ watch(
         })
         if (current) preview.value = result
       } catch {
-        if (current) preview.value = undefined
+        if (current) preview.value = { availability: 'unavailable', issues: [] }
       } finally {
+        clearTimeout(deadline)
         if (current) checking.value = false
       }
     }, 250)
     cleanup(() => {
       current = false
       clearTimeout(timer)
+      clearTimeout(deadline)
     })
   },
   { immediate: true },
@@ -106,9 +117,21 @@ const canSubmit = computed(
     >
       <label class="hub-span">
         <span>{{ t('newId') }}</span>
-        <input v-model.trim="target" required
+        <input v-model.trim="target" :aria-invalid="!!idError" required
       /></label>
-      <small v-if="!validId" role="alert">{{ t('invalidId') }}</small>
+      <small v-if="validationError" class="hub-span" role="alert">{{
+        validationError
+      }}</small>
+      <small v-else-if="checking" class="hub-span" role="status">{{
+        t('forkChecking')
+      }}</small>
+      <small
+        v-else-if="preview?.availability === 'unavailable'"
+        class="hub-span"
+        role="status"
+      >
+        {{ t('forkUnchecked') }} {{ preview.reason }}
+      </small>
       <label>
         <span>{{ t('fromStep') }}</span>
         <select v-model="from">
@@ -126,7 +149,12 @@ const canSubmit = computed(
       <small class="hub-span hub-muted">
         {{ t(isContinuationMode ? 'forkModeContinuation' : 'forkModeBounded') }}
       </small>
-      <p v-for="(issue, i) in preview?.issues" :key="i" role="status" class="hub-span">
+      <p
+        v-for="(issue, i) in preview?.issues"
+        :key="i"
+        :role="issue.severity === 'error' ? 'alert' : 'status'"
+        class="hub-span"
+      >
         {{ issue.details.reason || issue.code }}
       </p>
       <footer class="hub-row hub-span">

@@ -67,6 +67,7 @@ import type { ProjectInitializer } from '../services/projectManifestService'
 import {
   sanitizeDiagnosticText,
   desktopApiEventChannels,
+  FRONTEND_TOOL_MISSING,
   desktopApiIpcChannels,
   type ChipViewerResumeFlowEvent,
   type ChipViewerSelectionEvent,
@@ -515,7 +516,7 @@ export interface DesktopBridgeServices {
   }
   pdkInventoryService: {
     bindInstallation: PdkInventoryService['bindInstallation']
-    importInstallation(request: PdkImportRequest): Promise<PdkInstallationSnapshot>
+    importInstallation: PdkInventoryService['importInstallation']
     listInstallations(): Promise<PdkInstallationSnapshot[]>
     listBindings(): Promise<PdkBinding[]>
     locateInstallation(request: PdkLocateRequest): Promise<PdkInstallationSnapshot>
@@ -1782,6 +1783,7 @@ export function registerIpc(
         detail: 'Project selection superseded.',
       } as const
       let projectRoot: string | undefined
+      let managementRegistered = false
       try {
         try {
           await services.workspaceService.getProjectRoot()
@@ -1809,8 +1811,14 @@ export function registerIpc(
               await services.workspaceService.registerProjectManagementReadRoot(
                 request.projectRootLocator,
               )
+            managementRegistered = true
           }
         }
+        // Import restores the previous workspace after selection. Keep the selected
+        // project's validated read scope independent of that temporary active root.
+        if (!isCurrent()) return superseded
+        if (!managementRegistered)
+          await services.workspaceService.registerProjectManagementReadRoot(projectRoot)
       } catch (error) {
         if (!isCurrent()) return superseded
         // Neither read scope grant succeeded (for example the project manifest
@@ -3343,10 +3351,15 @@ export function registerIpc(
     })
   })
 
-  handle(
-    desktopApiIpcChannels.designRuntimeFrontendCatalog,
-    async () => await services.frontendRpcRuntimeService.catalogList(),
-  )
+  handle(desktopApiIpcChannels.designRuntimeFrontendCatalog, async () => {
+    try {
+      return await services.frontendRpcRuntimeService.catalogList()
+    } catch (error) {
+      if (isNodeErrorWithCode(error, FRONTEND_TOOL_MISSING.code))
+        return FRONTEND_TOOL_MISSING
+      throw error
+    }
+  })
   handle(
     desktopApiIpcChannels.designRuntimeFrontendValidateConfig,
     async (_event, payload) =>
@@ -3570,7 +3583,7 @@ export function registerIpc(
     }
   }
   handle(desktopApiIpcChannels.workspaceExperimentReadiness, async (event, handle) =>
-    experimentReadiness(await experimentContext(event, handle)),
+    experimentReadiness(experimentContext(event, handle)),
   )
   handle(desktopApiIpcChannels.workspaceExportReceipt, async (event, handle) => {
     const context = await experimentContext(event, handle)

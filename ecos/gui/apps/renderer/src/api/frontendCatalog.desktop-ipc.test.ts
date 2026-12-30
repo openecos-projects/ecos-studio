@@ -115,6 +115,14 @@ describe('frontend catalog desktop bridge', () => {
     })
   })
 
+  it('gives installation guidance instead of parsing an unavailable catalog', async () => {
+    const catalog = async () => ({ availability: 'unavailable', code: 'ecc_fe_missing' })
+    setWindow({ ecosDesktop: { runtime: { frontend: { catalog } } } })
+    await expect(listFrontendCatalogApi()).rejects.toThrow(
+      'Install Frontend Flow (ecc-fe)',
+    )
+  })
+
   it('accepts the supported frontend catalog schema from the desktop runtime', async () => {
     const catalog = vi.fn(async () => ({
       ...validCatalog(),

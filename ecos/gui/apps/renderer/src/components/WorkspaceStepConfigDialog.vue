@@ -121,6 +121,7 @@
         :knob-to-param-index="knobToParamIndex"
         :requested-knob="requestedKnob"
         :staged-saving="saving"
+        :staged-locked="locked"
         @save-staged="requestSave"
         @navigate-knob="navigateKnob"
       />

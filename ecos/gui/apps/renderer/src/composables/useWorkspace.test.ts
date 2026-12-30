@@ -3271,6 +3271,41 @@ describe('useWorkspace openProject', () => {
     )
   })
 
+  it('registers a new backend workspace owner before activating the workspace', async () => {
+    const workspace = useWorkspace()
+    const projectRoot = '/work/gcd_qa'
+    const directory = projectRoot + '/ws_0001'
+    createWorkspaceApiMock.mockResolvedValueOnce({
+      response: 'success',
+      data: { directory, workspace_id: 'created' },
+    })
+    vi.mocked(desktopApi.workspace.registerProjectReadRoot).mockImplementationOnce(
+      async (path: string) => {
+        expect(workspace.workspaceSession.value.workspaceId).not.toBe('created')
+        return path
+      },
+    )
+    await expect(
+      workspace.newProject({
+        directory,
+        project_context: {
+          mode: 'select',
+          project_name: 'gcd',
+          project_root: projectRoot,
+          project_json_path: projectRoot + '/project.json',
+        },
+        pdk: 'ics55',
+        pdk_root: '/kit',
+        parameters: { design: 'gcd', top_module: 'gcd', clock: 'clk' },
+        origin_def: '',
+        origin_verilog: '',
+        rtl_list: [],
+      }),
+    ).resolves.toBe(true)
+    expect(desktopApi.workspace.registerProjectReadRoot).toHaveBeenCalledWith(projectRoot)
+    expect(workspace.workspaceSession.value.state).toBe('active')
+  })
+
   it('invalidates freshly created workspace resources after activating the session', async () => {
     const workspace = useWorkspace()
     const before = { ...workspace.resourceVersions.value }

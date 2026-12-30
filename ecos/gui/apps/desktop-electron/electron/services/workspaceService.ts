@@ -465,6 +465,27 @@ export class WorkspaceService {
   // Limit this fallback to metadata from that window's authorized project.
   private async optionalMetadataPath(path: string): Promise<string | undefined> {
     if (!isAbsolute(path) || path !== resolve(path)) return
+    // Preflight reads the active workspace's declared SDC, which may live
+    // under the owner project outside the workspace artifact directories.
+    if (/\.sdc$/i.test(path)) {
+      const scope = this.managedWorkspaceScope()
+      if (!scope || !isPathWithinRoot(path, scope.projectRoot)) return
+      const manifest = await readProjectManifest(scope.projectRoot).catch(() => null)
+      const sdc = manifest?.base_design.sdc?.trim()
+      if (
+        !sdc ||
+        resolve(scope.projectRoot, sdc) !== path ||
+        (await realpath(path)) !== path
+      )
+        return
+      const current = this.managedWorkspaceScope()
+      if (
+        current?.projectRoot === scope.projectRoot &&
+        current.workspacePath === scope.workspacePath
+      )
+        return path
+      return
+    }
     const parent = dirname(path)
     const workspace = basename(parent) === 'home' && protectedWorkspaceRoot(path)
     if (

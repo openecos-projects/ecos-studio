@@ -484,7 +484,7 @@ function getDesktopServices() {
         if (event.type === 'runtime.stderr' && typeof event.text === 'string') {
           feSupervisor.recordLog(event.text)
         } else if (event.type === 'runtime.exited') {
-          if (event.reason === 'shutdown') {
+          if (event.reason !== 'unexpected') {
             feSupervisor.markStopped()
           } else {
             const decision = feSupervisor.handleUnexpectedExit(
