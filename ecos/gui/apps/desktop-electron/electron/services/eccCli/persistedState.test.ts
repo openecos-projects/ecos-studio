@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readWorkspaceFlow } from './persistedState'
 
 const roots: string[] = []
@@ -183,22 +183,28 @@ describe('readWorkspaceFlow', () => {
       schema_version: 1,
       steps: [{ name: 'route', state: 'Ongoing', tool: 'ecc' }],
     })
-    // Simulate the ECC publish (temp file + rename) landing between the
-    // unlink and the read's retry window.
-    await unlink(flowPath)
-    const publish = (async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30))
+    // Simulate the ECC publish (temp file + rename) landing deterministically
+    // between the initial ENOENT and the read's scheduled retry.
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      await unlink(flowPath)
+      const pendingRead = readWorkspaceFlow(root)
+      while (vi.getTimerCount() === 0) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
       const temporary = join(root, 'home', 'flow.json.tmp')
       await writeFile(temporary, replacement)
       await rename(temporary, flowPath)
-    })()
+      await vi.advanceTimersByTimeAsync(75)
 
-    await expect(readWorkspaceFlow(root)).resolves.toEqual({
-      steps: [
-        { name: 'route', peakMemory: 0, runtime: '', state: 'Ongoing', tool: 'ecc' },
-      ],
-    })
-    await publish
+      await expect(pendingRead).resolves.toEqual({
+        steps: [
+          { name: 'route', peakMemory: 0, runtime: '', state: 'Ongoing', tool: 'ecc' },
+        ],
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives up with ENOENT when the flow file stays missing', async () => {

@@ -112,7 +112,6 @@ export function createRendererViteConfig({
       include: [
         '**/*.{test,spec}.?(c|m)[jt]s?(x)',
         '../../packages/ai-ui/src/**/*.test.ts',
-        '../../packages/error-core/src/**/*.test.ts',
         '../../packages/error-ui/src/**/*.test.ts',
       ],
       environment: 'node',

@@ -6,12 +6,21 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 function findRepositoryRoot(): string {
   let current = dirname(fileURLToPath(import.meta.url))
@@ -34,6 +43,7 @@ function createWrapperFixture(): {
 } {
   const repoRoot = findRepositoryRoot()
   const fixtureRoot = mkdtempSync(join(tmpdir(), 'ecos-studio-ecc-wrapper-'))
+  tempDirs.push(fixtureRoot)
   const eccProject = join(fixtureRoot, 'ecc')
   mkdirSync(eccProject)
   writeFileSync(join(eccProject, 'pyproject.toml'), '[project]\nname = "ecc"\n')

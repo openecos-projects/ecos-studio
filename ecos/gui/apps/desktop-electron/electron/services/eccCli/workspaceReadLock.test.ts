@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { withExclusiveFlock } from './workspaceReadLock.testUtils'
 import {
@@ -42,19 +42,49 @@ describe.skipIf(process.platform !== 'linux')(
     it.each(['workspaceLock', 'configurationLock'] as const)(
       'waits for an exclusive writer to release the %s',
       async (lock) => {
-        const read = vi.fn(async () => 'read')
+        const paths = workspaceLockPaths(workspace)
+        const events: string[] = []
+        const read = vi.fn(async () => {
+          events.push('reader-entered')
+          return 'read'
+        })
+        const settled = vi.fn()
         let reader: Promise<string> | undefined
         try {
-          await withExclusiveFlock(workspaceLockPaths(workspace)[lock], async () => {
+          await withExclusiveFlock(paths[lock], async () => {
             reader = withWorkspaceConfigurationReadLock(workspace, read, {
-              timeoutSeconds: 1,
+              timeoutSeconds: 2,
             })
-            await expect(
-              Promise.race([reader, setTimeout(100, 'pending')]),
-            ).resolves.toBe('pending')
+            void reader.then(settled, settled)
+            if (lock === 'configurationLock') {
+              await vi.waitFor(async () => {
+                const probe = spawn('flock', [
+                  '--exclusive',
+                  '--nonblock',
+                  '--',
+                  paths.workspaceLock,
+                  'true',
+                ])
+                const [code] = (await once(probe, 'close')) as [number | null]
+                expect(code).toBe(1)
+              })
+            } else {
+              const probe = spawn('flock', [
+                '--shared',
+                '--nonblock',
+                '--',
+                paths.workspaceLock,
+                'true',
+              ])
+              const [code] = (await once(probe, 'close')) as [number | null]
+              expect(code).toBe(1)
+            }
+            expect(settled).not.toHaveBeenCalled()
             expect(read).not.toHaveBeenCalled()
+            events.push('writer-releasing')
           })
           await expect(reader).resolves.toBe('read')
+          expect(events).toEqual(['writer-releasing', 'reader-entered'])
           expect(read).toHaveBeenCalledTimes(1)
         } finally {
           await reader
@@ -90,7 +120,9 @@ describe.skipIf(process.platform !== 'linux')(
             async () => {
               expect(holderPid).toBeTypeOf('number')
               process.kill(holderPid!, 'SIGKILL')
-              await setTimeout(50)
+              await vi.waitFor(() => {
+                expect(() => process.kill(holderPid!, 0)).toThrow(/ESRCH/)
+              })
               return 'unprotected-read'
             },
             {
