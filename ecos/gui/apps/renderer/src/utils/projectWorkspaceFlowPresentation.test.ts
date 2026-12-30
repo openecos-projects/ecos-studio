@@ -43,6 +43,14 @@ describe('workspaceFlowHint', () => {
     })
   })
 
+  it('shows Cancelled for the run or step even if the ledger also contains a failed step', () => {
+    for (const flow of [
+      { steps: { STA: 'failed' }, running: false, cancelled: true },
+      { steps: { STA: 'cancelled' }, running: false },
+    ] as const)
+      expect(workspaceFlowHint(flow)).toEqual({ state: 'cancelled', label: 'Cancelled' })
+  })
+
   it('shows the actual running step, including changes within the same phase', () => {
     const flow = {
       steps: {

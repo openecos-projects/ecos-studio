@@ -98,6 +98,16 @@ export function installDomTranslator(root: Element = document.body) {
     if (key) (node as Element).setAttribute(key, next)
     else node.nodeValue = next
   }
+  function translateDraftKind(tab: Element) {
+    if (
+      !tab.matches('.ecos-ai button[role="tab"]') ||
+      tab.parentElement?.closest(protectedTree)
+    )
+      return
+    const kind = tab.querySelector(':scope > small')
+    if (kind?.textContent === '测试台') visit(kind)
+  }
+
   function visit(node: Node, restore = false) {
     if (node.nodeType === Node.TEXT_NODE) {
       update(node, '', restore)
@@ -107,10 +117,7 @@ export function installDomTranslator(root: Element = document.body) {
     if (!restore && node.matches(protectedTree)) {
       // Draft tabs contain a user filename and a separate, static file-kind
       // label. Translate only that label, leaving the path and attributes alone.
-      if (node.matches('.ecos-ai button[role="tab"]')) {
-        const kind = node.querySelector(':scope > small')
-        if (kind?.textContent === '测试台') visit(kind)
-      }
+      translateDraftKind(node)
       return
     }
     for (const key of attributes) update(node, key, restore)
@@ -125,7 +132,16 @@ export function installDomTranslator(root: Element = document.body) {
         const el =
           record.target instanceof Element ? record.target : record.target.parentElement
         if (!el || !root.contains(el)) continue
-        const excluded = Boolean(el.closest(protectedTree))
+        const protectedParent = el.closest(protectedTree)
+        const excluded = Boolean(protectedParent)
+        // Vue can patch the file kind after inserting the protected filename tab.
+        if (
+          protectedParent?.matches('.ecos-ai button[role="tab"]') &&
+          (record.type !== 'attributes' || record.attributeName === 'role')
+        ) {
+          translateDraftKind(protectedParent)
+          continue
+        }
         if (record.attributeName) {
           if (boundaries.includes(record.attributeName)) {
             if (el.parentElement?.closest(protectedTree)) continue

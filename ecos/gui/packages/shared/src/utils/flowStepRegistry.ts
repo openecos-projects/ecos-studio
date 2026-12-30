@@ -1,3 +1,4 @@
+import type { ProjectStepStatus } from '../contracts/backendProjectComparison.ts'
 import type { FlowStepState } from '../contracts/backendWorkspace.ts'
 
 /**
@@ -312,7 +313,7 @@ const OBSOLETE_FLOW_STEP_NAMES = ['fixfanout'] as const
 
 export function normalizeFlowState(
   value: string,
-  failure?: { summary?: string; code?: string },
+  failure?: { kind?: string; summary?: string; code?: string },
 ): FlowStepState {
   switch (value.trim().toLowerCase()) {
     case 'success':
@@ -332,7 +333,8 @@ export function normalizeFlowState(
     case 'failed':
     case 'failure':
     case 'error':
-      return /\bcancell?ed\b/i.test(failure?.summary ?? '') ||
+      return /^cancell?ed$/i.test(failure?.kind ?? '') ||
+        /\bcancell?ed\b/i.test(failure?.summary ?? '') ||
         /(?:^|[._])cancell?ed$/i.test(failure?.code ?? '')
         ? 'cancelled'
         : 'failed'
@@ -354,6 +356,22 @@ export function normalizeFlowState(
     default:
       return value.trim() ? 'unknown' : 'not-started'
   }
+}
+
+export function projectStepStatus(
+  value: unknown,
+  failure?: Parameters<typeof normalizeFlowState>[1],
+): ProjectStepStatus | undefined {
+  if (typeof value !== 'string') return
+  const token = value.trim().toLowerCase()
+  if (token === 'reused') return 'reused'
+  if (token === 'interrupted') return 'failed'
+  const state = normalizeFlowState(token, failure)
+  if (state === 'unknown' || !token) return
+  if (state === 'succeeded') return 'success'
+  if (state === 'not-started') return 'unstart'
+  if (state === 'blocked') return 'failed'
+  return state
 }
 
 export function normalizeFlowStepName(value: string): string {

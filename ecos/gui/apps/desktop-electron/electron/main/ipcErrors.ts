@@ -129,33 +129,17 @@ function fallbackEnvelope(
   }
 }
 
-// Mask only complete public identifiers while the audience projector redacts the rest.
 const publicEccCode =
   /^ECC_(?:CLI_PLATFORM_UNSUPPORTED|(?:AREA|TIMING)_ESTIMATE_(?:CANCELLED|TIMEOUT|UNSUPPORTED))$/
 
 function projectIpcEnvelope(envelope: EcosError): EcosError {
-  const identifiers = new Map<string, string>()
-  const message = envelope.message.replace(/\bECC_[\w-]+/g, (token) => {
-    if (
-      !publicEccCode.test(token) &&
-      !legacyCodes.has(token) &&
-      token !== 'ECC_TIMING_ESTIMATE_BIN' &&
-      token !== 'ECC_AREA_ESTIMATE_BIN'
-    )
-      return token
-    const masked = token.replace('ECC_', 'ECC~')
-    identifiers.set(masked, token)
-    return masked
-  })
-  if (!identifiers.size) return projectEnvelope(envelope)
-  const projected = projectEnvelope({ ...envelope, message })
-  return {
-    ...projected,
-    message: projected.message.replace(
-      /\bECC~[\w-]+/g,
-      (token) => identifiers.get(token) ?? token,
-    ),
-  }
+  // Preserve ordinary ECC identifiers. An estimate binary variable with a
+  // private suffix is not a public configuration hint.
+  const message = envelope.message.replace(
+    /\bECC_(?:TIMING|AREA)_ESTIMATE_BIN[\w-]+/g,
+    '[REDACTED]',
+  )
+  return projectEnvelope({ ...envelope, message })
 }
 
 export function serializeIpcError(

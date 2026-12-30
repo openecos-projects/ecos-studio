@@ -31,6 +31,13 @@ function stringValue(value: unknown, fallback: string): string {
   return typeof value === 'string' && value ? value : fallback
 }
 
+function componentVersion(value: unknown): string | undefined {
+  const version = stringValue(value, '').trim()
+  return version && !/^(?:unknown|not installed|n\/a)$/i.test(version)
+    ? version
+    : undefined
+}
+
 function parseLegacyEccVersion(stdout: string): string {
   const version = stdout.trim()
   return version.startsWith('ecc ') ? version.slice(4).trim() : version
@@ -108,13 +115,26 @@ export class AppInfoService {
   private async getStructuredEccVersions(): Promise<EccComponentVersions | null> {
     const payload = await this.versionPayload()
     if (!payload) return null
-    const placeopt = stringValue(payload.placeopt, '')
-    const dreamplace = stringValue(payload.dreamplace, '')
+    let placeopt = componentVersion(payload.placeopt)
+    let eccTools =
+      componentVersion(payload.ecc_tools) ?? componentVersion(payload.ecc_tools_bin)
+    const dreamplace = componentVersion(payload.dreamplace)
+    // The current seven-field JSON protocol only exposes ECC identity. Plain
+    // 'ecc version' probes the installed tools in the selected runtime.
+    if (payload.version && (!eccTools || (!placeopt && !dreamplace))) {
+      const report = await this.runEccCommand(['version'])
+      for (const line of report?.split(/\r?\n/) ?? []) {
+        const match = /^(ecc_tools(?:_bin)?|placeopt)\s+(.+)$/i.exec(line.trim())
+        if (!match) continue
+        if (match[1].toLowerCase() === 'placeopt') placeopt ??= componentVersion(match[2])
+        else eccTools ??= componentVersion(match[2])
+      }
+    }
     return {
       ...(placeopt && { placeopt }),
       ...(dreamplace && { dreamplace }),
       ecc: stringValue(payload.version ?? payload.ecc, UNKNOWN_VERSION),
-      eccTools: stringValue(payload.ecc_tools, UNKNOWN_VERSION),
+      eccTools: eccTools ?? UNKNOWN_VERSION,
       runtime: DEFAULT_RUNTIME,
     }
   }
@@ -146,7 +166,8 @@ export class AppInfoService {
       let stdout = ''
       const child = this.spawnImpl(command, args, {
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 25000,
       })
 
       child.stdout?.on('data', (data) => {

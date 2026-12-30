@@ -66,6 +66,18 @@ function mountCrowdedChart(count = 50) {
 }
 
 describe('ProjectQorScoreChart', () => {
+  it.each([
+    [1, '1 workspace', '1 of 1 workspace is rated'],
+    [3, '3 workspaces', '2 of 3 workspaces are rated'],
+  ] as const)(
+    'labels %i workspaces in the caption and description',
+    (count, label, description) => {
+      const wrapper = mountChart(TREND_POINTS.slice(0, count))
+      expect(wrapper.get('header small').text()).toContain(label + ' · baseline')
+      expect(wrapper.get('#qor-chart-description').text()).toContain(description)
+    },
+  )
+
   it('measures a viewport added after mount and detaches on empty or unmount', async () => {
     const observe = vi.fn()
     const disconnect = vi.fn()

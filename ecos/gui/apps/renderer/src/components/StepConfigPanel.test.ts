@@ -155,7 +155,7 @@ describe('StepConfigPanel', () => {
       StepEnum.SYNTHESIS,
       'synthesis',
       1,
-      { [param]: 100 },
+      { [param]: 90.9090909090909 },
       { [param]: { param, type: 'float', defaultValue: 100, hasDefault: true } },
     )
     const wrapper = mount(StepConfigPanel, {
@@ -172,19 +172,30 @@ describe('StepConfigPanel', () => {
       .get<HTMLButtonElement>('.ri-arrow-go-back-line')
       .element.closest('button')!
     expect(save.element.disabled).toBe(true)
+    expect(input.element.value).toBe('90.91')
+    await input.trigger('focus')
+    expect(input.element.value).toBe('90.9090909090909')
     await input.setValue('')
     expect(save.element.disabled).toBe(true)
     await input.trigger('blur')
-    expect(input.element.value).toBe('100')
+    expect(input.element.value).toBe('90.91')
     await input.setValue('200')
     expect(save.element.disabled).toBe(false)
     expect(reset.disabled).toBe(false)
     expect(session.changesFor(StepEnum.SYNTHESIS)).toMatchObject([{ param, after: 200 }])
     reset.click()
     await flushPromises()
-    expect(input.element.value).toBe('100')
+    expect(input.element.value).toBe('90.91')
     expect(save.element.disabled).toBe(true)
     expect(reset.disabled).toBe(true)
+    await input.trigger('focus')
+    await input.setValue('125.5670')
+    expect(input.element.value).toBe('125.5670')
+    await input.trigger('blur')
+    expect(input.element.value).toBe('125.57')
+    expect(session.changesFor(StepEnum.SYNTHESIS)).toMatchObject([
+      { param, after: 125.567 },
+    ])
     await input.setValue('200.5')
     await save.trigger('click')
     expect(wrapper.emitted('saveStaged')).toHaveLength(1)

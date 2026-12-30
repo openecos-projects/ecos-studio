@@ -39,6 +39,8 @@ export interface PersistedFlowStep extends Pick<
 }
 
 export interface PersistedFlow {
+  runId?: string
+  cancelled?: boolean
   steps: PersistedFlowStep[]
 }
 
@@ -215,7 +217,13 @@ export async function readWorkspaceFlowFile(path: string): Promise<PersistedFlow
       tool: typeof value.tool === 'string' ? value.tool : '',
     }
   })
-  return { steps }
+  return {
+    steps,
+    ...(typeof raw.run_id === 'string' &&
+      raw.run_id.length <= 256 && { runId: raw.run_id }),
+    ...(typeof raw.state === 'string' &&
+      /^cancell?ed$/i.test(raw.state) && { cancelled: true }),
+  }
 }
 
 export function workspaceEntryForDirectory(

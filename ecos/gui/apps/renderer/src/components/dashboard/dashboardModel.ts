@@ -64,7 +64,17 @@ export function dashboardHistory(
   if (!resume) return projects
   const path = normalizeLocalPath(resume.project.path)
   const history = projects.filter((project) => normalizeLocalPath(project.path) !== path)
-  return [resume.project, ...history]
+  const recent = projects.find((project) => normalizeLocalPath(project.path) === path)
+  // The current workspace can be a lightweight shell without a committed status.
+  const primary =
+    recent && resume.project.status == null && recent.workspaceRecognized !== false
+      ? {
+          ...resume.project,
+          status: recent.status,
+          currentStep: resume.project.currentStep ?? recent.currentStep,
+        }
+      : resume.project
+  return [primary, ...history]
 }
 
 export type DashboardStatusTone =
@@ -306,7 +316,7 @@ export function buildDashboardAttentionQueue({
 
   function addOperation(
     operation: RunningOperation,
-    kind: 'running' | 'completed',
+    kind: DashboardAttentionItem['kind'],
   ): void {
     const path = operation.workspaceDirectory
     const normalizedPath = normalizeLocalPath(path)
@@ -324,7 +334,8 @@ export function buildDashboardAttentionQueue({
     add({
       kind,
       project,
-      action: kind === 'running' ? 'view_running' : 'open',
+      action:
+        kind === 'running' ? 'view_running' : kind === 'issue' ? 'debug_failed' : 'open',
       stepLabel: operation.currentStep || operation.step || project.currentStep || '',
     })
   }
@@ -342,6 +353,16 @@ export function buildDashboardAttentionQueue({
       })
     }
   }
+  // Runtime outcomes are newest first. A retry or cancellation supersedes older failures.
+  const latest = new Map<string, RunningOperation>()
+  for (const operation of activeOperations) {
+    const path = normalizeLocalPath(operation.workspaceDirectory)
+    if (!latest.has(path)) latest.set(path, operation)
+  }
+  for (const [path, operation] of latest) {
+    if (operation.state === 'failed' && projects.get(path)?.workspaceRecognized !== false)
+      addOperation(operation, 'issue')
+  }
   for (const { project, statusTone } of rows) {
     if (statusTone === 'error') {
       add({
@@ -352,7 +373,7 @@ export function buildDashboardAttentionQueue({
       })
     }
   }
-  for (const operation of activeOperations) {
+  for (const operation of latest.values()) {
     if (operation.state === 'succeeded') addOperation(operation, 'completed')
   }
   return Array.from(events.values())

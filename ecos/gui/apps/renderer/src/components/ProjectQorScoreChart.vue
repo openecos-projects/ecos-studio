@@ -459,18 +459,23 @@ const notRatedPillFits = computed(
 // Widens the pointer target so thin lollipops stay clickable at any workspace count.
 const hitHalfWidth = computed(() => Math.min(12, pointSlot.value / 2))
 
+const workspaceCount = computed(() => {
+  const count = props.trendPoints.length
+  return `${count} ${count === 1 ? 'workspace' : 'workspaces'}`
+})
+
 /**
  * Says where the scores went when the plot is too dense to print them, so a reader does
  * not read the missing labels as missing data.
  */
 const chartCaption = computed(() => {
-  const scope = `${props.trendPoints.length} workspaces · baseline ${props.baselineLabel}`
+  const scope = `${workspaceCount.value} · baseline ${props.baselineLabel}`
   return valueLabelsFit.value ? scope : `${scope} · hover a point for its score`
 })
 
 const accessibleSummary = computed(() => {
   const rated = props.trendPoints.filter((point) => point.score !== null).length
-  return `QoR score by workspace from 0 to 100. ${rated} of ${props.trendPoints.length} workspaces are rated. Dashed lines mark the QoR band boundaries at 60, 75, and 90; they are informational and do not determine signoff. Baseline: ${props.baselineLabel}.`
+  return `QoR score by workspace from 0 to 100. ${rated} of ${workspaceCount.value} ${rated === 1 ? 'is' : 'are'} rated. Dashed lines mark the QoR band boundaries at 60, 75, and 90; they are informational and do not determine signoff. Baseline: ${props.baselineLabel}.`
 })
 
 function scoreToChartY(score: number): number {

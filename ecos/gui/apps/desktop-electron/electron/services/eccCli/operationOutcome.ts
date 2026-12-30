@@ -1,7 +1,7 @@
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { EccRuntimeOperation } from '@ecos-studio/shared'
+import { projectStepStatus, type EccRuntimeOperation } from '@ecos-studio/shared'
 import type { PersistedFlow } from './persistedState'
 
 const ADVISORY_STEPS = new Set(['antenna_check', 'antennaCheck', 'emir'])
@@ -16,7 +16,12 @@ export function terminalState(
   cancelled: boolean,
   noOp = false,
 ): EccRuntimeOperation['state'] {
-  if (cancelled) return 'cancelled'
+  if (
+    cancelled ||
+    flow.cancelled ||
+    flow.steps.some((step) => projectStepStatus(step.state, step.failure) === 'cancelled')
+  )
+    return 'cancelled'
   // Advisory execution failures remain in the ledger; they do not fail the flow.
   const states = flow.steps.map((step) =>
     ADVISORY_STEPS.has(step.name) && step.state === 'Incomplete' ? 'Success' : step.state,
@@ -56,7 +61,11 @@ export function flowBlockOutcome(
 
 // Run records are optional on older ECC versions. Use the same path restrictions
 // as RunTelemetryTail and ignore records belonging to another operation.
-export async function readRunFailure(directory: string, runId: string) {
+export async function readRunRecord(
+  directory: string,
+  runId: string,
+  workspaceId: string,
+) {
   if (!/^[\w.-]+$/.test(runId)) return
   const log = join(directory, 'log')
   try {
@@ -72,18 +81,31 @@ export async function readRunFailure(directory: string, runId: string) {
       const { bytesRead } = await file.read(buffer)
       if (bytesRead !== info.size) return
       const run = JSON.parse(buffer.toString('utf8'))
-      if (!run || (run.run_id != null && run.run_id !== runId)) return
+      if (
+        !run ||
+        (run.run_id != null && run.run_id !== runId) ||
+        (run.workspace_id != null && run.workspace_id !== workspaceId)
+      )
+        return
       const error = run.error
       const message = typeof error === 'string' ? error : error?.message
       const hasError =
         typeof error === 'string'
           ? error.trim()
           : error && typeof error === 'object' && Object.keys(error).length
-      if (run.state !== 'failed' && !hasError) return
       return {
-        code:
-          typeof error?.code === 'string' && error.code.trim() ? error.code : undefined,
-        message: typeof message === 'string' && message.trim() ? message : undefined,
+        cancelled: run.state === 'cancelled',
+        failure:
+          run.state === 'failed' || hasError
+            ? {
+                code:
+                  typeof error?.code === 'string' && error.code.trim()
+                    ? error.code
+                    : undefined,
+                message:
+                  typeof message === 'string' && message.trim() ? message : undefined,
+              }
+            : undefined,
       }
     } finally {
       await file.close()

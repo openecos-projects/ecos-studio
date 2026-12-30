@@ -21,13 +21,30 @@ function stableValue(value: unknown): string | undefined {
   )
 }
 
+function comparableParameters(values: Record<string, unknown>) {
+  const parameters = new Map<string, unknown>()
+  for (const [key, value] of Object.entries(values)) {
+    if (/(^|\.)_/.test(key) || /^core\.(?:area|size|bounding_box)(?:\.|$)/.test(key))
+      continue
+    // Prefer explicit workspace overrides to their on-disk aliases. ECC's
+    // writable floorplan.core_util maps to core.utilitization in params.toml.
+    const canonical = key
+      .replace(/^(?:step_params\.placement\.|placement:)(?=place\.)/, '')
+      .replace(/^core\.(?:utilization|utilitization)$/, 'floorplan.core_util')
+    if (key === canonical || !parameters.has(canonical)) parameters.set(canonical, value)
+  }
+  return parameters
+}
+
 export function buildParameterDiff(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
 ): ParameterDiffRow[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().map((key) => {
-    const valueA = Object.prototype.hasOwnProperty.call(a, key) ? a[key] : undefined
-    const valueB = Object.prototype.hasOwnProperty.call(b, key) ? b[key] : undefined
+  const left = comparableParameters(a)
+  const right = comparableParameters(b)
+  return [...new Set([...left.keys(), ...right.keys()])].sort().map((key) => {
+    const valueA = left.get(key)
+    const valueB = right.get(key)
     const changed = stableValue(valueA) !== stableValue(valueB)
     return {
       key,

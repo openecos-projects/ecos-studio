@@ -14,6 +14,7 @@ export type ProjectStepStatus =
   | 'unstart'
   | 'running'
   | 'failed'
+  | 'cancelled'
 
 /**
  * Metric-level grouping reported by per-step analysis artifacts. Distinct from the

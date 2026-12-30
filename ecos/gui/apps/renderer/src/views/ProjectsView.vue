@@ -1255,6 +1255,7 @@ import { FLOW_START_DISABLED_STEPS } from '@/api/type'
 import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import { isActiveTuningStatus, type TuningSessionStatus } from '@ecos/ai-core/tuning'
 import {
+  projectStepStatus,
   type DesignSpecTargets,
   type EccWorkspaceStepOutputsResult,
   type ProjectManifest,
@@ -2019,28 +2020,6 @@ interface PopoverBranchRow {
   defPath: string | null
 }
 
-function branchStepStatus(state: string): ProjectStepStatus {
-  switch (state.trim().toLowerCase()) {
-    case 'success':
-      return 'success'
-    case 'warning':
-      return 'warning'
-    case 'reused':
-      return 'reused'
-    case 'skipped':
-      return 'skipped'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'failed':
-    case 'invalid':
-    case 'incomplete':
-      return 'failed'
-    default:
-      return 'unstart'
-  }
-}
-
 function branchStepLabel(status: ProjectStepStatus): string {
   const map: Record<ProjectStepStatus, string> = {
     success: 'S',
@@ -2050,6 +2029,7 @@ function branchStepLabel(status: ProjectStepStatus): string {
     unstart: 'U',
     running: '...',
     failed: '!',
+    cancelled: 'C',
   }
   return map[status]
 }
@@ -2082,7 +2062,7 @@ const popoverBranchRows = computed<{
   return {
     status: 'ready',
     rows: result.steps.map((entry, index) => {
-      const status = branchStepStatus(entry.state)
+      const status = projectStepStatus(entry.state) ?? 'unstart'
       const verilogPath = entry.verilog?.exists ? entry.verilog.path : null
       const defPath = entry.def?.exists ? entry.def.path : null
       const nextStep =

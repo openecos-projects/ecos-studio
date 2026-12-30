@@ -140,6 +140,25 @@ describe('workspaceFlowStates', () => {
     })
   })
 
+  it('retains cancelled steps and failure diagnostics in comparison snapshots', () => {
+    expect(
+      workspaceFlowStates({
+        steps: [
+          { name: 'Synthesis', state: 'Canceled' },
+          {
+            name: 'place',
+            state: 'Incomplete',
+            failure: {
+              kind: 'cancelled',
+              summary: 'Stopped',
+              message: 'User stopped the run',
+            },
+          },
+        ],
+      }),
+    ).toEqual({ Synth: 'cancelled', Place: 'cancelled' })
+  })
+
   it('keeps unknown step names as-is', () => {
     expect(
       workspaceFlowStates({ steps: [{ name: 'customSignoff', state: 'Success' }] }),

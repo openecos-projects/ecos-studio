@@ -11,6 +11,27 @@ function step(
 }
 
 describe('ECC operation outcome', () => {
+  it('preserves cancellation from the ledger and step diagnostics', () => {
+    expect(terminalState({ steps: [step('sta', 'Cancelled')] }, false)).toBe('cancelled')
+    expect(
+      terminalState(
+        {
+          steps: [
+            {
+              ...step('sta', 'Incomplete'),
+              failure: {
+                kind: 'cancelled',
+                summary: 'Stopped',
+                message: 'Stopped by user',
+              },
+            },
+          ],
+        },
+        false,
+      ),
+    ).toBe('cancelled')
+  })
+
   it('requires a completed step or an explicit no-op', () => {
     const flow = { steps: [step('synth', 'Unstart'), step('sta', 'Unstart')] }
     expect(terminalState(flow, false)).toBe('failed')

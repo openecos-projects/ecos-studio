@@ -176,7 +176,7 @@ export function useWorkbenchI18n() {
       ),
     sweepCreatedLabel: (created: number, total: number) =>
       label(
-        `Created ${created} of ${total} sweep workspaces.`,
+        `Created ${created} of ${total} sweep ${total === 1 ? 'workspace' : 'workspaces'}.`,
         `已创建 ${created}/${total} 个扫描工作区。`,
       ),
   }

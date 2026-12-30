@@ -183,7 +183,10 @@ describe('EDA Copilot drawer', () => {
     store.draft = 'Review'
     await wrapper.get('.composer').trigger('submit')
     expect(copilot.sendMessage).not.toHaveBeenCalled()
-    expect(wrapper.get('.agent-setup').text()).toContain('ecc-fe')
+    expect(wrapper.text()).toContain('ecos-agent、ecc-fe')
+    useI18n().setLocale('en')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Missing local components (ecos-agent, ecc-fe).')
     await wrapper.get('.install').trigger('click')
     await flushPromises()
     expect(run).toHaveBeenCalledExactlyOnceWith({ action: 'install', withAgent: true })

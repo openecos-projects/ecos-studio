@@ -29,6 +29,10 @@ export function runtimeText(source: string): string {
   return translateText(source, activeLocale.value)
 }
 
+export function uiList(values: readonly string[]): string {
+  return values.join(activeLocale.value === 'zh-CN' ? '、' : ', ')
+}
+
 export function formatLocale() {
   return activeLocale.value === 'zh-CN' ? 'zh-CN' : 'en-US'
 }

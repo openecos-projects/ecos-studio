@@ -41,6 +41,9 @@ describe('aboutDialogVersions', () => {
 
   it('only lists engines with a reported version', () => {
     expect(buildAboutVersionText()).not.toMatch(/DreamPlace|PlaceOpt/)
+    expect(
+      buildAboutVersionText({ versions: { ...versions, dreamplace: 'unknown' } }),
+    ).not.toContain('DreamPlace')
     const legacy = { ...versions, placeopt: undefined, dreamplace: '0.1' }
     expect(buildAboutVersionText({ versions: legacy })).toContain('ECC-DreamPlace: 0.1')
     expect(buildAboutVersionText({ versions: legacy })).not.toContain('PlaceOpt')

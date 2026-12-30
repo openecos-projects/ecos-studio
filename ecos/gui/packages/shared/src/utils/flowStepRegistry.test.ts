@@ -12,6 +12,7 @@ import {
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowStepName,
+  projectStepStatus,
   normalizeProjectManifestFlowStep,
   parseProjectManifestFlowStep,
   sameProjectManifestFlowStep,
@@ -19,6 +20,16 @@ import {
 import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
 
 describe('flow step registry', () => {
+  it('uses the Workbench cancellation diagnostics for project steps', () => {
+    expect(projectStepStatus('Incomplete', { code: 'operation.cancelled' })).toBe(
+      'cancelled',
+    )
+    expect(projectStepStatus('Failed', { summary: 'Canceled by user' })).toBe('cancelled')
+    expect(projectStepStatus('Incomplete')).toBe('failed')
+    expect(projectStepStatus('Canceled')).toBe('cancelled')
+    expect(projectStepStatus('Reused')).toBe('reused')
+  })
+
   it.each([
     ['placement', 'placement'],
     ['CTS', 'cts'],

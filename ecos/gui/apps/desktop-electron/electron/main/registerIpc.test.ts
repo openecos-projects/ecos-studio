@@ -2404,12 +2404,13 @@ describe('registerIpc', () => {
     const dto = serializeIpcError(
       {
         code: 'ECC_CLI_PLATFORM_UNSUPPORTED',
-        message: `${message} ECC_TIMING_ESTIMATE_BIN-hidden ECC_pat_hiddenvalue token=hidden`,
+        message: `${message} ecc_placeopt_run ECC_TIMING_ESTIMATE_BIN-hidden ECC_AREA_ESTIMATE_BIN_hidden ECC_pat_hiddenvalue token=hidden`,
       },
       'request',
     )
     expect(dto.code).toBe('ECC_CLI_PLATFORM_UNSUPPORTED')
     expect(dto.message).toContain(message)
+    expect(dto.message).toContain('ecc_placeopt_run')
     expect(dto.ecos_error.message).toBe(dto.message)
     expect(JSON.stringify(dto)).not.toContain('hidden')
   })

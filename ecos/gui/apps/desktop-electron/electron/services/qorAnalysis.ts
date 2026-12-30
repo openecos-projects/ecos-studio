@@ -344,6 +344,7 @@ function workspaceStatus(
 ): QorStatus {
   if (
     workspaceStatus === 'failed' ||
+    workspaceStatus === 'cancelled' ||
     workspaceStatus === 'running' ||
     workspaceStatus === 'in_progress' ||
     workspaceStatus === 'not_started'

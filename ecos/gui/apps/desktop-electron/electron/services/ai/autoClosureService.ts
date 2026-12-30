@@ -227,6 +227,7 @@ async function persistedStatus(
   )
   if (states.includes('failed')) return 'failed'
   if (states.includes('running')) return 'running'
+  if (states.includes('cancelled')) return 'not_started'
   if (!states.length || states.some((s) => !s || s === 'unstart')) return 'not_started'
   if (states.includes('warning')) return 'warning'
   return states.some((s) => s === 'success' || s === 'reused') ? 'success' : 'not_started'

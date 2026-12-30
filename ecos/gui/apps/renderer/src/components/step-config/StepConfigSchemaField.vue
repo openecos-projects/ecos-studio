@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFrequencyMhz } from '@/utils/formatFrequencyMhz'
 import { computed, ref, watch } from 'vue'
 import Textarea from 'primevue/textarea'
 import InputText from 'primevue/inputtext'
@@ -117,13 +118,16 @@ function setScalar(value: unknown) {
     model.value = value
 }
 
+const frequencyDraft = ref<string>()
 function stageFrequency(value: string | undefined) {
+  frequencyDraft.value = value
   if (value && Number.isFinite(Number(value))) setScalar(Number(value))
 }
 
 function restoreFrequency(event: FocusEvent) {
   const field = event.target as HTMLInputElement
-  if (!field.value) field.value = String(model.value)
+  frequencyDraft.value = undefined
+  if (typeof model.value === 'number') field.value = formatFrequencyMhz(model.value)
 }
 
 function setPrim(index: number, value: number) {
@@ -145,6 +149,8 @@ const jsonEdit = ref<string>()
 watch(
   [() => model.value, () => props.json],
   ([value, json]) => {
+    if (frequencyDraft.value !== undefined && Number(frequencyDraft.value) !== value)
+      frequencyDraft.value = undefined
     jsonInvalid.value = false
     if (json) jsonEdit.value = formatFallback(value)
   },
@@ -247,7 +253,8 @@ function applyJsonEdit(): void {
         step="any"
         :aria-label="title"
         :readonly="readonly"
-        :model-value="String(model)"
+        :model-value="frequencyDraft ?? formatFrequencyMhz(model)"
+        @focus="frequencyDraft = String(model)"
         size="small"
         fluid
         class="w-full min-w-0"

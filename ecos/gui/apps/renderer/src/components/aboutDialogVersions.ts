@@ -84,10 +84,10 @@ export function aboutVersionRows({
       label: 'ECC-Tools',
       version: versions?.eccTools ?? UNKNOWN_VERSION,
     },
-    ...(versions?.placeopt
+    ...(versions?.placeopt && versions.placeopt !== UNKNOWN_VERSION
       ? [{ key: 'placeopt' as const, label: 'ECC-PlaceOpt', version: versions.placeopt }]
       : []),
-    ...(versions?.dreamplace
+    ...(versions?.dreamplace && versions.dreamplace !== UNKNOWN_VERSION
       ? [
           {
             key: 'dreamplace' as const,

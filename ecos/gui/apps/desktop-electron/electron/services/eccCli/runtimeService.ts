@@ -119,7 +119,7 @@ import {
   scaffoldedProjectInputs,
 } from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
-import { flowBlockOutcome, readRunFailure, terminalState } from './operationOutcome'
+import { flowBlockOutcome, readRunRecord, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
 import {
   discoverProject,
@@ -2263,16 +2263,18 @@ export class EccCliRuntimeService {
       return
     }
     if (tracked.registrationPending) return
-    const failure = await readRunFailure(
+    const run = await readRunRecord(
       tracked.session.directory,
       tracked.operation.operationId,
+      tracked.session.workspaceId,
     )
     if (
       refreshSequence !== tracked.refreshSequence ||
       isTerminal(tracked.operation.state)
     )
       return
-    const ledgerState = terminalState(flow, tracked.requestedCancel)
+    const failure = run?.failure
+    const ledgerState = terminalState(flow, tracked.requestedCancel || !!run?.cancelled)
     const terminal =
       ledgerState === 'succeeded' && (failure || telemetry?.failure)
         ? 'failed'

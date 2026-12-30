@@ -56,7 +56,7 @@ export function sweepWorkspaceStatus(workspace: ProjectWorkspace): SweepStatus {
   const state = workspace.flowStatusHint.state
   if (state === 'success' || state === 'warning') return 'succeeded'
   if (state === 'failed' || workspace.status === 'archived') return 'failed'
-  if (state === 'running') return 'running'
+  if (state === 'running' || state === 'cancelled') return state
   return 'queued'
 }
 

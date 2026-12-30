@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFrequencyMhz } from '@/utils/formatFrequencyMhz'
 import { stepTitleFor } from '@/i18n/steps'
 import { ui } from '@/i18n/messages'
 
@@ -153,7 +154,9 @@ const kpis = computed(() => {
       >
         {{
           t('dashboardFrequencyValue', {
-            value: resume.project.frequencyTarget ?? resume.project.frequency ?? '',
+            value: formatFrequencyMhz(
+              resume.project.frequencyTarget ?? resume.project.frequency ?? '',
+            ),
           })
         }}
       </li>

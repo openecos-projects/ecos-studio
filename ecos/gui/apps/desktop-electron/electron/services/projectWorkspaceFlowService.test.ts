@@ -102,6 +102,65 @@ describe('ProjectWorkspaceFlowService', () => {
     vi.useRealTimers()
   })
 
+  it('distinguishes cancelled steps, cancellation diagnostics and genuine failures', async () => {
+    const { root, service } = await fixture()
+    await saveFlow(root, 'ws_1', 'Cancelled')
+    await writeFile(
+      join(root, 'ws_2', 'home', 'flow.json'),
+      JSON.stringify({
+        schema_version: 1,
+        steps: [
+          {
+            name: 'placement',
+            state: 'Incomplete',
+            failure: {
+              kind: 'cancelled',
+              summary: 'Stopped',
+              message: 'Stopped by user',
+            },
+          },
+          { name: 'sta', state: 'Failed' },
+        ],
+      }),
+    )
+    const rows = await service.watch(1, {
+      projects: [{ projectRoot: root, workspaceIds: ['ws_1', 'ws_2'] }],
+    })
+    expect(rows[root]).toMatchObject({
+      ws_1: { steps: { Synthesis: 'cancelled' } },
+      ws_2: { steps: { placement: 'cancelled', sta: 'failed' } },
+    })
+  })
+
+  it.each([
+    ['run-1', 'ws_1', true],
+    ['other', 'ws_1', false],
+    ['run-1', 'ws_2', false],
+  ] as const)(
+    'checks the run record against both ledger and workspace (%s, %s)',
+    async (runId, workspaceId, expected) => {
+      const { root, service } = await fixture()
+      const dir = join(root, 'ws_1')
+      await writeFile(
+        join(dir, 'home', 'flow.json'),
+        JSON.stringify({
+          schema_version: 1,
+          run_id: 'run-1',
+          steps: [{ name: 'sta', state: 'Incomplete' }],
+        }),
+      )
+      await mkdir(join(dir, 'log'))
+      await writeFile(
+        join(dir, 'log', 'run-1.run.json'),
+        JSON.stringify({ run_id: runId, workspace_id: workspaceId, state: 'cancelled' }),
+      )
+      const rows = await service.watch(1, {
+        projects: [{ projectRoot: root, workspaceIds: ['ws_1'] }],
+      })
+      expect(rows[root]!.ws_1!.cancelled ?? false).toBe(expected)
+    },
+  )
+
   it('reads and watches only requested rows, caches them, and invalidates only the changed flow', async () => {
     const { root, service, watchers, processIsAlive } = await fixture()
     const request = { projects: [{ projectRoot: root, workspaceIds: ['ws_1'] }] }

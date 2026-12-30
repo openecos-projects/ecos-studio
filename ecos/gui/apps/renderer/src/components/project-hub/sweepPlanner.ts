@@ -7,7 +7,7 @@ import { isHistoricalStep } from '@/api/type'
 import { finiteMetric } from './specContract'
 import { parameterKeyPattern } from './workspaceCompare'
 
-export type SweepStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type SweepStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export interface SweepVariant {
   id: string
   sets: string[]

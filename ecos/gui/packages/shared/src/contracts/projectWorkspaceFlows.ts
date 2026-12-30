@@ -7,6 +7,7 @@ export interface ProjectWorkspaceFlowsRequest {
 export interface ProjectWorkspaceFlowState {
   steps: Record<string, ProjectStepStatus>
   running: boolean
+  cancelled?: boolean
   readOnlyHistorical?: boolean
   issue?: 'unavailable' | 'interrupted'
 }

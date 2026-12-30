@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installDomTranslator } from '@/i18n/dom'
 import { useI18n } from '@/i18n'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -119,6 +120,25 @@ it('uses offline templates, offers model settings and reports missing tools hone
   expect(modal.get('footer button').attributes('disabled')).toBeDefined()
   expect(modal.emitted('close')).toBeUndefined()
 })
+it('translates the testbench tab on asynchronous draft load while preserving its path', async () => {
+  useI18n().setLocale('en')
+  const stop = installDomTranslator()
+  try {
+    const modal = mount(DesktopRtlStudioModal, {
+      attachTo: document.body,
+      props: { example: true },
+    })
+    await flushPromises()
+    const tab = modal.findAll('[role=tab]')[1]
+    await vi.waitFor(() => expect(tab.get('small').text()).toBe('Testbench'))
+    expect(tab.text()).toContain(tb.path)
+    useI18n().setLocale('zh-CN')
+    expect(tab.get('small').text()).toBe('测试台')
+  } finally {
+    stop()
+  }
+})
+
 it('auto-loads a local example, re-simulates edited testbench and applies all files to a new project', async () => {
   const modal = mount(DesktopRtlStudioModal, { props: { example: true } })
   await flushPromises()

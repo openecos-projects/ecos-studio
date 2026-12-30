@@ -75,6 +75,7 @@ export type ProjectManifestWorkspaceStatus =
   | 'success'
   | 'warning'
   | 'failed'
+  | 'cancelled'
   | 'running'
   | 'in_progress'
   | 'not_started'

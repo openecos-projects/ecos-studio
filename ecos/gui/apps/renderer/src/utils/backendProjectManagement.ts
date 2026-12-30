@@ -89,7 +89,7 @@ export interface ProjectWorkspace {
 }
 
 export interface ProjectFlowStatusHint {
-  state: 'success' | 'warning' | 'failed' | 'running' | 'unstart' | 'skipped'
+  state: Exclude<ProjectStepStatus, 'reused'>
   step?: FlowStep
   label: string
 }
@@ -886,8 +886,9 @@ export function workspaceStatusFromFlow(
   flowStates: ProjectWorkspaceFlowStateMap,
 ): ProjectWorkspaceStatus {
   if (manifestStatus === 'archived') return 'archived'
-  if (manifestStatus === 'failed') return 'failed'
   const states = Object.values(flowStates)
+  if (states.includes('cancelled')) return 'cancelled'
+  if (manifestStatus === 'failed') return 'failed'
   if (states.length === 0) {
     return manifestStatus === 'running' || manifestStatus === 'in_progress'
       ? 'not_started'
@@ -915,6 +916,7 @@ function projectFlowStatusHint(
   if (workspaceStatus === 'running' && flowHint.state !== 'running') {
     return { state: 'running', label: 'Running' }
   }
+  if (workspaceStatus === 'cancelled') return { state: 'cancelled', label: 'Cancelled' }
   const hasRecordedFailure = Object.values(flowStateMap).includes('failed')
   if (workspaceStatus === 'failed' && !hasRecordedFailure) {
     return { state: 'failed', label: 'Failed' }
@@ -1013,6 +1015,7 @@ function buildFlowStatusHint(
 }
 
 function flowHintState(status: ProjectStepStatus): ProjectFlowStatusHint['state'] {
+  if (status === 'cancelled') return 'cancelled'
   if (status === 'failed') return 'failed'
   if (status === 'running') return 'running'
   if (status === 'warning') return 'warning'
@@ -1147,6 +1150,7 @@ function buildRunStateSlices(workspaces: ProjectWorkspace[]): ProjectRunStateSli
     success: 'Success',
     warning: 'Completed with warnings',
     failed: 'Failed',
+    cancelled: 'Cancelled',
     running: 'Running',
     unstart: 'Not Started',
     skipped: 'Skipped',
@@ -1163,6 +1167,7 @@ function buildRunStateSlices(workspaces: ProjectWorkspace[]): ProjectRunStateSli
       'success',
       'warning',
       'failed',
+      'cancelled',
       'running',
       'unstart',
       'skipped',
@@ -1340,6 +1345,7 @@ function labelForStepStatus(status: ProjectStepStatus): string {
     unstart: 'U',
     running: '...',
     failed: '!',
+    cancelled: 'C',
   }
   return map[status]
 }

@@ -390,6 +390,7 @@ function stepStatusClass(status: ProjectStepStatus): string {
     unstart: 'step-unstart',
     running: 'step-running',
     failed: 'step-failed',
+    cancelled: 'step-unstart',
   }
   return map[status]
 }

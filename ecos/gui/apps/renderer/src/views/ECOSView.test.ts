@@ -356,7 +356,10 @@ describe('ECOSView', () => {
     expect(openProject).not.toHaveBeenCalled()
   })
 
-  it('surfaces a recently completed operation even when its workspace is outside history', async () => {
+  it.each([
+    ['succeeded', 'Open'],
+    ['failed', 'Debug'],
+  ] as const)('surfaces a %s operation outside history', async (state, action) => {
     recentProjects.value = [project('ws_base')]
     const wrapper = mountHome()
     wrapper.background.outcomes = [
@@ -366,7 +369,7 @@ describe('ECOSView', () => {
         workspaceHandle: 'external-run',
         workspaceDirectory: '/work/external-run',
         kind: 'flow',
-        state: 'succeeded',
+        state,
         createdAt: 1,
         updatedAt: 2,
         origin: 'cli',
@@ -381,7 +384,7 @@ describe('ECOSView', () => {
     await flushPromises()
     const row = wrapper.get('.dashboard-activity-row')
     expect(row.text()).toContain('external-run')
-    expect(row.get('button').text()).toBe('Open')
+    expect(row.get('button').text()).toBe(action)
   })
 
   it('shows an in-memory snapshot only when the ready projection belongs to the focused workspace', async () => {

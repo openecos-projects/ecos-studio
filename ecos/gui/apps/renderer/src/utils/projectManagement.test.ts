@@ -412,6 +412,16 @@ describe('project management V3 model', () => {
     })
   })
 
+  it('projects cancellation into the workspace row independently of older failed steps', () => {
+    const model = buildProjectManagementProject(project, manifestWithWorkspace(), {
+      ws_0004: { Synth: 'failed', Place: 'cancelled' },
+    })
+    expect(model.workspaces[0]).toMatchObject({
+      status: 'cancelled',
+      flowStatusHint: { state: 'cancelled', label: 'Cancelled' },
+    })
+  })
+
   it('keeps a warning flow completed and eligible for branching', () => {
     const source = manifestWithWorkspace('ws_warning')
     const manifest = {

@@ -12,6 +12,7 @@ import {
   readProjectManifest,
   readWorkspaceFlowFile,
 } from './eccCli/persistedState'
+import { readRunRecord } from './eccCli/operationOutcome'
 import { mapWithConcurrency } from './boundedConcurrency'
 import { isPathWithinRoot } from './pathScope'
 import { ProjectComparisonFileWatcher } from './projectComparisonFileWatcher'
@@ -229,7 +230,7 @@ export class ProjectWorkspaceFlowService {
       if (!flow.steps.length) return unavailable()
       const steps: Record<string, ProjectStepStatus> = Object.create(null)
       for (const step of flow.steps) {
-        const state = workspaceFlowStepStatus(step.state)
+        const state = workspaceFlowStepStatus(step.state, step.failure)
         if (!step.name.trim() || !state || Object.hasOwn(steps, step.name))
           return unavailable()
         steps[step.name] = state
@@ -244,6 +245,13 @@ export class ProjectWorkspaceFlowService {
           processInspectionUnavailable = true
         }
       }
+      // A cancelled run can leave only an Incomplete step or stop between steps.
+      // Consult only the result identified by this ledger, never an older run.
+      const run =
+        !running && flow.runId
+          ? await readRunRecord(workspace, flow.runId, id)
+          : undefined
+      const cancelled = flow.cancelled || run?.cancelled
       const hasRunningStep = Object.values(steps).includes('running')
       const readOnlyHistorical = flow.steps.some((step) =>
         isHistoricalWorkspaceStep(step),
@@ -252,7 +260,8 @@ export class ProjectWorkspaceFlowService {
         steps,
         running,
         ...(readOnlyHistorical ? { readOnlyHistorical: true } : {}),
-        ...(!running && hasRunningStep
+        ...(cancelled && !running ? { cancelled: true } : {}),
+        ...(!cancelled && !running && hasRunningStep
           ? {
               issue: processInspectionUnavailable
                 ? ('unavailable' as const)

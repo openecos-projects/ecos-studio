@@ -489,6 +489,7 @@ export {
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowState,
+  projectStepStatus,
 } from './utils/flowStepRegistry.ts'
 export {
   normalizeProjectManifestFlowStep,

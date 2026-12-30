@@ -326,6 +326,41 @@ describe('dashboard attention', () => {
     expect(buildDashboardAttentionQueue({ ...input, limit: 2 })).toHaveLength(2)
   })
 
+  it('keeps a failed recent snapshot when the current workspace lacks status', () => {
+    const current = project('ws_signoff')
+    const recentProjects = dashboardHistory(
+      [{ ...current, status: 'failed', currentStep: 'STA' }],
+      { kind: 'current', project: current },
+    )
+    expect(
+      buildDashboardAttentionQueue({ ...input, activeOperations: [], recentProjects }),
+    ).toMatchObject([{ kind: 'issue', action: 'debug_failed', stepLabel: 'STA' }])
+  })
+
+  it('shows failed operations before history refresh and drops superseded failures', () => {
+    const failed = {
+      ...operation,
+      workspaceDirectory: '/eth_top/ws_signoff',
+      currentStep: 'STA',
+      state: 'failed' as const,
+    }
+    const activity = { ...input, recentProjects: [], activeOperations: [failed] }
+    expect(buildDashboardAttentionQueue(activity)).toMatchObject([
+      {
+        kind: 'issue',
+        project: { name: 'ws_signoff' },
+        stepLabel: 'STA',
+        action: 'debug_failed',
+      },
+    ])
+    expect(
+      buildDashboardAttentionQueue({
+        ...activity,
+        activeOperations: [{ ...failed, state: 'cancelled' }, failed],
+      }),
+    ).toEqual([])
+  })
+
   it('includes workspace-only runs and live work outside of history', () => {
     const running = { ...idle, currentStep: 'cts' }
     const unknown = { ...operation, workspaceDirectory: '/external/ws/' }
