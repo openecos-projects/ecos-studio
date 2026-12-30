@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { readProjectManifest } from './eccCli/persistedState'
 import { ProjectScopeService } from './projectScopeService'
 import { runWithWindowScope } from './windowScopeContext'
 import type { ProjectManifest } from '@ecos-studio/shared'
@@ -22,6 +23,10 @@ async function writeProjectManifest(
     join(projectRoot, 'project.json'),
     JSON.stringify({
       schema_version: 1,
+      project_id: 'proj_gcd',
+      name: 'gcd',
+      base_design: {},
+      objectives: {},
       design_name: 'gcd',
       root_path: projectRoot,
       workspaces: workspacePaths.map((workspacePath, index) => ({
@@ -365,6 +370,28 @@ describe('ProjectScopeService', () => {
       await expect(service.registerProjectReadRoot(unrelatedRoot)).rejects.toThrow(
         'does not declare the active workspace',
       )
+    })
+  })
+
+  it('rejects a projected relative workspace symlink before granting persistent reads', async () => {
+    const root = await createTempDir('ecos-project-')
+    const outside = await createTempDir('ecos-external-')
+    const file = join(outside, 'private.txt')
+    await writeFile(file, 'private')
+    await symlink(outside, join(root, 'ws_1'), 'dir')
+    await writeProjectManifest(root, ['ws_1'])
+    const service = new ProjectScopeService({ loadProjectManifest: readProjectManifest })
+    await runWithWindowScope(1, async () => {
+      await service.registerProjectRoot(root)
+      await expect(service.registerProjectManagementReadRoot(root)).rejects.toThrow(
+        'workspace path escape',
+      )
+      expect(service.managedWorkspaceRoots()).not.toContain(outside)
+      for (const path of [file, join(root, 'ws_1', 'private.txt')]) {
+        await expect(service.requestProjectPathAccess(path)).rejects.toMatchObject({
+          code: 'PROJECT_PATH_ACCESS_DENIED',
+        })
+      }
     })
   })
 

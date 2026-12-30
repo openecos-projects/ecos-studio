@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { frontendReviewSettings } from '@ecos-studio/shared'
 import { sha256 } from './rtlPatch'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -282,6 +283,24 @@ describe('WorkspaceService', () => {
     ).resolves.toBe('{"steps":[]}')
     expect(projectScopeProvider.requestProjectPathAccess).toHaveBeenCalledWith(
       '/workspace/home/flow.json',
+    )
+  })
+
+  it('rejects non-regular files for full and incremental project text reads', async () => {
+    const root = await createTempDir('ecos-text-input-')
+    const path = join(root, 'constraints.sdc')
+    if (process.platform === 'win32') await mkdir(path)
+    else execFileSync('mkfifo', [path], { stdio: 'ignore' })
+    const { service } = createWorkspaceService(root, path)
+    await expect(service.readProjectTextFile(path)).rejects.toThrow('regular file')
+    await expect(service.readOptionalProjectTextFile(path)).rejects.toThrow(
+      'regular file',
+    )
+    await expect(service.readOptionalProjectTextFileChunk(path, 0, 20)).rejects.toThrow(
+      'regular file',
+    )
+    await expect(service.readOptionalProjectTextFileTail(path, 20)).rejects.toThrow(
+      'regular file',
     )
   })
 

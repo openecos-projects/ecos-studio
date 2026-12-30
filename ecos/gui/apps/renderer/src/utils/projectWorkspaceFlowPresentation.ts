@@ -19,10 +19,11 @@ export function workspaceFlowHint(
     }
   }
   const states = Object.values(flow.steps)
+  if (!flow.cancelled && states.includes('failed'))
+    return { state: 'failed', label: t('flowStepFailed') }
   if (flow.cancelled || states.includes('cancelled'))
     return { state: 'cancelled', label: t('flowStepCancelled') }
   if (!states.length) return { state: 'warning', label: t('projectsStatusUnavailable') }
-  if (states.includes('failed')) return { state: 'failed', label: t('flowStepFailed') }
   const completed = states.filter((state) =>
     ['success', 'reused', 'skipped', 'warning'].includes(state),
   ).length

@@ -1,4 +1,11 @@
-import type { FileHandle } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, type FileHandle } from 'node:fs/promises'
+
+export async function openRegularFile(path: string): Promise<FileHandle> {
+  if (!(await lstat(path)).isFile()) throw new Error('Expected a regular file')
+  // A FIFO or symlink could replace the file between lstat and open.
+  return open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+}
 
 /** Caller owns the handle. Read one byte past the limit to detect concurrent growth. */
 export async function readBoundedHandle(

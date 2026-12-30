@@ -16,17 +16,16 @@ export function terminalState(
   cancelled: boolean,
   noOp = false,
 ): EccRuntimeOperation['state'] {
-  if (
-    cancelled ||
-    flow.cancelled ||
-    flow.steps.some((step) => projectStepStatus(step.state, step.failure) === 'cancelled')
-  )
-    return 'cancelled'
+  if (cancelled || flow.cancelled) return 'cancelled'
   // Advisory execution failures remain in the ledger; they do not fail the flow.
   const states = flow.steps.map((step) =>
     ADVISORY_STEPS.has(step.name) && step.state === 'Incomplete' ? 'Success' : step.state,
   )
   if (states.some((state) => ['Failed', 'Error'].includes(state))) return 'failed'
+  if (
+    flow.steps.some((step) => projectStepStatus(step.state, step.failure) === 'cancelled')
+  )
+    return 'cancelled'
   if (states.some((state) => ['Interrupted', 'Incomplete'].includes(state))) {
     return 'interrupted'
   }

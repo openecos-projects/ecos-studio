@@ -2705,9 +2705,13 @@ describe('ECC CLI live flow projection', () => {
     await expect(inspect()).rejects.toBe(failure)
   })
 
-  it.each(['run record', 'telemetry'])(
-    'refreshes through polling and settles failure from the %s',
-    async (failureSource) => {
+  it.each([
+    ['run record', 'Unstart'],
+    ['telemetry', 'Success'],
+    ['telemetry', 'Cancelled'],
+  ])(
+    'refreshes through polling and settles failure from the %s with a %s step',
+    async (failureSource, state) => {
       const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-runtime-live-flow-'))
       temporaryDirectories.push(projectRoot)
       const workspaceDirectory = join(projectRoot, 'ws_1')
@@ -2902,14 +2906,13 @@ describe('ECC CLI live flow projection', () => {
       manifest.runtime_processes = {}
       await writeFile(join(projectRoot, 'project.json'), JSON.stringify(manifest))
       const error = { code: 'flow_failed', message: 'Missing RTL input' }
+      await writeFlow([{ name: 'Synthesis', state, tool: 'yosys' }])
       if (failureSource === 'run record') {
-        await writeFlow([{ name: 'Synthesis', state: 'Unstart', tool: 'yosys' }])
         await writeFile(
           join(workspaceDirectory, 'log', runId + '.run.json'),
           JSON.stringify({ run_id: runId, state: 'failed', error }),
         )
       } else {
-        await writeFlow([{ name: 'Synthesis', state: 'Success', tool: 'yosys' }])
         await writeFile(
           join(workspaceDirectory, 'log', runId + '.events.jsonl'),
           JSON.stringify({
@@ -2951,9 +2954,11 @@ describe('ECC CLI live flow projection', () => {
 
   it.each([
     ['cancelled', true, 'Ongoing'],
+    ['cancelled', true, 'Cancelled'],
+    ['failed', false, 'Cancelled'],
     ['interrupted', false, 'Incomplete'],
   ] as const)(
-    'preserves %s terminal state even when run record reports failure',
+    'resolves to %s with requestedCancel=%s and step %s when the run record reports failure',
     async (expectedState, requestedCancel, stepState) => {
       const projectRoot = await mkdtemp(
         join(tmpdir(), 'ecc-runtime-terminal-precedence-'),
@@ -3068,7 +3073,10 @@ describe('ECC CLI live flow projection', () => {
       await (service as any).refreshOperation(tracked)
       expect(service.operationProjection().outcomes[0]).toMatchObject({
         state: expectedState,
-        error: null,
+        error:
+          expectedState === 'failed'
+            ? { code: 'flow_failed', message: 'Manual macro placement is required' }
+            : null,
       })
       await service.shutdown()
     },

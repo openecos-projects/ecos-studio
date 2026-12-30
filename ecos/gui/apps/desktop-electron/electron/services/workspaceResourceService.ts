@@ -1,6 +1,6 @@
-import { open, readdir, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { readBoundedHandle } from './boundedFileRead'
+import { openRegularFile, readBoundedHandle } from './boundedFileRead'
 import { reviewHistory } from './frontendProjectRuns'
 import { isFixedReviewRun } from './frontendReviewSettings'
 import {
@@ -608,7 +608,7 @@ export class WorkspaceResourceService {
   private async readTextOrNull(path: string): Promise<string | null> {
     try {
       const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
-      const handle = await open(canonicalPath, 'r')
+      const handle = await openRegularFile(canonicalPath)
       try {
         const { bytes } = await readBoundedHandle(handle, WORKSPACE_INDEX_JSON_MAX_BYTES)
         if (!bytes) {

@@ -3,7 +3,6 @@ import {
   type EccWorkspaceCreateRequest,
   type EccWorkspaceOpenRequest,
   type MpcSpecReadResult,
-  type PdkBinding,
   type PdkInstallationSnapshot,
   type PdkRequirement,
   type PdkResolveBindingRequest,
@@ -14,6 +13,7 @@ import {
   isValidMpcSpecPath,
   validateMpcManifest,
 } from '@ecos-studio/shared'
+import { assertForkRoot, forkSourcePdkRoot } from './forkSourcePdk'
 import { isIcs55Family, isIcs55ReleaseCandidate } from './ics55Pdk'
 import type {
   PdkInventoryService,
@@ -46,7 +46,7 @@ export interface WorkspacePdkBindingDependencies {
     previewWorkspaceInstallation(
       request: PdkWorkspacePreviewRequest,
     ): Promise<PdkInstallationSnapshot>
-    resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null>
+    resolveBinding: PdkInventoryService['resolveBinding']
     validateWorkspace(
       request: PdkWorkspaceValidationRequest,
     ): Promise<PdkInstallationSnapshot>
@@ -102,36 +102,38 @@ export async function prepareWorkspaceCreateBindingPlan(
   if (isUninitializedProject(request)) {
     return await previewBindingPlan(dependencies, request)
   }
-  const requirement = await requireCreationPdk(dependencies, request)
+  const { requirement, sourceRoot, manifest } = await requireCreationPdk(
+    dependencies,
+    request,
+  )
   const projectRoot = request.projectRoot ?? ''
   const projectId = request.projectId ?? ''
+  const bindingRequest = { projectId, projectRoot, requirement }
   const explicitInstallationId = request.pdkInstallationId?.trim()
   if (explicitInstallationId) {
     // An explicit wizard selection is authoritative: it rebinds the project
     // even when a persisted Binding points at another Installation.
-    await dependencies.pdkInventoryService.bindInstallation({
-      installationId: explicitInstallationId,
-      requirement,
-      projectId,
-      projectRoot,
-    })
+    const selection = { ...bindingRequest, installationId: explicitInstallationId }
+    if (sourceRoot) {
+      await dependencies.pdkInventoryService.bindInstallation(selection, {
+        expectedRoot: sourceRoot,
+      })
+    } else {
+      await dependencies.pdkInventoryService.bindInstallation(selection)
+    }
   } else {
-    const binding = await dependencies.pdkInventoryService.resolveBinding({
-      projectId,
-      projectRoot,
-      requirement,
-    })
+    const binding = sourceRoot
+      ? await dependencies.pdkInventoryService.resolveBinding(bindingRequest, sourceRoot)
+      : await dependencies.pdkInventoryService.resolveBinding(bindingRequest)
     if (!binding) {
-      if (!request.deriveFrom || !isIcs55Family(requirement.familyId))
+      if (!request.deriveFrom || !manifest || !isIcs55Family(requirement.familyId))
         throw new Error('Project PDK Requirement is unbound')
-      await bindImportedForkPdk(dependencies, { projectId, projectRoot, requirement })
+      await bindImportedForkPdk(dependencies, bindingRequest, manifest, sourceRoot)
     }
   }
-  const installation = await dependencies.pdkInventoryService.validateWorkspace({
-    projectId,
-    projectRoot,
-    requirement,
-  })
+  const installation =
+    await dependencies.pdkInventoryService.validateWorkspace(bindingRequest)
+  assertForkRoot(sourceRoot, installation.root)
   return {
     request: await boundCreateRequest(
       dependencies,
@@ -145,26 +147,24 @@ export async function prepareWorkspaceCreateBindingPlan(
 async function bindImportedForkPdk(
   dependencies: WorkspacePdkBindingDependencies,
   request: PdkResolveBindingRequest,
+  manifest: ProjectManifest,
+  sourceRoot?: string,
 ) {
-  const { projectRoot, projectId, requirement } = request
+  const { projectRoot, requirement } = request
   const { pdkInventoryService: inventory, projectEccConfigService: config } = dependencies
-  const manifest =
-    await dependencies.projectManagementReadService?.readManifest(projectRoot)
-  if (
-    !manifest ||
-    manifest.project_id !== projectId ||
-    !inventory.importInstallation ||
-    !config
-  )
-    throw new Error('Project PDK Requirement is unbound')
-  const declared = await config.read(projectRoot)
-  const family = declared.pdkName.trim() || manifest.base_design.pdk?.trim()
-  if (family && !isIcs55Family(family))
-    throw new Error('Project PDK family does not match the requirement')
-  const configured = declared.pdkRoot.trim() || manifest.base_design.pdk_root?.trim()
-  const root = configured
-    ? resolve(projectRoot, configured)
-    : process.env.ECC_PDK_ROOT || process.env.CHIPCOMPILER_ICS55_PDK_ROOT
+  if (!inventory.importInstallation) throw new Error('Project PDK Requirement is unbound')
+  let root = sourceRoot
+  if (!root) {
+    if (!config) throw new Error('Project PDK Requirement is unbound')
+    const declared = await config.read(projectRoot)
+    const family = declared.pdkName.trim() || manifest.base_design.pdk?.trim()
+    if (family && !isIcs55Family(family))
+      throw new Error('Project PDK family does not match the requirement')
+    const configured = declared.pdkRoot.trim() || manifest.base_design.pdk_root?.trim()
+    root = configured
+      ? resolve(projectRoot, configured)
+      : process.env.ECC_PDK_ROOT || process.env.CHIPCOMPILER_ICS55_PDK_ROOT
+  }
   if (!root || !isAbsolute(root)) throw new Error('Project PDK Requirement is unbound')
   const installation = await inventory.importInstallation(
     {
@@ -174,9 +174,10 @@ async function bindImportedForkPdk(
     },
     requirement,
   )
+  assertForkRoot(sourceRoot, installation.root)
   await inventory.bindInstallation(
     { ...request, installationId: installation.id },
-    { preserveDifferentBinding: true },
+    { preserveDifferentBinding: true, expectedRoot: sourceRoot },
   )
 }
 
@@ -240,7 +241,7 @@ async function previewBindingPlan(
   dependencies: WorkspacePdkBindingPreviewDependencies,
   request: EccWorkspaceCreateRequest,
 ): Promise<PreparedWorkspaceCreateBinding> {
-  const requirement = await requireCreationPdk(dependencies, request)
+  const { requirement, sourceRoot } = await requireCreationPdk(dependencies, request)
   const deferred = isUninitializedProject(request)
   const installation =
     await dependencies.pdkInventoryService.previewWorkspaceInstallation({
@@ -251,6 +252,7 @@ async function previewBindingPlan(
       projectRoot: request.projectRoot ?? '',
       requirement,
     })
+  assertForkRoot(sourceRoot, installation.root)
   return {
     request: await boundCreateRequest(
       dependencies,
@@ -267,38 +269,42 @@ async function previewBindingPlan(
 async function requireCreationPdk(
   dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
   request: EccWorkspaceCreateRequest,
-): Promise<PdkRequirement> {
-  const requirement = await createRequirement(dependencies, request)
+) {
+  let requirement = request.pdkRequirement
+  const projectRoot = request.projectRoot
+  const manifest =
+    projectRoot &&
+    (request.deriveFrom || (!requirement && request.projectMode !== 'create'))
+      ? await dependencies.projectManagementReadService?.readManifest(projectRoot)
+      : null
+  requirement ??= manifest?.base_design.pdk_requirement
+  const family = manifest?.base_design.pdk?.trim()
+  if (!requirement && request.deriveFrom && family)
+    requirement = { familyId: family, version: null, manualConfig: null }
   if (!requirement) {
     throw new Error('PDK Requirement is required for backend workspace creation')
   }
-  return requirement
-}
-
-async function createRequirement(
-  dependencies: Pick<WorkspacePdkBindingDependencies, 'projectManagementReadService'>,
-  request: EccWorkspaceCreateRequest,
-): Promise<PdkRequirement | undefined> {
-  let requirement = request.pdkRequirement
-  if (!requirement && request.projectMode === 'create') return undefined
-  const projectRoot = request.projectRoot ?? ''
-  if (!requirement && projectRoot && dependencies.projectManagementReadService) {
-    const manifest =
-      await dependencies.projectManagementReadService.readManifest(projectRoot)
-    requirement = manifest?.base_design.pdk_requirement
-    const family = manifest?.base_design.pdk?.trim()
-    if (!requirement && request.deriveFrom && family)
-      requirement = { familyId: family, version: null, manualConfig: null }
+  if (isIcs55Family(requirement.familyId)) {
+    const spec = request.workspaceSpec.pdk
+    const binding = request.workspaceBindings.pdk
+    assertIcs55Versions(
+      requirement.version,
+      isRecord(spec) ? spec.version : undefined,
+      isRecord(binding) ? binding.version : undefined,
+    )
+    requirement = { ...requirement, familyId: DEFAULT_ICS55_FAMILY_ID }
   }
-  if (!requirement || !isIcs55Family(requirement.familyId)) return requirement
-  const spec = request.workspaceSpec.pdk
-  const binding = request.workspaceBindings.pdk
-  assertIcs55Versions(
-    requirement.version,
-    isRecord(spec) ? spec.version : undefined,
-    isRecord(binding) ? binding.version : undefined,
-  )
-  return { ...requirement, familyId: DEFAULT_ICS55_FAMILY_ID }
+  let sourceRoot: string | undefined
+  if (request.deriveFrom) {
+    if (!manifest || manifest.project_id !== request.projectId)
+      throw new Error('Source workspace project does not match the fork request')
+    sourceRoot = await forkSourcePdkRoot(
+      manifest,
+      request.deriveFrom.workspaceId,
+      requirement.familyId,
+    )
+  }
+  return { requirement, sourceRoot, manifest }
 }
 
 function assertIcs55Versions(...versions: unknown[]): void {

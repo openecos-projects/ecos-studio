@@ -32,6 +32,12 @@ describe('ECC operation outcome', () => {
     ).toBe('cancelled')
   })
 
+  it('prioritizes failures over residual step cancellation unless this run was cancelled', () => {
+    const flow = { steps: [step('placement', 'Cancelled'), step('sta', 'Failed')] }
+    expect(terminalState(flow, false)).toBe('failed')
+    expect(terminalState(flow, true)).toBe('cancelled')
+  })
+
   it('requires a completed step or an explicit no-op', () => {
     const flow = { steps: [step('synth', 'Unstart'), step('sta', 'Unstart')] }
     expect(terminalState(flow, false)).toBe('failed')

@@ -26,12 +26,17 @@ function comparableParameters(values: Record<string, unknown>) {
   for (const [key, value] of Object.entries(values)) {
     if (/(^|\.)_/.test(key) || /^core\.(?:area|size|bounding_box)(?:\.|$)/.test(key))
       continue
-    // Prefer explicit workspace overrides to their on-disk aliases. ECC's
-    // writable floorplan.core_util maps to core.utilitization in params.toml.
-    const canonical = key
-      .replace(/^(?:step_params\.placement\.|placement:)(?=place\.)/, '')
-      .replace(/^core\.(?:utilization|utilitization)$/, 'floorplan.core_util')
-    if (key === canonical || !parameters.has(canonical)) parameters.set(canonical, value)
+    // ECC applies step-scoped placement values after workspace defaults.
+    const placement = key.replace(
+      /^(?:step_params\.placement\.|placement:)(?=place\.)/,
+      '',
+    )
+    const canonical = placement.replace(
+      /^core\.(?:utilization|utilitization)$/,
+      'floorplan.core_util',
+    )
+    if (placement !== key || key === 'floorplan.core_util' || !parameters.has(canonical))
+      parameters.set(canonical, value)
   }
   return parameters
 }

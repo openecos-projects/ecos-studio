@@ -43,7 +43,16 @@ describe('workspaceFlowHint', () => {
     })
   })
 
-  it('shows Cancelled for the run or step even if the ledger also contains a failed step', () => {
+  it('prioritizes an explicit failure over residual step cancellation', () => {
+    expect(
+      workspaceFlowHint({
+        running: false,
+        steps: { placement: 'cancelled', STA: 'failed' },
+      }),
+    ).toEqual({ state: 'failed', label: 'Failed' })
+  })
+
+  it('shows Cancelled for a cancelled run or an isolated cancelled step', () => {
     for (const flow of [
       { steps: { STA: 'failed' }, running: false, cancelled: true },
       { steps: { STA: 'cancelled' }, running: false },

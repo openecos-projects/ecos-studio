@@ -16,8 +16,8 @@ describe('workspace comparison', () => {
       {
         'core.bounding_box': [0, 0, 10, 14],
         'core.utilization': 0.55,
-        'place.target_density': 0.65,
-        'step_params.placement.place.target_density': 0.5,
+        'place.target_density': 0.5,
+        'step_params.placement.place.target_density': 0.65,
         _internal: 1,
       },
     )
@@ -31,6 +31,22 @@ describe('workspace comparison', () => {
         rows.map((row) => row.key),
       ),
     ).toEqual(['place.target_density=0.65'])
+  })
+
+  it('compares effective placement densities regardless of key order or alias', () => {
+    const rows = buildParameterDiff(
+      { 'place.target_density': 0.5, 'step_params.placement.place.target_density': 0.6 },
+      { 'placement:place.target_density': 0.7, 'place.target_density': 0.5 },
+    )
+    expect(rows).toEqual([
+      {
+        key: 'place.target_density',
+        valueA: 0.6,
+        valueB: 0.7,
+        changed: true,
+        selectable: true,
+      },
+    ])
   })
 
   it('exports selected B values without inventing values for removed keys', () => {

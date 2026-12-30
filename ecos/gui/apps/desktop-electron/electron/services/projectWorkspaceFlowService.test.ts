@@ -133,12 +133,13 @@ describe('ProjectWorkspaceFlowService', () => {
   })
 
   it.each([
-    ['run-1', 'ws_1', true],
-    ['other', 'ws_1', false],
-    ['run-1', 'ws_2', false],
+    ['run-1', 'ws_1', 'Incomplete', true],
+    ['other', 'ws_1', 'Incomplete', false],
+    ['run-1', 'ws_2', 'Incomplete', false],
+    ['run-1', 'ws_1', 'Unstart', false],
   ] as const)(
-    'checks the run record against both ledger and workspace (%s, %s)',
-    async (runId, workspaceId, expected) => {
+    'checks the run record against ledger and workspace (%s, %s, %s)',
+    async (runId, workspaceId, state, expected) => {
       const { root, service } = await fixture()
       const dir = join(root, 'ws_1')
       await writeFile(
@@ -146,7 +147,7 @@ describe('ProjectWorkspaceFlowService', () => {
         JSON.stringify({
           schema_version: 1,
           run_id: 'run-1',
-          steps: [{ name: 'sta', state: 'Incomplete' }],
+          steps: [{ name: 'sta', state }],
         }),
       )
       await mkdir(join(dir, 'log'))

@@ -59,20 +59,27 @@ export function useWorkbenchPreflight(
     const directory = path.value
     if (!directory || !getOptionalDesktopApi()) return
     loading.value = true
+    // Share one deadline across initial IPC and the dependent SDC read.
+    const deadline = Promise.withResolvers<null>()
+    const timer = setTimeout(() => deadline.resolve(null), 10_000)
+    function optional<T>(load: () => Promise<T> | null) {
+      return Promise.race([Promise.resolve().then(load), deadline.promise]).catch(
+        () => null,
+      )
+    }
     try {
-      const [project, parameters, outputs, runtime] = await Promise.allSettled([
-        discoverProjectForWorkspace(directory),
-        readWorkspaceParametersResourceApi(),
-        readWorkspaceStepOutputsApi(directory),
-        Promise.resolve().then(() =>
+      const [projectData, values, outputs, snapshot] = await Promise.all([
+        optional(() => discoverProjectForWorkspace(directory)),
+        optional(() => readWorkspaceParametersResourceApi()),
+        optional(() => readWorkspaceStepOutputsApi(directory)),
+        optional(() =>
           workspaceSession.value.workspaceId
             ? getWorkspaceRuntimeSnapshotApi(workspaceSession.value.workspaceId)
             : null,
         ),
       ])
-      const projectData = project.status === 'fulfilled' ? project.value : null
+      if (request !== generation) return
       const base = projectData?.base_design
-      const snapshot = runtime.status === 'fulfilled' ? runtime.value : null
       const spec = snapshot?.configuration?.workspaceSpec
       const model = snapshot?.configuration
         ? workspaceReconfigureInitialConfig(snapshot, directory, null)
@@ -80,13 +87,14 @@ export function useWorkbenchPreflight(
       const bindings = snapshot?.configuration?.workspaceBindings.pdk as
         | { root?: unknown }
         | undefined
-      const values = parameters.status === 'fulfilled' ? parameters.value : null
-      const sdc = outputs.status === 'fulfilled' ? outputs.value.sdc : null
+      const sdc = outputs?.sdc
       const sdcPath = base?.sdc?.trim() || (sdc?.exists ? sdc.path : undefined)
       const sdcText = sdcPath
-        ? await readOptionalProjectTextFile(sdcPath, {
-            projectPath: base?.sdc?.trim() ? projectData?.root_path : directory,
-          }).catch(() => null)
+        ? await optional(() =>
+            readOptionalProjectTextFile(sdcPath, {
+              projectPath: base?.sdc?.trim() ? projectData?.root_path : directory,
+            }),
+          )
         : null
       if (request !== generation) return
       manifest.value = projectData
@@ -218,6 +226,7 @@ export function useWorkbenchPreflight(
         sdcText,
       }
     } finally {
+      clearTimeout(timer)
       if (request === generation) loading.value = false
     }
   }

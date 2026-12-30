@@ -400,6 +400,13 @@ describe('WorkspaceResourceService', () => {
     expect(parameters).toMatchObject({ design: 'gcd', top_module: 'gcd', pdk: 'ics55' })
   })
 
+  it('rejects a non-file parameter input during preflight', async () => {
+    const root = await tempWorkspace()
+    await mkdir(join(root, 'home', 'parameters.json'), { recursive: true })
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    await expect(service.readParameters()).rejects.toThrow('regular file')
+  })
+
   it('marks the index error when home/params.toml is malformed', async () => {
     const root = await tempWorkspace()
     await mkdir(join(root, 'home'), { recursive: true })

@@ -1,12 +1,12 @@
 import { lstat, opendir, readFile, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
+import { basename, dirname, join, relative, resolve, win32 } from 'node:path'
 import {
   type PdkDetectedFiles,
   type ProjectManifest,
   type ScannedPdkDirectory,
 } from '@ecos-studio/shared'
 import { requireWindowScopeId } from './windowScopeContext'
-import { isPathWithinRoot, resolveWorkspaceFilesystemPath } from './pathScope'
+import { isPathWithinRoot, resolveManifestWorkspacePath } from './pathScope'
 import { normalizeFrontendFilelistToken } from './frontendFilelist'
 import { canonicalPdkFamilyId } from './ics55Pdk'
 
@@ -166,25 +166,14 @@ async function manifestWorkspaceRoots(
 
   return await Promise.all(
     manifest.workspaces.map(async (workspace) => {
-      const absolute = isAbsolute(workspace.workspace_path)
-      const workspacePath = await resolveWorkspaceFilesystemPath(
+      const workspacePath = await resolveManifestWorkspacePath(
         projectRoot,
         workspace.workspace_path,
       )
-      if (!absolute && !isPathWithinRoot(workspacePath, projectRoot)) {
-        throw new Error(
-          'Project read root manifest contains a relative workspace path escape',
-        )
-      }
-      if (
-        pathsEqual(workspacePath, projectRoot) ||
-        pathsEqual(workspacePath, join(projectRoot, 'runs')) ||
-        isPathWithinRoot(projectRoot, workspacePath)
-      ) {
-        throw new Error('Project read root manifest contains a protected workspace path')
-      }
       try {
-        return await canonicalizeExistingDirectory(workspacePath)
+        if (!(await stat(workspacePath)).isDirectory())
+          throw new Error(`${workspacePath} is not a directory`)
+        return workspacePath
       } catch (error) {
         if (isNodeErrorWithCode(error, 'ENOENT')) return workspacePath
         throw error

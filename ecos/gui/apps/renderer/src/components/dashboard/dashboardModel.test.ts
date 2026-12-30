@@ -361,6 +361,26 @@ describe('dashboard attention', () => {
     ).toEqual([])
   })
 
+  it.each(['succeeded', 'cancelled'] as const)(
+    'drops a stale failed history row after a %s retry',
+    (state) => {
+      const activity = {
+        ...input,
+        recentProjects: [gcd],
+        activeOperations: [
+          { ...operation, state },
+          { ...operation, state: 'failed' as const },
+        ],
+      }
+      expect(buildDashboardAttentionQueue(activity).map(({ kind }) => kind)).toEqual(
+        state === 'succeeded' ? ['completed'] : [],
+      )
+      expect(
+        summarizeDashboardOverview({ ...activity, totalProjects: 1 }).attentionCount,
+      ).toBe(0)
+    },
+  )
+
   it('includes workspace-only runs and live work outside of history', () => {
     const running = { ...idle, currentStep: 'cts' }
     const unknown = { ...operation, workspaceDirectory: '/external/ws/' }

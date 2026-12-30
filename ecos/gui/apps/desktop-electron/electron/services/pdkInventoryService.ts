@@ -30,6 +30,7 @@ import {
   isIcs55Family,
   isIcs55ReleaseCandidate,
 } from './ics55Pdk'
+import { assertForkRoot } from './forkSourcePdk'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
@@ -268,7 +269,10 @@ export class PdkInventoryService {
     })
   }
 
-  async resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null> {
+  async resolveBinding(
+    request: PdkResolveBindingRequest,
+    expectedRoot?: string,
+  ): Promise<PdkBinding | null> {
     return await this.withLock(async () => {
       const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
@@ -281,6 +285,15 @@ export class PdkInventoryService {
         requirement,
       )
       if (!resolution) return null
+      if (expectedRoot) {
+        const installation =
+          resolution.action === 'bind'
+            ? resolution.installation
+            : inventory.installations.find(
+                (item) => item.id === resolution.binding.installationId,
+              )
+        assertForkRoot(expectedRoot, installation?.root)
+      }
       if (resolution.action === 'keep') return publicBinding(resolution.binding)
       if (resolution.action === 'sync') {
         // The Requirement drifted but the bound Installation still satisfies
@@ -306,7 +319,7 @@ export class PdkInventoryService {
 
   async bindInstallation(
     request: PdkBindRequest,
-    options?: { preserveDifferentBinding?: boolean },
+    options?: { preserveDifferentBinding?: boolean; expectedRoot?: string },
   ): Promise<PdkBinding> {
     return await this.withLock(async () => {
       const requirement = canonicalRequirement(request.requirement)
@@ -318,6 +331,7 @@ export class PdkInventoryService {
         request.installationId,
         requirement,
       )
+      assertForkRoot(options?.expectedRoot, installation.root)
       const matchesProject = (candidate: PdkInventoryBinding) =>
         candidate.projectId === projectId && candidate.projectRoot === projectRoot
       if (options?.preserveDifferentBinding) {

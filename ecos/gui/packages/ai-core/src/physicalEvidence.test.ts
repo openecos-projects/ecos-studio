@@ -85,6 +85,19 @@ it('requires independent layer overflow and multiple DRC failures before exactly
   expect(nextCoreUtilForCongestion(0.5, congestion, true)).toBeNull()
 })
 
+it('normalizes numbered PlaceOpt checkpoints before selecting physical evidence', () => {
+  expect(
+    readPpaPhysicalMetrics([
+      { scope: '06_cts_placeopt', id: 'effective_std_cell_utilization', value: 0.62 },
+      { scope: '07_routing_placeopt', id: 'route_la_total_overflow', value: 14 },
+    ]),
+  ).toMatchObject({
+    stdCellUtilization: 0.62,
+    stdCellUtilizationStage: 'cts',
+    routeLaTotalOverflow: 14,
+  })
+})
+
 it('replays the 20,792-cell blake2s checkpoint without double-estimating growth or stopping the route', () => {
   const raw = [
     ['pre_floorplan', 'core_utilization', 0.49761140157647493],

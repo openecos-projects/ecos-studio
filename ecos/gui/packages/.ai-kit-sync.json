@@ -91,11 +91,11 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.test.ts",
-      "sha256": "6c54e8dfc15fb318f1276f954b4041d5b415840b212c20f66771e41a4e91f535"
+      "sha256": "0e2f6e5318e04cd2684c6690d40da70be997150b70b40e11c4157570c6dce987"
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
-      "sha256": "7a0cbcdad11c0cf6432e90e75db991de045640e07b18792c9826f2c238391ee4"
+      "sha256": "8d7c8a0c93e9c96835b2af2bd06832fb8c2b5f5539c910f193c0456913f1aab2"
     },
     {
       "path": "ai-core/src/playbook.ts",
@@ -306,5 +306,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "e9b2e881c0f6411928190ec6c8907654a3cbb6d6128b82a94f5b09524e4a745d"
+  "bundleSha256": "eb094e75c1517894ad630ebfdd9cbd171b787232dfb56a36cc9d336de0004710"
 }

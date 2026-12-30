@@ -247,11 +247,13 @@ export class ProjectWorkspaceFlowService {
       }
       // A cancelled run can leave only an Incomplete step or stop between steps.
       // Consult only the result identified by this ledger, never an older run.
+      // Reset Flow can retain the previous run_id after clearing every step.
+      const hasProgress = Object.values(steps).some((state) => state !== 'unstart')
       const run =
-        !running && flow.runId
+        !running && hasProgress && flow.runId
           ? await readRunRecord(workspace, flow.runId, id)
           : undefined
-      const cancelled = flow.cancelled || run?.cancelled
+      const cancelled = hasProgress && (flow.cancelled || run?.cancelled)
       const hasRunningStep = Object.values(steps).includes('running')
       const readOnlyHistorical = flow.steps.some((step) =>
         isHistoricalWorkspaceStep(step),

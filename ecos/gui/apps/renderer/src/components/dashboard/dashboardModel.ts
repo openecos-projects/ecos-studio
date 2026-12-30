@@ -364,6 +364,8 @@ export function buildDashboardAttentionQueue({
       addOperation(operation, 'issue')
   }
   for (const { project, statusTone } of rows) {
+    if (project.status === 'failed' && latest.has(normalizeLocalPath(project.path)))
+      continue
     if (statusTone === 'error') {
       add({
         kind: 'issue',
