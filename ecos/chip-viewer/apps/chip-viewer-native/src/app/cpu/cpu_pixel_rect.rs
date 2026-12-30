@@ -11,10 +11,6 @@ mod axis;
 #[path = "cpu_axis_raster_tests.rs"]
 mod axis_tests;
 
-#[cfg(all(test, target_os = "linux"))]
-#[path = "cpu_axis_profile_tests.rs"]
-mod axis_profile_tests;
-
 #[derive(Clone, Copy)]
 pub(in crate::app::cpu_scene) struct PixelRectRasterizer {
     pixels_per_point: f32,

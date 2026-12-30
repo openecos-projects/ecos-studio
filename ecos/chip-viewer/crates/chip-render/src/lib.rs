@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(first[0].lod_level, 2);
         assert_eq!(first[0].layer_id, 3);
         assert_eq!(first[0].shape_count, 4);
-        assert_eq!(cache.get_or_insert_with(key, || Vec::new()).len(), 1);
+        assert_eq!(cache.get_or_insert_with(key, Vec::new).len(), 1);
 
         assert_eq!(calls, 1);
         assert_eq!(cache.stats().hits, 1);
@@ -592,7 +592,7 @@ mod tests {
                 .layer_id,
             3
         );
-        assert_eq!(cache.get_or_insert_with(key, || Vec::new()).len(), 1);
+        assert_eq!(cache.get_or_insert_with(key, Vec::new).len(), 1);
         assert_eq!(cache.stats().hits, 1);
         assert_eq!(cache.stats().misses, 1);
 
@@ -700,7 +700,7 @@ mod tests {
                 ..chipgeom_format::GeometryViewTileRecord::default()
             }]
         });
-        let second = cache.get_or_insert_with(key, || Vec::new());
+        let second = cache.get_or_insert_with(key, Vec::new);
 
         assert!(Arc::ptr_eq(&first, &second));
         assert_eq!(cache.stats().hits, 1);

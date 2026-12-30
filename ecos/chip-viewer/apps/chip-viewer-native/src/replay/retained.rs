@@ -128,9 +128,9 @@ impl ReplayApp {
     pub(super) fn paint_loading_stage(&self, ui: &egui::Ui, viewport: egui::Rect) {
         if !self.is_step_transition_pending()
             || self.pending.is_none()
-            || !self
+            || self
                 .pending_since
-                .is_some_and(|since| since.elapsed() >= Duration::from_millis(180))
+                .is_none_or(|since| since.elapsed() < Duration::from_millis(180))
         {
             return;
         }

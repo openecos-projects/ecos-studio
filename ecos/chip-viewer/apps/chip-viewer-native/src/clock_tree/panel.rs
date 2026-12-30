@@ -217,10 +217,9 @@ impl ClockTreePanel {
                             if (edge.from == selected || edge.to == selected)
                                 && !edge.net_name.is_empty()
                                 && nets.insert(&edge.net_name)
+                                && ui.link(&edge.net_name).clicked()
                             {
-                                if ui.link(&edge.net_name).clicked() {
-                                    action = Some(LayoutTarget::Net(edge.net_name.clone()));
-                                }
+                                action = Some(LayoutTarget::Net(edge.net_name.clone()));
                             }
                         }
                     });

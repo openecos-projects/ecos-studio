@@ -113,12 +113,11 @@ pub(super) fn catalog(
         .retain(|v| belongs_to_step(&record.manifest.step, &v.kind));
     super::timing::group_corners(&mut index);
     index.views.sort_by_key(|view| view.kind != "ir");
-    let layers = index
-        .views
-        .iter()
-        .any(|v| v.kind == "drc")
-        .then(|| geometry.map_or(0, super::data::CatalogGeometry::routing_layer_count))
-        .unwrap_or_default();
+    let layers = if index.views.iter().any(|v| v.kind == "drc") {
+        geometry.map_or(0, super::data::CatalogGeometry::routing_layer_count)
+    } else {
+        0
+    };
     Ok(index
         .views
         .iter()

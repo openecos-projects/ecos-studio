@@ -185,11 +185,6 @@ impl ReplayLog {
         self.data.as_ref().is_some_and(|data| !data.synced)
     }
 
-    #[cfg(test)]
-    pub(super) fn scroll_offset(&self) -> f32 {
-        self.scroll.offset
-    }
-
     fn empty_message(&self) -> &str {
         if self.receiver.is_some() {
             "Loading step log…"

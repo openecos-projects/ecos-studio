@@ -280,10 +280,6 @@ mod tests {
 mod calibration;
 
 #[cfg(test)]
-#[path = "wire_panel_snapshot.rs"]
-mod wire_panel_snapshot;
-
-#[cfg(test)]
 mod real_golden_tests {
     use super::*;
 

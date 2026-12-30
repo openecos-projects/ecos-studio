@@ -2719,8 +2719,10 @@ fn flyline_selection(
     world: Rect32,
     canvas: egui::Rect,
 ) -> Vec<(usize, usize)> {
-    let mut visibility = ObjectVisibility::default();
-    visibility.net_signal = true;
+    let visibility = ObjectVisibility {
+        net_signal: true,
+        ..Default::default()
+    };
     select_unrouted_net_guide_lines(
         guides,
         visibility,

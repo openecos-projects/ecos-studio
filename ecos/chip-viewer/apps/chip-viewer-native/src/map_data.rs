@@ -467,7 +467,7 @@ impl HeatmapData {
             } else {
                 f64::INFINITY
             };
-            for (&(r, c), _) in &self.layout {
+            for &(r, c) in self.layout.keys() {
                 if let Some(val) = self.value(r, c) {
                     if (!invert && val > best_val) || (invert && val < best_val) {
                         best_val = val;

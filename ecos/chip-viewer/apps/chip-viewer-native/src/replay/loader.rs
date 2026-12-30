@@ -334,7 +334,7 @@ fn prepare(
                     maps
                 });
             anyhow::ensure!(alive(), "Seek superseded");
-            maps.preload(&alive);
+            maps.preload(alive);
             anyhow::ensure!(alive(), "Seek superseded");
             let mut analysis = crate::replay::analysis::ReplayAnalysis::open(record);
             analysis.resolve(&record.scene);

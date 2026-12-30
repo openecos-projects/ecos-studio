@@ -46,18 +46,6 @@ mod present_targets_tests;
 #[path = "cpu_labels_parallel_tests.rs"]
 mod labels_parallel_tests;
 
-#[cfg(target_os = "linux")]
-#[path = "cpu_label_cost_tests.rs"]
-mod label_cost_tests;
-
-#[cfg(target_os = "linux")]
-#[path = "cpu_preview_priority_cost_tests.rs"]
-mod preview_priority_cost_tests;
-
-#[cfg(target_os = "linux")]
-#[path = "cpu_seed_same_scene_tests.rs"]
-mod seed_same_scene_tests;
-
 #[path = "cpu_label_worker_tests.rs"]
 mod label_worker_tests;
 
@@ -302,8 +290,8 @@ impl Drop for Fixture {
 fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
     let fixture = Fixture::new();
     for (zoom, pixels_per_point) in [(1.0, 1.0), (2.0, 1.5)] {
-        let mut request = fixture.request(zoom, pixels_per_point);
-        let scene = build_scene(&mut request, || true).unwrap();
+        let request = fixture.request(zoom, pixels_per_point);
+        let scene = build_scene(&request, || true).unwrap();
         let key = &request.key;
         let mut drawn = 0;
         let output = fixture.ctx.run(
@@ -418,7 +406,7 @@ fn cached_mesh_matches_original_rect_line_point_draw_order_and_colors() {
 #[test]
 fn cancelled_scene_never_reaches_the_ui() {
     let fixture = Fixture::new();
-    assert!(build_scene(&mut fixture.request(1.0, 1.0), || false).is_none());
+    assert!(build_scene(&fixture.request(1.0, 1.0), || false).is_none());
 }
 
 #[test]

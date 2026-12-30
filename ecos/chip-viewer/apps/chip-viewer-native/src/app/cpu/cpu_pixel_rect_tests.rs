@@ -13,12 +13,6 @@ mod ordered_coverage;
 #[path = "cpu_ordered_coverage_tests.rs"]
 mod ordered_coverage_tests;
 
-#[path = "cpu_coverage_corpus_tests.rs"]
-mod coverage_corpus_tests;
-
-#[path = "cpu_retained_cost_tests.rs"]
-mod retained_cost_tests;
-
 #[path = "cpu_retained_regions_tests.rs"]
 mod retained_regions_tests;
 

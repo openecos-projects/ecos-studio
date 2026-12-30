@@ -194,12 +194,11 @@ impl Dashboard {
             };
         }
         let mut items: BTreeMap<(String, String), Item> = BTreeMap::new();
-        match checklist {
-            Some(value) => match serde_json::from_value::<Checklist>(value) {
+        if let Some(value) = checklist {
+            match serde_json::from_value::<Checklist>(value) {
                 Ok(checklist) => merge(&mut items, checklist.items, None),
                 Err(error) => data.errors.push(format!("Checklist: {error}")),
-            },
-            _ => {}
+            }
         }
         for (step_index, (name, path)) in steps.iter().enumerate() {
             let Some(path) = path else {

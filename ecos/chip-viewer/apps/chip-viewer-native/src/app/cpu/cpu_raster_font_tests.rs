@@ -186,8 +186,10 @@ fn offscreen_raster_uploads_context_managed_pattern_textures() {
     let mut scene = builder::build_with_workers(&request, &|| true, 1).unwrap();
     let (texture_id, [tile_width, tile_height]) =
         patterns.spec(chip_display::FillPattern::Grid).unwrap();
-    let mut mesh = egui::Mesh::default();
-    mesh.texture_id = texture_id;
+    let mut mesh = egui::Mesh {
+        texture_id,
+        ..Default::default()
+    };
     mesh.add_rect_with_uv(
         egui::Rect::from_min_max(egui::pos2(40.0, 40.0), egui::pos2(120.0, 120.0)),
         egui::Rect::from_min_max(

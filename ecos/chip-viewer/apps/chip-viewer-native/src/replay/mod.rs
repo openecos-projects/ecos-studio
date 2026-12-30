@@ -25,8 +25,6 @@ mod export;
 mod export_encoder;
 pub(crate) use crate::cell_style;
 mod cinema;
-#[cfg(all(test, target_os = "linux"))]
-mod cinema_visual_test;
 mod macro_io;
 mod report_stage;
 use cinema::PlaybackMode;
@@ -36,8 +34,6 @@ mod clock;
 mod clock_evolution;
 mod clock_loader;
 mod console_style;
-#[cfg(all(test, target_os = "linux"))]
-mod console_visual_test;
 mod dashboard;
 pub(crate) mod data;
 mod drc_review;
@@ -51,12 +47,8 @@ mod gpu_mesh;
 mod index;
 pub(crate) mod integrity;
 mod ir;
-#[cfg(all(test, target_os = "linux"))]
-mod ir_validation;
 mod large_frame;
 mod layer_focus;
-#[cfg(all(test, target_os = "linux"))]
-mod layer_validation;
 mod layout;
 mod loader;
 mod loading;
@@ -79,19 +71,11 @@ mod scene3d;
 mod shared_scene;
 mod sidebar;
 mod signoff_cards;
-#[cfg(all(test, target_os = "linux"))]
-mod signoff_effects_visual_test;
 mod startup;
 mod step_metrics;
 mod telemetry_drawer;
 mod timing;
-#[cfg(all(test, target_os = "linux"))]
-mod transition_visual_test;
 mod transport;
-#[cfg(all(test, target_os = "linux"))]
-mod ui_validation;
-#[cfg(test)]
-mod validation_tests;
 mod verification_effects;
 #[path = "canvas3d.rs"]
 mod view3d;

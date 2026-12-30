@@ -529,10 +529,10 @@ impl LoadedViewer {
         let manifest = match (mode, paths.manifest.take()) {
             (ViewerMode::Edit, Some(requested)) => {
                 if requested != *current
-                    && !fs::canonicalize(&requested)
+                    && fs::canonicalize(&requested)
                         .ok()
                         .zip(fs::canonicalize(current).ok())
-                        .is_some_and(|(requested, active)| requested == active)
+                        .is_none_or(|(requested, active)| requested != active)
                 {
                     return Err("Cannot replace manifest path during an active edit session".into());
                 }

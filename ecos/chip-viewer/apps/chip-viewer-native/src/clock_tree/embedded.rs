@@ -17,9 +17,7 @@ impl ClockTreePanel {
     }
 
     pub(crate) fn embedded_ui(&mut self, ui: &mut egui::Ui) -> Option<super::LayoutTarget> {
-        let Some(data) = self.data.clone() else {
-            return None;
-        };
+        let data = self.data.clone()?;
         if data.view.clocks.is_empty() {
             ui.label("No clocks in this snapshot.");
             return None;

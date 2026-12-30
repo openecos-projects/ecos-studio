@@ -4908,11 +4908,10 @@ impl LoadedViewer {
                     PrimitiveDetailMode::FullDetail,
                 )
                 .into_iter()
-                .filter_map(|shape| {
-                    (!self.special_paths.suppressed_primitive(&shape)
-                        && self.shape_is_visible(shape)
-                        && self.shape_is_drawn_at_current_zoom(shape))
-                    .then_some(shape)
+                .filter(|shape| {
+                    !self.special_paths.suppressed_primitive(shape)
+                        && self.shape_is_visible(*shape)
+                        && self.shape_is_drawn_at_current_zoom(*shape)
                 }),
             point,
             tolerance_dbu,

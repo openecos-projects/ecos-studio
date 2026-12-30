@@ -550,8 +550,10 @@ fn pattern_primitive(
     canvas: egui::Rect,
 ) -> egui::ClippedPrimitive {
     let (texture_id, [tile_width, tile_height]) = textures.spec(operation.pattern).unwrap();
-    let mut mesh = egui::Mesh::default();
-    mesh.texture_id = texture_id;
+    let mut mesh = egui::Mesh {
+        texture_id,
+        ..Default::default()
+    };
     mesh.add_rect_with_uv(
         operation.rect,
         egui::Rect::from_min_max(

@@ -17,7 +17,7 @@ fn initial_progress_real_gl_seeds_preserve_textures_and_exact_completion_order()
     let seeds =
         builder::build_initial_scene(&request, &|| true).expect("all visible layers prepare");
     let (initial, _) = renderer
-        .rasterize_initial_seeds(&seeds, &request, &|| true)
+        .rasterize_initial_seeds(&seeds, &request, || true)
         .unwrap()
         .unwrap();
     for column in [50, 86] {

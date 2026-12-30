@@ -119,6 +119,60 @@ fn layered_request_with_spread(
     request
 }
 
+fn assert_rgba_eq(actual: &[u8], expected: &[u8], screen_size: [u32; 2], context: &str) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{context}: RGBA byte length mismatch (actual {} vs expected {})",
+        actual.len(),
+        expected.len()
+    );
+    assert_eq!(
+        actual.len() % 4,
+        0,
+        "{context}: RGBA byte length {} is not a multiple of 4",
+        actual.len()
+    );
+    let total_pixels = actual.len() / 4;
+    let mut mismatched = 0usize;
+    let mut first_mismatch: Option<(usize, [u8; 4], [u8; 4])> = None;
+    for (pixel_idx, (actual_px, expected_px)) in actual
+        .chunks_exact(4)
+        .zip(expected.chunks_exact(4))
+        .enumerate()
+    {
+        if actual_px != expected_px {
+            mismatched += 1;
+            if first_mismatch.is_none() {
+                first_mismatch = Some((
+                    pixel_idx,
+                    [actual_px[0], actual_px[1], actual_px[2], actual_px[3]],
+                    [
+                        expected_px[0],
+                        expected_px[1],
+                        expected_px[2],
+                        expected_px[3],
+                    ],
+                ));
+            }
+        }
+    }
+    if let Some((pixel_idx, actual_px, expected_px)) = first_mismatch {
+        let width = screen_size[0] as usize;
+        let height = screen_size[1] as usize;
+        if width > 0 && width.checked_mul(height) == Some(total_pixels) {
+            let x = pixel_idx % width;
+            let y = pixel_idx / width;
+            panic!(
+                "{context}: RGBA mismatch ({mismatched}/{total_pixels} pixels differ); first mismatch at ({x}, {y}) [pixel {pixel_idx}]: actual={actual_px:?}, expected={expected_px:?}"
+            );
+        }
+        panic!(
+            "{context}: RGBA mismatch ({mismatched}/{total_pixels} pixels differ); first mismatch at pixel {pixel_idx}: actual={actual_px:?}, expected={expected_px:?}"
+        );
+    }
+}
+
 fn renderer() -> offscreen::OffscreenRenderer {
     offscreen::OffscreenRenderer::new("").expect("initial GL seeds require EGL; do not skip")
 }
@@ -184,7 +238,12 @@ fn initial_progress_matches_ordered_layer_samples_and_independent_gl_pixels() {
                 .unwrap()
                 .0;
             let (_, actual) = initial_pixels(&mut renderer, &request);
-            assert_eq!(actual, expected, "zoom {zoom}, DPR {scale}");
+            assert_rgba_eq(
+                &actual,
+                &expected,
+                request.key.screen_size,
+                &format!("zoom {zoom}, DPR {scale}"),
+            );
         }
     }
     let mut request = fixture.request(1.0, 1.0);
@@ -318,7 +377,12 @@ fn initial_progress_seed_survives_large_layer_zero_prefix_and_resets_for_new_cam
             grey.clone()
         ))
         .is_some());
-    assert_eq!(mailbox.current(&next, 8).unwrap().pixels.as_slice(), grey);
+    assert_rgba_eq(
+        mailbox.current(&next, 8).unwrap().pixels.as_slice(),
+        &grey,
+        [128, 128],
+        "reset camera ordered publication",
+    );
 }
 
 #[test]

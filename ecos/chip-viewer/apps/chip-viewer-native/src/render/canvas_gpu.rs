@@ -959,7 +959,7 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
             let mut cached_bytes = resources
                 .instance_buffers
                 .values()
-                .map(|entry| entry.count as usize * std::mem::size_of::<GpuShapeInstance>())
+                .map(|entry| entry.count * std::mem::size_of::<GpuShapeInstance>())
                 .sum::<usize>();
             let incoming_bytes = self.instances.len() * std::mem::size_of::<GpuShapeInstance>();
             while resources.instance_buffers.len() >= MAX_CACHED_TILE_BUFFERS
@@ -975,7 +975,7 @@ impl egui_wgpu::CallbackTrait for CanvasGpuCallback {
                     break;
                 };
                 if let Some(oldest) = resources.instance_buffers.remove(&oldest_key) {
-                    cached_bytes -= oldest.count as usize * std::mem::size_of::<GpuShapeInstance>();
+                    cached_bytes -= oldest.count * std::mem::size_of::<GpuShapeInstance>();
                 }
             }
 

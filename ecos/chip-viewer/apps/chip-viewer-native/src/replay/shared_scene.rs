@@ -410,8 +410,8 @@ mod tests {
             let ct1 = db1.clock_tree().unwrap();
             let ct2 = db2.clock_tree().unwrap();
             if let (Some(t1), Some(t2)) = (ct1, ct2) {
-                let o1 = crate::replay::clock::ClockOverlay::from_flylines(&t1);
-                let o2 = crate::replay::clock::ClockOverlay::from_flylines(&t2);
+                let o1 = crate::replay::clock::ClockOverlay::from_flylines(t1);
+                let o2 = crate::replay::clock::ClockOverlay::from_flylines(t2);
                 assert_eq!(o1.len(), o2.len(), "{name} replay ClockOverlay flylines");
                 assert!(
                     o2.len() > 0,

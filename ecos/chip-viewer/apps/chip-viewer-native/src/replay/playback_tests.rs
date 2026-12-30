@@ -631,8 +631,8 @@ fn real_filler_subflow_navigation_preserves_reveal() {
         .map(|id| app.reveal.fraction(id))
         .collect();
     assert!(fractions.len() > 100, "{} filler cells", fractions.len());
-    assert!(fractions.iter().any(|f| *f == 0.0));
-    assert!(fractions.iter().any(|f| *f == 1.0));
+    assert!(fractions.contains(&0.0));
+    assert!(fractions.contains(&1.0));
     println!(
         "Verified {} real filler cells reveal progressively",
         fractions.len()

@@ -286,8 +286,7 @@ impl ClockTreePanel {
         let available_height = (rect.height() - 2.0 * VIEW_PADDING).max(1.0);
         self.zoom = (available_width / bounds.width().max(1.0))
             .min(available_height / bounds.height().max(1.0))
-            .min(1.0)
-            .max(MIN_ZOOM);
+            .clamp(MIN_ZOOM, 1.0);
         self.pan = rect.size() * 0.5 - bounds.center().to_vec2() * self.zoom;
     }
 

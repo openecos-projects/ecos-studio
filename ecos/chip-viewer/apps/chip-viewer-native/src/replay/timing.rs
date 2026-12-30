@@ -158,19 +158,6 @@ impl TimingPath {
         self.clocks.paint(painter, project, progress, shown);
     }
 
-    #[cfg(test)]
-    pub fn clock_routes(&self) -> usize {
-        self.clocks.count()
-    }
-
-    #[cfg(test)]
-    pub fn routed_strokes(&self) -> impl Iterator<Item = &crate::timing_route::Stroke> {
-        self.stages
-            .iter()
-            .filter_map(|s| s.route.as_ref())
-            .flat_map(|r| &r.strokes)
-    }
-
     pub fn paint(
         &self,
         painter: &egui::Painter,

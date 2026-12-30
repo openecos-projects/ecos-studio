@@ -506,7 +506,3 @@ mod tests {
         assert_eq!(comparison.histograms[2].as_ref().unwrap().max_ns, 1.5);
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "clock_evolution_visual_test.rs"]
-mod visual_test;

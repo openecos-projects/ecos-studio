@@ -9,6 +9,7 @@ struct PatternTexture {
     image: ColorImage,
 }
 
+#[derive(Default)]
 pub struct PatternTextureSet {
     sparse_dots: Option<PatternTexture>,
     dense_dots: Option<PatternTexture>,
@@ -17,20 +18,6 @@ pub struct PatternTextureSet {
     horizontal_hatch: Option<PatternTexture>,
     vertical_hatch: Option<PatternTexture>,
     grid: Option<PatternTexture>,
-}
-
-impl Default for PatternTextureSet {
-    fn default() -> Self {
-        Self {
-            sparse_dots: None,
-            dense_dots: None,
-            diagonal_hatch: None,
-            cross_hatch: None,
-            horizontal_hatch: None,
-            vertical_hatch: None,
-            grid: None,
-        }
-    }
 }
 
 impl PatternTextureSet {
@@ -196,25 +183,6 @@ fn dot_alpha(x: usize, y: usize, radius: f32) -> u8 {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dot_masks_keep_the_legacy_two_pixel_pattern_inset() {
-        assert_eq!(dot_alpha(2, 2, 1.25), 255);
-        assert_eq!(dot_alpha(4, 4, 1.25), 0);
-        assert_eq!(dot_alpha(2, 2, 1.1), 255);
-    }
-
-    #[test]
-    fn hatch_masks_use_a_single_pixel_core() {
-        assert_eq!(line_alpha(0.0), 255);
-        assert_eq!(line_alpha(0.5), 255);
-        assert_eq!(line_alpha(1.0), 0);
-    }
-}
-
 fn line_alpha(distance: f32) -> u8 {
     if distance <= 0.5 {
         255
@@ -278,4 +246,23 @@ fn gamma_u8_from_linear(linear: f32) -> u8 {
             .collect()
     });
     lookup[(linear.clamp(0.0, 1.0) * 65_536.0).round() as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_masks_keep_the_legacy_two_pixel_pattern_inset() {
+        assert_eq!(dot_alpha(2, 2, 1.25), 255);
+        assert_eq!(dot_alpha(4, 4, 1.25), 0);
+        assert_eq!(dot_alpha(2, 2, 1.1), 255);
+    }
+
+    #[test]
+    fn hatch_masks_use_a_single_pixel_core() {
+        assert_eq!(line_alpha(0.0), 255);
+        assert_eq!(line_alpha(0.5), 255);
+        assert_eq!(line_alpha(1.0), 0);
+    }
 }

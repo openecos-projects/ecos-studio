@@ -153,7 +153,7 @@ impl LargeFramePolicy {
         match self.stride(kind) {
             0 => false,
             1 => true,
-            stride => hash() % stride == 0,
+            stride => hash().is_multiple_of(stride),
         }
     }
 

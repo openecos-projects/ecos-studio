@@ -75,9 +75,9 @@ impl Mat4 {
 
     pub fn mul(self, other: Self) -> Self {
         let mut cols = [[0.0; 4]; 4];
-        for c in 0..4 {
-            for r in 0..4 {
-                cols[c][r] = (0..4).map(|k| self.cols[k][r] * other.cols[c][k]).sum();
+        for (c, col) in cols.iter_mut().enumerate() {
+            for (r, cell) in col.iter_mut().enumerate() {
+                *cell = (0..4).map(|k| self.cols[k][r] * other.cols[c][k]).sum();
             }
         }
         Self { cols }
@@ -85,8 +85,8 @@ impl Mat4 {
 
     pub fn transform_point(self, point: [f32; 4]) -> [f32; 4] {
         let mut out = [0.0; 4];
-        for r in 0..4 {
-            out[r] = (0..4).map(|c| self.cols[c][r] * point[c]).sum();
+        for (r, cell) in out.iter_mut().enumerate() {
+            *cell = (0..4).map(|c| self.cols[c][r] * point[c]).sum();
         }
         out
     }
@@ -797,9 +797,11 @@ mod tests {
 
     #[test]
     fn orbit_eye_sits_above_target_at_top_view() {
-        let mut camera = OrbitCamera::default();
-        camera.target = Vec3::new(10.0, 20.0, 0.0);
-        camera.distance = 100.0;
+        let mut camera = OrbitCamera {
+            target: Vec3::new(10.0, 20.0, 0.0),
+            distance: 100.0,
+            ..Default::default()
+        };
         camera.set_top();
         let eye = camera.eye();
         assert!(eye.z > camera.target.z);

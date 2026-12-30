@@ -764,14 +764,8 @@ fn space_to_boundary_op(
 
 fn boundary_delta(rect: Rect32, target: Rect32, edge: BoundaryEdge, gap: i64) -> (i64, i64) {
     match edge {
-        BoundaryEdge::Top => (
-            0,
-            i64::from(target.hy) - i64::from(gap) - i64::from(rect.hy),
-        ),
-        BoundaryEdge::Right => (
-            i64::from(target.hx) - i64::from(gap) - i64::from(rect.hx),
-            0,
-        ),
+        BoundaryEdge::Top => (0, i64::from(target.hy) - gap - i64::from(rect.hy)),
+        BoundaryEdge::Right => (i64::from(target.hx) - gap - i64::from(rect.hx), 0),
         BoundaryEdge::Bottom => (0, i64::from(target.ly) + gap - i64::from(rect.ly)),
         BoundaryEdge::Left => (i64::from(target.lx) + gap - i64::from(rect.lx), 0),
     }
@@ -1176,8 +1170,8 @@ fn refine_op(
 }
 
 fn candidate_positions(rect: Rect32, obstacle: Rect32, gap: i64) -> [Rect32; 4] {
-    let width = i32::from(rect.hx.saturating_sub(rect.lx));
-    let height = i32::from(rect.hy.saturating_sub(rect.ly));
+    let width = rect.hx.saturating_sub(rect.lx);
+    let height = rect.hy.saturating_sub(rect.ly);
     [
         Rect32 {
             lx: clamp_i64_to_i32(i64::from(obstacle.hx) + gap),

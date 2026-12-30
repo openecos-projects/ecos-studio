@@ -51,7 +51,7 @@ impl MacroToolboxPreferences {
     pub(crate) fn load_persisted() -> Self {
         #[cfg(test)]
         {
-            return Self::default();
+            Self::default()
         }
         #[cfg(not(test))]
         {
@@ -2565,13 +2565,15 @@ mod tests {
 
     #[test]
     fn preferences_round_trip_through_the_persisted_json_shape() {
-        let mut prefs = MacroToolboxPreferences::default();
-        prefs.snap_enabled = true;
-        prefs.snap_x_um = 0.25;
-        prefs.snap_y_um = 0.5;
-        prefs.shift_target = BoundaryTarget::Die;
-        prefs.align_reference = AlignReference::FirstSelected;
-        prefs.placement_status = PlacementStatus::Fixed;
+        let prefs = MacroToolboxPreferences {
+            snap_enabled: true,
+            snap_x_um: 0.25,
+            snap_y_um: 0.5,
+            shift_target: BoundaryTarget::Die,
+            align_reference: AlignReference::FirstSelected,
+            placement_status: PlacementStatus::Fixed,
+            ..Default::default()
+        };
 
         let encoded = serde_json::to_string(&prefs).expect("serialize preferences");
         let decoded: MacroToolboxPreferences =

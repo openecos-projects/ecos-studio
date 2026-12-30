@@ -68,8 +68,8 @@ pub(super) enum TreeLayoutMode {
 }
 
 fn compact_fan_spacing(columns: usize) -> f32 {
-    ((LEAF_FAN_MAX_WIDTH / columns.saturating_sub(1).max(1) as f32).min(LEAF_COLUMN_SPACING))
-        .max(LEAF_FAN_MIN_SPACING)
+    (LEAF_FAN_MAX_WIDTH / columns.saturating_sub(1).max(1) as f32)
+        .clamp(LEAF_FAN_MIN_SPACING, LEAF_COLUMN_SPACING)
 }
 
 fn is_terminal_leaf(index: &ClockGraphIndex, node: usize) -> bool {
