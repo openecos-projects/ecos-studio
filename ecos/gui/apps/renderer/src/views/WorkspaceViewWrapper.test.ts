@@ -59,7 +59,7 @@ it('shows the sidebar only in frontend workspaces outside project management', a
     {
       global: {
         plugins: [pinia, router],
-        stubs: { FrontendLeftSidebar: true, LeftSidebar: true },
+        stubs: { FrontendLeftSidebar: true },
       },
     },
   )
