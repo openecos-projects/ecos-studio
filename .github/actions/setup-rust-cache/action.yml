@@ -20,7 +20,7 @@ runs:
     - name: Setup Rust
       uses: dtolnay/rust-toolchain@1.95.0
       with:
-        components: rustfmt
+        components: rustfmt, clippy
 
     - name: Cache Rust build artifacts
       uses: Swatinem/rust-cache@v2

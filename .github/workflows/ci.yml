@@ -28,6 +28,9 @@ jobs:
     outputs:
       version: ${{ steps.filter.outputs.version }}
       gui: ${{ steps.filter.outputs.gui }}
+      gui_docs: ${{ steps.filter.outputs.gui_docs }}
+      agent: ${{ steps.filter.outputs.agent }}
+      gui_product: ${{ steps.gui_scope.outputs.gui_product }}
       chip_viewer: ${{ steps.filter.outputs.chip_viewer }}
       build: ${{ steps.filter.outputs.build }}
       packaging: ${{ steps.filter.outputs.packaging }}
@@ -40,15 +43,22 @@ jobs:
           steps.filter.outputs.build == 'true' ||
           steps.filter.outputs.ci == 'true'
         }}
-      run_e2e: >-
+      run_gui_p0_e2e: >-
         ${{
           !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
           (github.event_name == 'workflow_dispatch' ||
            github.event_name == 'schedule' ||
-           steps.filter.outputs.gui == 'true' ||
-           steps.filter.outputs.chip_viewer == 'true' ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) ||
+           (github.event_name == 'pull_request' &&
+            (startsWith(github.base_ref, 'release/v') ||
+             contains(github.event.pull_request.labels.*.name, 'run-full-e2e'))) ||
+           steps.gui_scope.outputs.gui_product == 'true' ||
+           steps.filter.outputs.gui_docs == 'true' ||
+           steps.filter.outputs.agent == 'true' ||
+           steps.filter.outputs.e2e_shared == 'true' ||
+           steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+           steps.filter.outputs.e2e_gui_p0 == 'true' ||
            steps.filter.outputs.version == 'true' ||
-           steps.filter.outputs.e2e == 'true' ||
            steps.filter.outputs.ci == 'true')
         }}
       run_flow_e2e: >-
@@ -56,9 +66,16 @@ jobs:
           !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
           (github.event_name == 'workflow_dispatch' ||
            github.event_name == 'schedule' ||
-           steps.filter.outputs.gui == 'true' ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) ||
+           (github.event_name == 'pull_request' &&
+            (startsWith(github.base_ref, 'release/v') ||
+             contains(github.event.pull_request.labels.*.name, 'run-full-e2e'))) ||
+           steps.gui_scope.outputs.gui_flow == 'true' ||
+           steps.filter.outputs.agent == 'true' ||
+           steps.filter.outputs.e2e_shared == 'true' ||
+           steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+           steps.filter.outputs.e2e_flow == 'true' ||
            steps.filter.outputs.version == 'true' ||
-           steps.filter.outputs.e2e == 'true' ||
            steps.filter.outputs.ci == 'true')
         }}
       run_native_e2e: >-
@@ -66,26 +83,135 @@ jobs:
           !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
           (github.event_name == 'workflow_dispatch' ||
            github.event_name == 'schedule' ||
-           steps.filter.outputs.gui == 'true' ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) ||
+           (github.event_name == 'pull_request' &&
+            (startsWith(github.base_ref, 'release/v') ||
+             contains(github.event.pull_request.labels.*.name, 'run-full-e2e'))) ||
+           steps.gui_scope.outputs.gui_native == 'true' ||
            steps.filter.outputs.chip_viewer == 'true' ||
+           steps.filter.outputs.agent == 'true' ||
+           steps.filter.outputs.e2e_shared == 'true' ||
+           steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+           steps.filter.outputs.e2e_native == 'true' ||
            steps.filter.outputs.version == 'true' ||
-           steps.filter.outputs.e2e == 'true' ||
            steps.filter.outputs.ci == 'true')
+        }}
+      run_e2e: >-
+        ${{
+          !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
+          (github.event_name == 'workflow_dispatch' ||
+           github.event_name == 'schedule' ||
+           (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) ||
+           (github.event_name == 'pull_request' &&
+            (startsWith(github.base_ref, 'release/v') ||
+             contains(github.event.pull_request.labels.*.name, 'run-full-e2e'))) ||
+           steps.gui_scope.outputs.gui_product == 'true' ||
+           steps.gui_scope.outputs.gui_flow == 'true' ||
+           steps.gui_scope.outputs.gui_native == 'true' ||
+           steps.filter.outputs.gui_docs == 'true' ||
+           steps.filter.outputs.chip_viewer == 'true' ||
+           steps.filter.outputs.agent == 'true' ||
+           steps.filter.outputs.e2e_shared == 'true' ||
+           steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+           steps.filter.outputs.e2e_gui_p0 == 'true' ||
+           steps.filter.outputs.e2e_flow == 'true' ||
+           steps.filter.outputs.e2e_native == 'true' ||
+           steps.filter.outputs.version == 'true' ||
+           steps.filter.outputs.ci == 'true')
+        }}
+      run_appimage: >-
+        ${{
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' &&
+           (startsWith(github.ref, 'refs/heads/release/v') ||
+            steps.gui_scope.outputs.gui_product == 'true' ||
+            steps.filter.outputs.gui_docs == 'true' ||
+            steps.filter.outputs.agent == 'true' ||
+            steps.filter.outputs.packaging == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true')) ||
+          (github.event_name == 'pull_request' &&
+           (startsWith(github.base_ref, 'release/v') ||
+            steps.filter.outputs.packaging == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true' ||
+            contains(github.event.pull_request.labels.*.name, 'build-cross-platform') ||
+            contains(github.event.pull_request.labels.*.name, 'run-full-e2e')))
+        }}
+      run_chip_viewer_linux: >-
+        ${{
+          github.event_name == 'workflow_dispatch' ||
+          github.event_name == 'schedule' ||
+          (!(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
+           (steps.gui_scope.outputs.gui_native == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.agent == 'true' ||
+            steps.filter.outputs.e2e_shared == 'true' ||
+            steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+            steps.filter.outputs.e2e_native == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.ci == 'true')) ||
+          (github.event_name == 'push' &&
+           (startsWith(github.ref, 'refs/heads/release/v') ||
+            steps.gui_scope.outputs.gui_product == 'true' ||
+            steps.filter.outputs.gui_docs == 'true' ||
+            steps.filter.outputs.agent == 'true' ||
+            steps.filter.outputs.packaging == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true')) ||
+          (github.event_name == 'pull_request' &&
+           (startsWith(github.base_ref, 'release/v') ||
+            steps.filter.outputs.packaging == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true' ||
+            contains(github.event.pull_request.labels.*.name, 'build-cross-platform') ||
+            contains(github.event.pull_request.labels.*.name, 'run-full-e2e')))
         }}
       run_electron_bundle: >-
         ${{
           github.event_name == 'workflow_dispatch' ||
           github.event_name == 'schedule' ||
-          steps.filter.outputs.gui == 'true' ||
-          steps.filter.outputs.chip_viewer == 'true' ||
-          steps.filter.outputs.version == 'true' ||
-          steps.filter.outputs.build == 'true' ||
-          steps.filter.outputs.ci == 'true' ||
-          steps.filter.outputs.e2e == 'true' ||
+          (!(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
+           (steps.gui_scope.outputs.gui_product == 'true' ||
+            steps.gui_scope.outputs.gui_flow == 'true' ||
+            steps.gui_scope.outputs.gui_native == 'true' ||
+            steps.filter.outputs.gui_docs == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.agent == 'true' ||
+            steps.filter.outputs.e2e_shared == 'true' ||
+            steps.gui_scope.outputs.e2e_shared_files == 'true' ||
+            steps.filter.outputs.e2e_gui_p0 == 'true' ||
+            steps.filter.outputs.e2e_flow == 'true' ||
+            steps.filter.outputs.e2e_native == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.ci == 'true')) ||
+          (github.event_name == 'push' &&
+           (startsWith(github.ref, 'refs/heads/release/v') ||
+            steps.gui_scope.outputs.gui_product == 'true' ||
+            steps.filter.outputs.gui_docs == 'true' ||
+            steps.filter.outputs.agent == 'true' ||
+            steps.filter.outputs.packaging == 'true' ||
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true')) ||
           (github.event_name == 'pull_request' &&
            (startsWith(github.base_ref, 'release/v') ||
             steps.filter.outputs.packaging == 'true' ||
-            contains(github.event.pull_request.labels.*.name, 'build-cross-platform')))
+            steps.filter.outputs.chip_viewer == 'true' ||
+            steps.filter.outputs.version == 'true' ||
+            steps.filter.outputs.build == 'true' ||
+            steps.filter.outputs.ci == 'true' ||
+            contains(github.event.pull_request.labels.*.name, 'build-cross-platform') ||
+            contains(github.event.pull_request.labels.*.name, 'run-full-e2e')))
         }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -115,6 +241,11 @@ jobs:
               - 'ecos/gui/package.json'
               - 'ecos/gui/pnpm-lock.yaml'
               - 'ecos/gui/pnpm-workspace.yaml'
+            gui_docs:
+              - 'ecos/docs/user-guide.md'
+              - 'ecos/docs/asset/**'
+            agent:
+              - 'ecos-agent'
             packaging:
               - 'ecos/gui/apps/desktop-electron/electron-builder.yml'
               - 'ecos/gui/apps/desktop-electron/package.json'
@@ -122,6 +253,20 @@ jobs:
               - 'ecos/gui/package.json'
               - 'ecos/gui/pnpm-lock.yaml'
               - 'ecos/gui/pnpm-workspace.yaml'
+              - 'ecos/gui/apps/renderer/public/icons/**'
+              - 'ecos/gui/apps/desktop-electron/electron/main/index.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/preload/index.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/agentDiscovery.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/chipViewerService.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/resourceManagerService.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/surferProtocolService.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/aiRunner/runnerEntry.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/aiRunner/runnerLifecycle.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/cliInstallerAcquisition.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/cliInstallerArtifacts.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/cliInstallerEnv.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/cliInstallerService.ts'
+              - 'ecos/gui/apps/desktop-electron/electron/services/eccCli/runtimeEnv.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
             build:
@@ -137,23 +282,217 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               - '.github/ecc-ci-toolchain.json'
-            e2e:
+            e2e_shared:
               - 'ecos-agent'
-              - 'ecos/gui/apps/desktop-electron/e2e/**'
               - 'ecos/gui/apps/desktop-electron/vitest.e2e.config.ts'
+            e2e_gui_p0:
+              - 'ecos/gui/apps/desktop-electron/e2e/ecc-cli-contracts.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/engineering-analysis-largedata.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/flow-controls-and-params.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/projects-hub.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/repeated-workspace.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/studio-platform-workflows.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/wizard-create-project.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/workspace-dashboard-layout.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/appearance.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/flowProjectsFixture.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/largeDataFixture.ts'
+            e2e_flow:
+              - 'ecos/gui/apps/desktop-electron/e2e/rtl2gds.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/cli-flow.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/flow-concurrency.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/concurrencySteps.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/signoff.ts'
+            e2e_native:
+              - 'ecos/gui/apps/desktop-electron/e2e/chip-viewer-native-ipc.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/manual-macro-placement.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/wire-pdn-editing.e2e.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/macroViewerFixture.ts'
+              - 'ecos/gui/apps/desktop-electron/e2e/support/nativeViewerProcesses.ts'
+
+      - name: Classify GUI Subdomain Scope
+        id: gui_scope
+        uses: dorny/paths-filter@v3
+        with:
+          predicate-quantifier: 'every'
+          filters: |
+            gui_product:
+              - 'ecos/gui/**'
+              - '!ecos/gui/**/*.test.ts'
+              - '!ecos/gui/**/*.test.mjs'
+              - '!ecos/gui/scripts/**'
+              - '!ecos/gui/.oxfmtrc.json'
+              - '!ecos/gui/.oxlintrc.json'
+              - '!ecos/gui/.gitignore'
+              - '!ecos/gui/default.nix'
+              - '!ecos/gui/apps/desktop-electron/e2e/**'
+              - '!ecos/gui/apps/desktop-electron/vitest*.config.ts'
+              - '!ecos/gui/apps/renderer/vitest*.config.ts'
+              - '!ecos/gui/apps/desktop-electron/electron-builder.yml'
+              - '!ecos/gui/apps/desktop-electron/scripts/**'
+              - '!ecos/gui/**/README.md'
+              - '!ecos/gui/**/AGENTS.md'
+              - '!ecos/gui/**/CLAUDE.md'
+            gui_flow:
+              - 'ecos/gui/**'
+              - '!ecos/gui/**/*.test.ts'
+              - '!ecos/gui/**/*.test.mjs'
+              - '!ecos/gui/scripts/**'
+              - '!ecos/gui/.oxfmtrc.json'
+              - '!ecos/gui/.oxlintrc.json'
+              - '!ecos/gui/.gitignore'
+              - '!ecos/gui/default.nix'
+              - '!ecos/gui/apps/desktop-electron/e2e/**'
+              - '!ecos/gui/apps/desktop-electron/vitest*.config.ts'
+              - '!ecos/gui/apps/renderer/vitest*.config.ts'
+              - '!ecos/gui/apps/desktop-electron/electron-builder.yml'
+              - '!ecos/gui/apps/desktop-electron/scripts/**'
+              - '!ecos/gui/**/README.md'
+              - '!ecos/gui/**/AGENTS.md'
+              - '!ecos/gui/**/CLAUDE.md'
+              - '!ecos/gui/apps/renderer/src/i18n/**'
+              - '!ecos/gui/apps/renderer/src/styles/**'
+              - '!ecos/gui/apps/renderer/src/stores/themeStore.*'
+              - '!ecos/gui/apps/renderer/src/components/home/**'
+              - '!ecos/gui/apps/renderer/src/components/plugins/**'
+              - '!ecos/gui/apps/renderer/src/components/copilot/**'
+              - '!ecos/gui/apps/renderer/src/components/AboutDialog*'
+              - '!ecos/gui/apps/renderer/src/components/aboutDialog*'
+              - '!ecos/gui/apps/renderer/src/components/TechPreview*'
+              - '!ecos/gui/apps/renderer/src/components/Theme*'
+              - '!ecos/gui/apps/renderer/src/components/UserGuidePanel*'
+              - '!ecos/gui/apps/renderer/src/modules/ai/**'
+              - '!ecos/gui/apps/renderer/src/views/HomeView*'
+              - '!ecos/gui/apps/renderer/src/views/Plugin*'
+              - '!ecos/gui/apps/renderer/src/views/plugin*'
+              - '!ecos/gui/apps/renderer/src/views/FEView*'
+              - '!ecos/gui/apps/renderer/src/views/Frontend*'
+              - '!ecos/gui/apps/renderer/src/views/frontend*'
+              - '!ecos/gui/apps/renderer/src/components/Frontend*'
+              - '!ecos/gui/apps/renderer/src/components/frontend*'
+              - '!ecos/gui/apps/renderer/src/components/frontend/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/frontend*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/frontend*/**'
+              - '!ecos/gui/packages/ai-*/**'
+              - '!ecos/gui/packages/error-*/**'
+            gui_native:
+              - 'ecos/gui/**'
+              - '!ecos/gui/**/*.test.ts'
+              - '!ecos/gui/**/*.test.mjs'
+              - '!ecos/gui/scripts/**'
+              - '!ecos/gui/.oxfmtrc.json'
+              - '!ecos/gui/.oxlintrc.json'
+              - '!ecos/gui/.gitignore'
+              - '!ecos/gui/default.nix'
+              - '!ecos/gui/apps/desktop-electron/e2e/**'
+              - '!ecos/gui/apps/desktop-electron/vitest*.config.ts'
+              - '!ecos/gui/apps/renderer/vitest*.config.ts'
+              - '!ecos/gui/apps/desktop-electron/electron-builder.yml'
+              - '!ecos/gui/apps/desktop-electron/scripts/**'
+              - '!ecos/gui/**/README.md'
+              - '!ecos/gui/**/AGENTS.md'
+              - '!ecos/gui/**/CLAUDE.md'
+              - '!ecos/gui/apps/renderer/src/i18n/**'
+              - '!ecos/gui/apps/renderer/src/styles/**'
+              - '!ecos/gui/apps/renderer/src/stores/themeStore.*'
+              - '!ecos/gui/apps/renderer/src/components/home/**'
+              - '!ecos/gui/apps/renderer/src/components/plugins/**'
+              - '!ecos/gui/apps/renderer/src/components/copilot/**'
+              - '!ecos/gui/apps/renderer/src/components/AboutDialog*'
+              - '!ecos/gui/apps/renderer/src/components/aboutDialog*'
+              - '!ecos/gui/apps/renderer/src/components/TechPreview*'
+              - '!ecos/gui/apps/renderer/src/components/Theme*'
+              - '!ecos/gui/apps/renderer/src/components/UserGuidePanel*'
+              - '!ecos/gui/apps/renderer/src/modules/ai/**'
+              - '!ecos/gui/apps/renderer/src/views/HomeView*'
+              - '!ecos/gui/apps/renderer/src/views/Plugin*'
+              - '!ecos/gui/apps/renderer/src/views/plugin*'
+              - '!ecos/gui/apps/renderer/src/views/FEView*'
+              - '!ecos/gui/apps/renderer/src/views/Frontend*'
+              - '!ecos/gui/apps/renderer/src/views/frontend*'
+              - '!ecos/gui/apps/renderer/src/components/Frontend*'
+              - '!ecos/gui/apps/renderer/src/components/frontend*'
+              - '!ecos/gui/apps/renderer/src/components/frontend/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/frontend*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/frontend*/**'
+              - '!ecos/gui/packages/ai-*/**'
+              - '!ecos/gui/packages/error-*/**'
+              - '!ecos/gui/apps/renderer/src/views/ProjectsView*'
+              - '!ecos/gui/apps/renderer/src/views/project-management/**'
+              - '!ecos/gui/apps/renderer/src/views/area/**'
+              - '!ecos/gui/apps/renderer/src/components/project-hub/**'
+              - '!ecos/gui/apps/renderer/src/components/project-sources/**'
+              - '!ecos/gui/apps/renderer/src/components/wizard/**'
+              - '!ecos/gui/apps/renderer/src/components/NewProjectWizard*'
+              - '!ecos/gui/apps/renderer/src/components/ECOSTerminal*'
+              - '!ecos/gui/apps/renderer/src/components/Terminal*'
+              - '!ecos/gui/apps/renderer/src/components/terminal*'
+              - '!ecos/gui/apps/renderer/src/components/ProjectQor*'
+              - '!ecos/gui/apps/renderer/src/components/DesignReport*'
+              - '!ecos/gui/apps/renderer/src/components/Signoff*'
+              - '!ecos/gui/apps/renderer/src/components/step-dashboard/**'
+              - '!ecos/gui/apps/renderer/src/components/workspace-dashboard/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/shellPty*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/projectComparison*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/backendProjectComparison*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/engineering-analysis/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/qor*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/studioSources*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/surferProtocol*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/ai/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/copilot/**'
+              - '!ecos/gui/apps/desktop-electron/electron/services/areaEstimate*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/timingEstimate*'
+              - '!ecos/gui/apps/desktop-electron/electron/services/fastcheck*'
+            e2e_shared_files:
+              - 'ecos/gui/apps/desktop-electron/e2e/**'
+              - '!ecos/gui/apps/desktop-electron/e2e/**/*.test.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/frontend-*.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/ecc-cli-contracts.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/engineering-analysis-largedata.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/flow-controls-and-params.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/projects-hub.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/repeated-workspace.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/studio-platform-workflows.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/wizard-create-project.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/workspace-dashboard-layout.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/appearance.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/flowProjectsFixture.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/largeDataFixture.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/rtl2gds.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/cli-flow.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/flow-concurrency.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/concurrencySteps.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/signoff.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/chip-viewer-native-ipc.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/manual-macro-placement.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/wire-pdn-editing.e2e.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/macroViewerFixture.ts'
+              - '!ecos/gui/apps/desktop-electron/e2e/support/nativeViewerProcesses.ts'
 
       - name: Validate Change Classification
         env:
           FILTER_VERSION: ${{ steps.filter.outputs.version }}
           FILTER_GUI: ${{ steps.filter.outputs.gui }}
+          FILTER_GUI_DOCS: ${{ steps.filter.outputs.gui_docs }}
+          FILTER_AGENT: ${{ steps.filter.outputs.agent }}
           FILTER_PACKAGING: ${{ steps.filter.outputs.packaging }}
           FILTER_CHIP_VIEWER: ${{ steps.filter.outputs.chip_viewer }}
           FILTER_BUILD: ${{ steps.filter.outputs.build }}
           FILTER_CI: ${{ steps.filter.outputs.ci }}
-          FILTER_E2E: ${{ steps.filter.outputs.e2e }}
+          FILTER_E2E_SHARED: ${{ steps.filter.outputs.e2e_shared }}
+          FILTER_E2E_GUI_P0: ${{ steps.filter.outputs.e2e_gui_p0 }}
+          FILTER_E2E_FLOW: ${{ steps.filter.outputs.e2e_flow }}
+          FILTER_E2E_NATIVE: ${{ steps.filter.outputs.e2e_native }}
+          SCOPE_GUI_PRODUCT: ${{ steps.gui_scope.outputs.gui_product }}
+          SCOPE_GUI_FLOW: ${{ steps.gui_scope.outputs.gui_flow }}
+          SCOPE_GUI_NATIVE: ${{ steps.gui_scope.outputs.gui_native }}
+          SCOPE_E2E_SHARED_FILES: ${{ steps.gui_scope.outputs.e2e_shared_files }}
         run: |
-          for key in FILTER_VERSION FILTER_GUI FILTER_PACKAGING FILTER_CHIP_VIEWER \
-                     FILTER_BUILD FILTER_CI FILTER_E2E; do
+          for key in FILTER_VERSION FILTER_GUI FILTER_GUI_DOCS FILTER_AGENT \
+                     FILTER_PACKAGING FILTER_CHIP_VIEWER FILTER_BUILD FILTER_CI \
+                     FILTER_E2E_SHARED FILTER_E2E_GUI_P0 FILTER_E2E_FLOW FILTER_E2E_NATIVE \
+                     SCOPE_GUI_PRODUCT SCOPE_GUI_FLOW SCOPE_GUI_NATIVE SCOPE_E2E_SHARED_FILES; do
             case "${!key}" in
               true|false) ;;
               *)
@@ -261,6 +600,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install Linux GUI Dependencies
+        uses: ./.github/actions/install-gui-linux-deps
+        with:
+          mode: runtime
+          extra-packages: libgl1-mesa-dri libgl1 libegl1 libegl-mesa0
+
       - name: Set Up Rust
         uses: ./.github/actions/setup-rust-cache
         with:
@@ -269,8 +614,33 @@ jobs:
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
 
+      - name: Run Rust Clippy
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings \
+            -A clippy::too_many_arguments \
+            -A clippy::large_enum_variant \
+            -A clippy::type_complexity \
+            -A clippy::enum_variant_names
+          cargo clippy -p chip-viewer-native --all-targets --features render-pixel-tests -- -D warnings \
+            -A clippy::too_many_arguments \
+            -A clippy::large_enum_variant \
+            -A clippy::type_complexity \
+            -A clippy::enum_variant_names
+
       - name: Run Rust Tests
         run: cargo test --workspace
+
+      - name: Run Curated Render Pixel Smoke Tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          cargo test -p chip-viewer-native --features render-pixel-tests -- \
+            axis_raster_integer_strokes_match_original_gl_at_fractional_positions_and_clips \
+            texture_batch_all_managed_masks_and_ordered_alpha_are_byte_exact_at_fractional_dpr \
+            layer_schedule_actual_gl_matches_baseline_with_translucent_overlapping_layers \
+            initial_progress_does_not_starve_visible_layers_behind_layer_zero \
+            retained_regions_match_fresh_gl_at_every_declared_pixel_after_interrupted_pans \
+            initial_progress_real_gl_seeds_preserve_textures_and_exact_completion_order
 
   build-electron-bundles:
     name: Build Electron Bundles
@@ -343,15 +713,7 @@ jobs:
   build-chip-viewer-linux:
     name: Build Linux Chip Viewer
     needs: changes
-    if: >-
-      ${{
-        needs.changes.outputs.run_e2e == 'true' ||
-        needs.changes.outputs.gui == 'true' ||
-        needs.changes.outputs.chip_viewer == 'true' ||
-        needs.changes.outputs.version == 'true' ||
-        needs.changes.outputs.build == 'true' ||
-        needs.changes.outputs.ci == 'true'
-      }}
+    if: ${{ needs.changes.outputs.run_chip_viewer_linux == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -422,6 +784,121 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  e2e-gui-p0:
+    name: E2E Desktop Flow (gcd, gui-p0, ${{ matrix.shard }})
+    needs: [changes, ecc-runtime, build-electron-bundles]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.changes.outputs.run_gui_p0_e2e == 'true' &&
+        needs.ecc-runtime.result == 'success'
+      }}
+    runs-on: ubuntu-22.04
+    env:
+      MALLOC_ARENA_MAX: '2'
+      MALLOC_TRIM_THRESHOLD_: '131072'
+      MALLOC_MMAP_THRESHOLD_: '131072'
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [shard-a, shard-b]
+    steps:
+      - name: Require Electron Bundles
+        run: test "${{ needs.build-electron-bundles.result }}" = success
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout ECC and ecos-agent Submodules
+        run: git -C "${{ github.workspace }}" submodule update --init ecc ecos-agent
+
+      - name: Configure E2E Environment
+        run: echo "ECOS_E2E_OUT=$RUNNER_TEMP/e2e-out" >> "$GITHUB_ENV"
+
+      - name: Install Linux GUI Dependencies
+        uses: ./.github/actions/install-gui-linux-deps
+        with:
+          mode: runtime
+          extra-packages: xvfb jq lbzip2
+
+      - name: Set Up Node.js
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Install Dependencies
+        working-directory: ecos/gui
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Electron Bundles
+        uses: actions/download-artifact@v4
+        with:
+          name: electron-bundles
+          path: ecos/gui/apps/desktop-electron/dist
+
+      - name: Set Up E2E Runtime
+        uses: ./.github/actions/setup-e2e-runtime
+        with:
+          ecc-run-id: ${{ needs.ecc-runtime.outputs.run_id }}
+          oss-cad-suite-version: ${{ needs.ecc-runtime.outputs.oss_cad_suite_version }}
+          kepler-release: ${{ needs.ecc-runtime.outputs.kepler_release }}
+          kepler-sha: ${{ needs.ecc-runtime.outputs.kepler_sha }}
+          kepler-archive: ${{ needs.ecc-runtime.outputs.kepler_archive }}
+          kepler-sha256: ${{ needs.ecc-runtime.outputs.kepler_sha256 }}
+          github-token: ${{ github.token }}
+
+      - name: Record Runner Memory
+        run: |
+          mkdir -p "$ECOS_E2E_OUT"
+          free -b | tee "$ECOS_E2E_OUT/runner-memory.txt"
+          nproc | tee "$ECOS_E2E_OUT/runner-cpu-count.txt"
+
+      - name: Run GUI P0 Journeys
+        working-directory: ecos/gui
+        env:
+          ELECTRON_DISABLE_SANDBOX: '1'
+          ECOS_ELECTRON_DISABLE_GPU: '1'
+          ECOS_E2E_WORKERS: '2'
+          UV_NO_SYNC: '1'
+          SHARD: ${{ matrix.shard }}
+        run: |
+          case "$SHARD" in
+            shard-a)
+              files=(
+                e2e/flow-controls-and-params.e2e.ts
+                e2e/projects-hub.e2e.ts
+                e2e/engineering-analysis-largedata.e2e.ts
+                e2e/ecc-cli-contracts.e2e.ts
+              )
+              ;;
+            shard-b)
+              files=(
+                e2e/wizard-create-project.e2e.ts
+                e2e/repeated-workspace.e2e.ts
+                e2e/workspace-dashboard-layout.e2e.ts
+                e2e/studio-platform-workflows.e2e.ts
+              )
+              ;;
+            *)
+              echo "::error::Unknown gui-p0 shard: $SHARD" >&2
+              exit 1
+              ;;
+          esac
+          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron \
+            exec vitest run --config vitest.e2e.config.ts "${files[@]}"
+
+      - name: Upload E2E Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-flow-workspace-gcd-gui-p0-${{ matrix.shard }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/e2e-out
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.lock*
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.meta.json
+            !${{ runner.temp }}/e2e-out/**/ecos-ai-runner/runner.sock
+
   e2e-desktop-flow:
     name: E2E Desktop Flow (gcd, ${{ matrix.journey }})
     needs: [changes, ecc-runtime, build-electron-bundles]
@@ -447,7 +924,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        journey: [rtl2gds, cli-flow, flow-concurrency, gui-p0]
+        journey: [rtl2gds, cli-flow, flow-concurrency]
     steps:
       - name: Require Electron Bundles
         run: test "${{ needs.build-electron-bundles.result }}" = success
@@ -502,14 +979,11 @@ jobs:
         env:
           ELECTRON_DISABLE_SANDBOX: '1'
           ECOS_ELECTRON_DISABLE_GPU: '1'
-          ECOS_E2E_WORKERS: ${{ matrix.journey == 'gui-p0' && '2' || '1' }}
+          ECOS_E2E_WORKERS: '1'
           UV_NO_SYNC: '1'
-        run: |
-          case "${{ matrix.journey }}" in
-            gui-p0) args=(run e2e:gui-fast) ;;
-            *) args=(exec vitest run --config vitest.e2e.config.ts "e2e/${{ matrix.journey }}.e2e.ts") ;;
-          esac
-          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron "${args[@]}"
+        run: >-
+          xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron
+          exec vitest run --config vitest.e2e.config.ts "e2e/${{ matrix.journey }}.e2e.ts"
 
       - name: Run Packaged Reproducible CLI Smoke
         if: ${{ matrix.journey == 'rtl2gds' }}
@@ -648,17 +1122,19 @@ jobs:
 
   e2e-desktop-flow-summary:
     name: Product E2E
-    needs: [changes, ecc-runtime, e2e-desktop-flow, e2e-native-editing, build-chip-viewer-linux, build-electron-bundles]
+    needs: [changes, ecc-runtime, e2e-gui-p0, e2e-desktop-flow, e2e-native-editing, build-chip-viewer-linux, build-electron-bundles]
     # Only an explicit opt-out after successful change detection can skip this gate.
     if: >-
       ${{
         always() &&
         (needs.changes.result != 'success' ||
          needs.changes.outputs.run_e2e != 'false' ||
+         needs.changes.outputs.run_gui_p0_e2e != 'false' ||
          needs.changes.outputs.run_flow_e2e != 'false' ||
          needs.changes.outputs.run_native_e2e != 'false' ||
          needs.build-chip-viewer-linux.result == 'failure' ||
          needs.build-chip-viewer-linux.result == 'cancelled' ||
+         (needs.changes.outputs.run_chip_viewer_linux == 'true' && needs.build-chip-viewer-linux.result == 'skipped') ||
          needs.build-electron-bundles.result == 'failure' ||
          needs.build-electron-bundles.result == 'cancelled' ||
          (needs.changes.outputs.run_electron_bundle == 'true' && needs.build-electron-bundles.result == 'skipped'))
@@ -669,18 +1145,20 @@ jobs:
       - name: Check Product E2E Result
         env:
           RUN_E2E: ${{ needs.changes.outputs.run_e2e }}
+          RUN_GUI_P0_E2E: ${{ needs.changes.outputs.run_gui_p0_e2e }}
           RUN_FLOW_E2E: ${{ needs.changes.outputs.run_flow_e2e }}
           RUN_NATIVE_E2E: ${{ needs.changes.outputs.run_native_e2e }}
+          RUN_CHIP_VIEWER_LINUX: ${{ needs.changes.outputs.run_chip_viewer_linux }}
         run: |
           test "${{ needs.changes.result }}" = success
-          for decision in "$RUN_E2E" "$RUN_FLOW_E2E" "$RUN_NATIVE_E2E"; do
+          for decision in "$RUN_E2E" "$RUN_GUI_P0_E2E" "$RUN_FLOW_E2E" "$RUN_NATIVE_E2E" "$RUN_CHIP_VIEWER_LINUX"; do
             case "$decision" in
               true|false) ;;
               *) echo '::error::Missing or invalid E2E decision' >&2; exit 1 ;;
             esac
           done
           expected=false
-          if [[ "$RUN_FLOW_E2E" == true || "$RUN_NATIVE_E2E" == true ]]; then
+          if [[ "$RUN_GUI_P0_E2E" == true || "$RUN_FLOW_E2E" == true || "$RUN_NATIVE_E2E" == true ]]; then
             expected=true
           fi
           test "$RUN_E2E" = "$expected"
@@ -691,32 +1169,47 @@ jobs:
           check_result() {
             [[ "$2" == success || ( "$1" == false && "$2" == skipped ) ]]
           }
+          check_result "$RUN_GUI_P0_E2E" "${{ needs.e2e-gui-p0.result }}"
           check_result "$RUN_FLOW_E2E" "${{ needs.e2e-desktop-flow.result }}"
-          check_result "$RUN_NATIVE_E2E" "${{ needs.build-chip-viewer-linux.result }}"
           check_result "$RUN_NATIVE_E2E" "${{ needs.e2e-native-editing.result }}"
+          check_result "$RUN_NATIVE_E2E" "${{ needs.build-chip-viewer-linux.result }}"
+          if [[ "$RUN_CHIP_VIEWER_LINUX" == true ]]; then
+            test "${{ needs.build-chip-viewer-linux.result }}" = success
+          fi
 
   build-appimage:
     name: Build Linux AppImage
     needs: [changes, check-version, build-chip-viewer-linux, build-electron-bundles]
     if: >-
       ${{
-        needs.build-chip-viewer-linux.result == 'failure' ||
-        needs.build-chip-viewer-linux.result == 'cancelled' ||
-        needs.build-electron-bundles.result == 'failure' ||
-        needs.build-electron-bundles.result == 'cancelled' ||
-        (needs.changes.outputs.run_electron_bundle == 'true' && needs.build-electron-bundles.result == 'skipped') ||
-        (needs.changes.outputs.run_version == 'true' &&
-         (needs.check-version.result == 'failure' || needs.check-version.result == 'cancelled')) ||
-        (!cancelled() &&
-         (needs.changes.outputs.gui == 'true' ||
-          needs.changes.outputs.chip_viewer == 'true' ||
-          needs.changes.outputs.version == 'true' ||
-          needs.changes.outputs.build == 'true' ||
-          needs.changes.outputs.ci == 'true'))
+        always() &&
+        (needs.changes.result != 'success' ||
+         needs.changes.outputs.run_appimage != 'false' ||
+         needs.build-chip-viewer-linux.result == 'failure' ||
+         needs.build-chip-viewer-linux.result == 'cancelled' ||
+         (needs.changes.outputs.run_chip_viewer_linux == 'true' && needs.build-chip-viewer-linux.result == 'skipped') ||
+         needs.build-electron-bundles.result == 'failure' ||
+         needs.build-electron-bundles.result == 'cancelled' ||
+         (needs.changes.outputs.run_electron_bundle == 'true' && needs.build-electron-bundles.result == 'skipped') ||
+         (needs.changes.outputs.run_version == 'true' &&
+          (needs.check-version.result == 'failure' || needs.check-version.result == 'cancelled'))) &&
+        (!cancelled() ||
+         needs.changes.result != 'success' ||
+         needs.build-chip-viewer-linux.result == 'failure' ||
+         needs.build-chip-viewer-linux.result == 'cancelled' ||
+         needs.build-electron-bundles.result == 'failure' ||
+         needs.build-electron-bundles.result == 'cancelled' ||
+         (needs.changes.outputs.run_version == 'true' &&
+          (needs.check-version.result == 'failure' || needs.check-version.result == 'cancelled')))
       }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
+      - name: Check AppImage Gate
+        run: |
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.run_appimage }}" = true
+
       - name: Require Linux Chip Viewer
         run: test "${{ needs.build-chip-viewer-linux.result }}" = success
 
@@ -833,7 +1326,11 @@ jobs:
           (needs.check-version.result == 'skipped' || needs.check-version.result == 'success'))) &&
         (github.event_name == 'workflow_dispatch' ||
          (github.event_name == 'push' &&
-          (needs.changes.outputs.gui == 'true' ||
+          (startsWith(github.ref, 'refs/heads/release/v') ||
+           needs.changes.outputs.gui_product == 'true' ||
+           needs.changes.outputs.gui_docs == 'true' ||
+           needs.changes.outputs.agent == 'true' ||
+           needs.changes.outputs.packaging == 'true' ||
            needs.changes.outputs.chip_viewer == 'true' ||
            needs.changes.outputs.version == 'true' ||
            needs.changes.outputs.build == 'true' ||
@@ -921,7 +1418,11 @@ jobs:
           (needs.check-version.result == 'skipped' || needs.check-version.result == 'success'))) &&
         (github.event_name == 'workflow_dispatch' ||
          (github.event_name == 'push' &&
-          (needs.changes.outputs.gui == 'true' ||
+          (startsWith(github.ref, 'refs/heads/release/v') ||
+           needs.changes.outputs.gui_product == 'true' ||
+           needs.changes.outputs.gui_docs == 'true' ||
+           needs.changes.outputs.agent == 'true' ||
+           needs.changes.outputs.packaging == 'true' ||
            needs.changes.outputs.chip_viewer == 'true' ||
            needs.changes.outputs.version == 'true' ||
            needs.changes.outputs.build == 'true' ||
