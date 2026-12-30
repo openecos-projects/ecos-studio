@@ -13,7 +13,7 @@ assets:
 - Windows: `.exe` installer (NSIS).
 
 All three platforms ship the GUI, native Chip Viewer, and ECOS Agent. Only
-Linux supports local EDA flows and includes `ecosup` and the PlaceOpt seed.
+Linux supports local EDA flows and includes `ecosup`.
 
 Do not tag an older commit with a new version if that commit still contains old
 version metadata. The release workflow checks that the tag and ECOS Studio
@@ -53,26 +53,11 @@ Set `ECOSUP_BIN` to a trusted executable or supply both `ECOSUP_DOWNLOAD_URL`
 the `ecosup-linux-x86_64` release asset and checksum or a CI artifact
 from `ECOSUP_RELEASE_REPO` (default `openecos-projects/ecos-installer`).
 
-To stage only the offline PlaceOpt seed, run the following from the repository root.
-
-```bash
-export CHIPCOMPILER_ECC_PLACEOPT_ROOT=/absolute/path/to/portable-runtime
-bash .github/scripts/build-binaries.sh --placeopt-only
-```
-
-The root must contain an executable `bin/ecc-placeopt` and a regular file
-at `share/ecc-placeopt/build-manifest.json`. If the root is unset or lacks
-these entries, the script uses `gh` to download the portable CPU artifact
-from the latest successful main build of `openecos-projects/ecc-placeopt`.
-An ECC executable override (`ECC_PLACEOPT_BINARY`) cannot supply the full tree.
-
-The build copies the runtime through `ecc/dist/ecos-placeopt-runtime` to
-`ecos/gui/apps/desktop-electron/resources/binaries/ecc-placeopt`. It tests
-the source and packaged copies with `--version`, falling back to `--help`,
-with a ten-second timeout per attempt and both `LD_LIBRARY_PATH` and
-`LD_PRELOAD` unset. The adjacent `ecc-placeopt.json` records the
-`linux-x86_64` platform, the reproducible archive SHA-256 (`archive_sha256`)
-and the staged tree SHA-256 (`tree_sha256`).
+Under ADR-05, the AppImage and `.deb` must exclude `ecc-placeopt` because
+it links GPLv3 `cpu-opensta`. Resource Manager installs `tool:ecc-placeopt`
+on demand through `ecosup`. The staging script and Linux release checks
+reject both `resources/binaries/ecc-placeopt` and its `ecc-placeopt.json`
+sidecar. Both packages must include `resources/binaries/ecosup`.
 
 For desktop E2E, use the `ecc-placeopt` artifact from the same pinned ECC
 run as the CLI and PDK. Refresh the toolchain lock from that run's logs

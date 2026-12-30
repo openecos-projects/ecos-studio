@@ -54,8 +54,12 @@ Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
 corners or **CCS** as needed. The regional routes use CNB and OSS in China
 and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
-components without downloading them twice. Studio installs the bundled
-PlaceOpt runtime offline so `ecos-ecc` can use it after the AppImage exits.
+components without downloading them twice.
+
+The AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install
+`tool:ecc-placeopt` on demand. Once installed, it remains available to
+`ecos-ecc` after Studio exits.
 See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.

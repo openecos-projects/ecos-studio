@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from textwrap import dedent
 import unittest
@@ -169,7 +168,14 @@ cp "$ENGINE" "$2/release/ecosup"
         self.assertEqual(trusted.returncode, 0, trusted.stderr)
         self.assertNotIn("bootstrap-root.json", trusted.stderr)
 
-    def test_appimage_check_requires_executable_ecosup_and_cleans_up(self):
+    def test_placeopt_only_is_rejected(self):
+        result = subprocess.run(
+            ["bash", self.script, "--placeopt-only"], capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage:", result.stderr)
+
+    def test_linux_packages_require_ecosup_and_exclude_placeopt(self):
         workflow = Path(__file__).parents[2] / "workflows/release.yml"
         step = workflow.read_text().split("- name: Verify Linux packages", 1)[1]
         script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
@@ -180,137 +186,50 @@ cp "$ENGINE" "$2/release/ecosup"
         app.write_text("""#!/bin/sh
 set -eu
 [ "$1" != --appimage-version ] || exit 0
-[ "$*" = "--appimage-extract resources/binaries/ecosup" ]
+[ "$*" = "--appimage-extract" ]
 pwd > "$TMPDIR/extracted"
-mkdir -p squashfs-root/resources/binaries
-touch "squashfs-root/$2"
-chmod "$MODE" "squashfs-root/$2"
+dir=squashfs-root/resources/binaries
+mkdir -p "$dir"
+if [ "$MODE" != missing ]; then
+  touch "$dir/ecosup"
+  chmod "$MODE" "$dir/ecosup"
+fi
+case "$EXTRA" in
+  ecc-placeopt) mkdir "$dir/$EXTRA" ;;
+  ecc-placeopt.json) touch "$dir/$EXTRA" ;;
+esac
 """)
         app.chmod(0o755)
         (build / "ECOS-Studio_test.deb").write_bytes(b"deb")
         dpkg = root / "dpkg-deb"
-        dpkg.write_text("#!/bin/sh\necho ./resources/binaries/ecosup\n")
+        dpkg.write_text("""#!/bin/sh
+[ "$1" = --contents ] || exit 0
+for entry in $CONTENTS; do echo "./opt/Studio/resources/binaries/$entry"; done
+""")
         dpkg.chmod(0o755)
-        for mode in ["644", "755"]:
-            with self.subTest(mode=mode):
+        for mode, extra, contents, valid in [
+            ("755", "", "ecosup", True),
+            ("644", "", "ecosup", False),
+            ("missing", "", "ecosup", False),
+            ("755", "", "chip-viewer-native", False),
+            ("755", "ecc-placeopt", "ecosup", False),
+            ("755", "ecc-placeopt.json", "ecosup", False),
+            ("755", "", "ecosup ecc-placeopt/bin/ecc-placeopt", False),
+            ("755", "", "ecosup ecc-placeopt.json", False),
+        ]:
+            with self.subTest(mode=mode, extra=extra, contents=contents):
                 result = subprocess.run(
                     ["bash", "-c", script], cwd=root, capture_output=True, text=True,
-                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root), MODE=mode),
+                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root),
+                             MODE=mode, EXTRA=extra, CONTENTS=contents),
                 )
-                self.assertEqual(result.returncode == 0, mode == "755", result.stderr)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                if extra or "ecc-placeopt" in contents:
+                    self.assertIn("ADR-05", result.stderr)
                 self.assertFalse(Path((root / "extracted").read_text().strip()).exists())
 
 
-class PlaceOptPackagingTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.script = self.root / ".github/scripts/build-binaries.sh"
-        self.script.parent.mkdir(parents=True)
-        shutil.copy(Path(__file__).parents[1] / self.script.name, self.script)
-        self.runtime = self.root / "portable runtime"
-        self.binary = self.runtime / "bin/ecc-placeopt"
-        self.binary.parent.mkdir(parents=True)
-        self.binary.write_text("""#!/bin/bash
-set -eu
-[[ ! -v LD_LIBRARY_PATH && ! -v LD_PRELOAD ]]
-echo "$0 $*" >> "$PROBES"
-[[ "$*" == "$EXPECTED" ]] || { echo "probe failed: $*" >&2; exit 1; }
-""")
-        self.binary.chmod(0o755)
-        self.manifest = Path("share/ecc-placeopt/build-manifest.json")
-        (self.runtime / self.manifest).parent.mkdir(parents=True)
-        (self.runtime / self.manifest).write_text("{}")
-        self.target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/ecc-placeopt"
-        self.probes = self.root / "probes"
-        # Electron's buildBinaries.test.ts exercises the real TypeScript digest.
-        node = self.root / "node"
-        node.write_text("#!/bin/sh\nexit 0\n")
-        node.chmod(0o755)
-        gh = self.root / "gh"
-        gh.write_text("""#!/bin/bash
-set -eu
-case "$*" in
-  "api repos/openecos-projects/ecc-placeopt/actions/workflows/ci.yml/runs?branch=main&status=success"*)
-    echo 123 ;;
-  "run download 123 --repo openecos-projects/ecc-placeopt --name ecc-placeopt "*)
-    cp "$ARCHIVE" "$ARCHIVE.sha256" "${!#}/" ;;
-  *) exit 2 ;;
-esac
-""")
-        gh.chmod(0o755)
-
-    def stage(self, expected="--version", **env):
-        return subprocess.run(
-            ["bash", str(self.script), "--placeopt-only"],
-            env={
-                "PATH": f"{self.root}:{os.environ['PATH']}",
-                "CHIPCOMPILER_ECC_PLACEOPT_ROOT": str(self.runtime),
-                "LD_LIBRARY_PATH": "/unrelated", "LD_PRELOAD": "",
-                "EXPECTED": expected, "PROBES": str(self.probes), **env,
-            },
-            capture_output=True, text=True,
-        )
-
-    def test_checks_both_portable_startup_interfaces(self):
-        for probe in ("--version", "--help"):
-            with self.subTest(probe=probe):
-                self.probes.write_text("")
-                result = self.stage(probe)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                args = ["--version"] if probe == "--version" else ["--version", "--help"]
-                self.assertEqual(self.probes.read_text().splitlines(), [
-                    f"{root}/bin/ecc-placeopt {arg}"
-                    for root in (self.runtime, self.target) for arg in args
-                ])
-                self.assertEqual((self.target / self.manifest).read_text(), "{}")
-                self.assertTrue(os.access(self.target / "bin/ecc-placeopt", os.X_OK))
-                self.assertTrue((self.root / "ecc/dist/ecos-placeopt-runtime" / self.manifest).is_file())
-
-    def test_failed_startup_preserves_previous_seed(self):
-        self.target.mkdir(parents=True)
-        previous = self.target / "previous-runtime"
-        previous.touch()
-        result = self.stage("broken")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("probe failed: --help", result.stderr)
-        self.assertTrue(previous.exists())
-
-    def test_download_checks_checksum_and_finds_versioned_root(self):
-        archive = self.root / "ecc-placeopt-v1-linux-x86_64-cpu.tar.gz"
-        with tarfile.open(archive, "w:gz") as tar:
-            tar.add(self.runtime, arcname="ecc-placeopt-v1-linux-x86_64-cpu")
-        (self.runtime / self.manifest).unlink()
-        for digest in ("0" * 64, hashlib.sha256(archive.read_bytes()).hexdigest()):
-            Path(str(archive) + ".sha256").write_text(f"{digest}  {archive.name}\n")
-            result = self.stage(ARCHIVE=str(archive))
-            if digest == "0" * 64:
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(self.probes.exists())
-            else:
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertTrue((self.target / self.manifest).is_file())
-
-    def test_download_rejects_escaping_entries_before_startup(self):
-        archive = self.root / "ecc-placeopt.tar.gz"
-        for name, target in (("../escape", None), ("link", "../escape")):
-            with self.subTest(name=name):
-                with tarfile.open(archive, "w:gz") as tar:
-                    tar.add(self.runtime, arcname=".")
-                    entry = tarfile.TarInfo(name)
-                    if target:
-                        entry.type = tarfile.SYMTYPE
-                        entry.linkname = target
-                    tar.addfile(entry)
-                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-                Path(str(archive) + ".sha256").write_text(f"{digest}  {archive.name}\n")
-                result = self.stage(CHIPCOMPILER_ECC_PLACEOPT_ROOT="", ARCHIVE=str(archive))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(self.probes.exists())
-
-
-class PackagingFixture(unittest.TestCase):
+class ChipViewerPackagingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -320,29 +239,9 @@ class PackagingFixture(unittest.TestCase):
         shutil.copy(Path(__file__).parents[1] / "build-binaries.sh", self.script)
         self.env = dict(
             os.environ,
-            CHIPCOMPILER_ECC_PLACEOPT_ROOT="",
             LC_ALL="C",
             PATH=f"{self.root}:{os.environ['PATH']}",
         )
-        node = self.root / "node"
-        node.write_text("#!/bin/sh\nexit 0\n")
-        node.chmod(0o755)
-
-    def make_runtime(self):
-        source = self.root / "source"
-        binary = source / "bin/ecc-placeopt"
-        binary.parent.mkdir(parents=True)
-        binary.write_text('#!/bin/bash\n[[ "$*" == "--version" ]]\n')
-        binary.chmod(0o755)
-        manifest = source / "share/ecc-placeopt/build-manifest.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text("{}")
-        return source
-
-
-class ChipViewerPackagingTests(PackagingFixture):
-    def setUp(self):
-        super().setUp()
         self.viewer = self.root / "prebuilt viewer"
         self.target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native"
         (self.root / "ecos/chip-viewer").mkdir(parents=True)
@@ -362,13 +261,24 @@ chmod +x target/release/chip-viewer-native
         cargo.chmod(0o755)
         self.cargo_log = self.root / "ecos/chip-viewer/cargo.log"
         self.env.pop("PREBUILT_CHIP_VIEWER_BIN", None)
-        self.env.update(ECOSUP_BIN=str(ecosup), CHIPCOMPILER_ECC_PLACEOPT_ROOT=str(self.make_runtime()))
+        self.env["ECOSUP_BIN"] = str(ecosup)
 
     def stage(self, **overrides):
         return subprocess.run(
             ["bash", self.script], cwd=self.root, env={**self.env, **overrides},
             capture_output=True, text=True, timeout=10,
         )
+
+    def test_packaged_binaries_reject_placeopt_and_sidecar(self):
+        # Simulate accidental inclusion by the final staging step.
+        agent = self.root / "ecos/scripts/stage-ecos-agent.sh"
+        for entry, command in [("ecc-placeopt", "mkdir"), ("ecc-placeopt.json", "touch")]:
+            with self.subTest(entry=entry):
+                agent.write_text(f'{command} "{self.target.parent / entry}"\n')
+                result = self.stage()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ADR-05", result.stderr)
+                self.assertIn(entry, result.stderr)
 
     def test_prebuilt_viewer_skips_cargo_and_installs_executable(self):
         self.viewer.write_text("prebuilt")

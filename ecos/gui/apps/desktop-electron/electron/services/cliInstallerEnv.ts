@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import {
@@ -62,13 +61,9 @@ export class CliInstallerEnvWriter {
         .join(pathSeparator(this.platform))
     if (!binariesDirOverride) return runtimeEnv
     const separator = pathSeparator(this.platform)
-    const libDir = join(binariesDirOverride, '_internal', 'ecc_tools_bin', 'lib')
     return {
       ...runtimeEnv,
       PATH: `${binariesDirOverride}${separator}${runtimeEnv.PATH ?? ''}`,
-      ...(this.platform === 'linux' && existsSync(libDir)
-        ? { LD_LIBRARY_PATH: `${libDir}:${runtimeEnv.LD_LIBRARY_PATH ?? ''}` }
-        : {}),
     }
   }
 
@@ -77,12 +72,8 @@ export class CliInstallerEnvWriter {
    * invocation sources the file at exec time; write to a sibling temp file
    * and rename so readers never see a truncated or half-written file.
    */
-  async writeEnvFile(
-    targetDir: string,
-    eccBinDir: string | null,
-    libDirProbe?: string,
-  ): Promise<void> {
-    const content = await this.buildEnvFileContent(eccBinDir, libDirProbe)
+  async writeEnvFile(targetDir: string, eccBinDir: string | null): Promise<void> {
+    const content = await this.buildEnvFileContent(eccBinDir)
     const envPath = join(targetDir, 'env')
     const tempPath = join(targetDir, `.env.tmp-${randomUUID().slice(0, 8)}`)
     try {
@@ -94,10 +85,7 @@ export class CliInstallerEnvWriter {
     }
   }
 
-  private async buildEnvFileContent(
-    eccBinDir: string | null,
-    libDirProbe?: string,
-  ): Promise<string> {
+  private async buildEnvFileContent(eccBinDir: string | null): Promise<string> {
     const runtimeEnv = await this.buildRuntimeEnv()
     const toolOnlyEnv = await this.resourceManager.createRuntimeEnv(
       {},
@@ -110,7 +98,6 @@ export class CliInstallerEnvWriter {
         .join(pathSeparator(this.platform)),
       platform: this.platform,
       eccBinDir,
-      libDirProbe,
     })
   }
 }

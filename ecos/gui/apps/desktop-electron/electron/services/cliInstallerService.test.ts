@@ -141,6 +141,7 @@ interface ServiceFixture {
 function createService(
   options: {
     resourcesPath?: string
+    env?: NodeJS.ProcessEnv
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
@@ -159,7 +160,7 @@ function createService(
   )
   const service = new CliInstallerService({
     resourceManager,
-    env: { PATH: '/usr/bin' },
+    env: { PATH: '/usr/bin', ...options.env },
     platform: 'linux',
     isPackaged: true,
     appPath: join(root, 'app'),
@@ -242,12 +243,7 @@ describe('CliInstallerService', () => {
     // Directories are single-quoted; the caller's own value stays expanded
     // outside the quotes.
     expect(envFile).toMatch(/^PATH='[^']+':\$PATH$/m)
-    expect(envFile).toMatch(
-      new RegExp(
-        `^LD_LIBRARY_PATH='${join(versionDir, 'binaries', '_internal', 'ecc_tools_bin', 'lib')}':\\$LD_LIBRARY_PATH$`,
-        'm',
-      ),
-    )
+    expect(envFile).not.toContain('LD_LIBRARY_PATH')
     expect(envFile).toContain('ECOS_SLANG=')
     expect(envFile).toContain('RISCV_TOOLCHAIN=')
     expect(envFile).not.toContain('HOME=')
@@ -272,6 +268,31 @@ describe('CliInstallerService', () => {
     )
     expect(events.at(-1)).toMatchObject({ phase: 'done', progress: 1 })
   })
+
+  it.each([undefined, '/host/lib:/other/lib'])(
+    'leaves LD_LIBRARY_PATH %s unchanged in ECC probes and out of the CLI env file',
+    async (hostPath) => {
+      const bundle = createFakeEccBundle(createTempDir('ecos-cli-libs-'))
+      const { service, spawn } = createService({
+        resourcesPath: bundle.resourcesPath,
+        env: hostPath ? { LD_LIBRARY_PATH: hostPath } : {},
+      })
+      const versionDir = await service.ensureBundle()
+      expect(
+        existsSync(join(versionDir, 'binaries', '_internal', 'ecc_tools_bin', 'lib')),
+      ).toBe(true)
+      expect(spawn).toHaveBeenCalled()
+      for (const [, , options] of spawn.mock.calls) {
+        const { env } = options as { env: NodeJS.ProcessEnv }
+        expect(env.LD_LIBRARY_PATH).toBe(hostPath)
+      }
+      const envPath = join(versionDir, 'env')
+      expect(readFileSync(envPath, 'utf8')).not.toContain('LD_LIBRARY_PATH')
+      // The final binaries directory now exists, unlike during initial staging.
+      await service.regenerateEnvFile()
+      expect(readFileSync(envPath, 'utf8')).not.toContain('LD_LIBRARY_PATH')
+    },
+  )
 
   it('downloads from the registry when the packaged bundle is absent', async () => {
     const { dataDir, service, resourceManager } = createService({

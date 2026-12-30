@@ -55,6 +55,10 @@ uv sync --no-build-isolation-package ecc-tools-bin --verbose
 `make setup` initializes submodules and required resources. If Nix is not
 available, skip `nix develop` and run the `uv sync` command in the normal shell.
 
+The Linux AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager installs `tool:ecc-placeopt` on
+demand through `ecosup`.
+
 For source development, point `CHIPCOMPILER_ECC_PLACEOPT_ROOT` at a portable
 installation with `bin/ecc-placeopt` and `share/ecc-placeopt/build-manifest.json`.
 ECC also accepts `ECC_PLACEOPT_BINARY` as a direct executable override.

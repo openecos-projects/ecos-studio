@@ -14,7 +14,6 @@ import type { Binding } from './ecosupDiscovery'
 /** Main owns the selected binding. Only the verified installer can replace it. */
 export function createStudioRuntime(
   options: EccRuntimeEnvOptions,
-  seed: string | undefined,
   resources: ResourceManagerService,
   installer: CliInstallerService,
   busy: () => boolean | Promise<boolean>,
@@ -26,7 +25,6 @@ export function createStudioRuntime(
     platform: options.platform,
     env: options.env,
     resources: options.env.ECOS_ELECTRON_RESOURCES_PATH,
-    seed: options.isPackaged ? seed : undefined,
     mirror: () => resources.getMirrorPreference(),
     busy,
     emit: (event) => {

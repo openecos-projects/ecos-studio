@@ -78,7 +78,6 @@ interface Options {
   external?: boolean
   env: NodeJS.ProcessEnv
   resources?: string
-  seed?: string
   mirror: () => Promise<ResourceMirrorMode>
   emit: (event: EcosupEvent) => void
   activate: (binding: Binding) => Promise<void>
@@ -464,8 +463,6 @@ export class PdkTierService {
             throw new Error('Preview the installation first')
           this.plan = undefined
           this.tasks.changed()
-          if (this.options.seed && !selection.eccOnly)
-            args.push('--seed', 'ecc-placeopt=' + this.options.seed)
           await mutate(
             ['install', ...args, '--expected-snapshot', plan.preview.snapshotDigest],
             selection,

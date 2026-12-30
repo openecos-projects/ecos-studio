@@ -140,9 +140,10 @@ pnpm run desktop:test
 
 ### ECC CLI Debugging
 
-The Linux desktop package includes a portable `ecc-placeopt` runtime.
-Studio acquires the pinned ECC CLI from the registry on first use. The
-17-step `rtl2gds` flow uses PlaceOpt for placement, CTS and routing.
+The Linux AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install the pinned
+ECC CLI and `tool:ecc-placeopt` on demand. The 17-step `rtl2gds` flow uses
+PlaceOpt for placement, CTS and routing.
 Historical 21- and 22-step workspaces remain available for read-only inspection.
 
 Do not use the `ecos-studio` PR checklist to require ECC's own Ruff, pytest, or

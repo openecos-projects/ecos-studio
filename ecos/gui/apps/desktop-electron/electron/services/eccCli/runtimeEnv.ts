@@ -15,9 +15,7 @@ import { constants as fsConstants } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { resolveContainedSymlinkDir } from '../cliInstallerArtifacts'
-
-import { materializePlaceOpt } from '../ecosup/placeoptSeed'
-import { ecosRoots, temporaryMount } from '../ecosup/paths'
+import { temporaryMount } from '../ecosup/paths'
 
 type RuntimePlatform = NodeJS.Platform | 'linux' | 'darwin' | 'win32'
 
@@ -138,32 +136,6 @@ function resolveExternalRuntimeBin(options: EccRuntimeEnvOptions): string | null
     return resolveExternalEccBinDir(explicit, options.platform)
   }
   return resolveExternalEccBinDir(options.env.ECOS_ECC_BIN_DIR, options.platform)
-}
-
-function packagedEccLibraryEnv(
-  env: NodeJS.ProcessEnv,
-  binariesPath: string,
-  platform: RuntimePlatform,
-): NodeJS.ProcessEnv {
-  if (platform !== 'linux') return {}
-
-  const libraryPath = join(binariesPath, '_internal', 'ecc_tools_bin', 'lib')
-  if (!existsSync(libraryPath)) return {}
-
-  const currentPath = env.LD_LIBRARY_PATH ?? ''
-  return {
-    LD_LIBRARY_PATH: currentPath ? `${libraryPath}:${currentPath}` : libraryPath,
-  }
-}
-
-function packagedPlaceOptEnv(
-  binariesPath: string,
-  platform: RuntimePlatform,
-): NodeJS.ProcessEnv {
-  if (platform !== 'linux') return {}
-
-  const root = join(binariesPath, 'ecc-placeopt')
-  return isValidPlaceOptRoot(root) ? { CHIPCOMPILER_ECC_PLACEOPT_ROOT: root } : {}
 }
 
 function isExecutableFile(file: string): boolean {
@@ -294,7 +266,6 @@ export function resolveEccRuntimeBinDir(options: EccRuntimeEnvOptions): string |
 export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.ProcessEnv {
   if (options.isPackaged) {
     const runtimeBin = resolveEccRuntimeBinDir(options)
-    const libraryBinariesPath = runtimeBin ?? resolvePackagedBinariesPath(options)
     const resourcesPath = resolvePackagedResourcesPath(options)
     const {
       CHIPCOMPILER_ECC_PLACEOPT_ROOT: _inheritedPlaceOptRoot,
@@ -304,21 +275,6 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
       ECOS_ELECTRON_OSS_CAD_DIR: _inheritedElectronOssCadDir,
       ...baseEnv
     } = options.env
-    const libraryEnv = packagedEccLibraryEnv(
-      baseEnv,
-      libraryBinariesPath,
-      options.platform,
-    )
-    const source = join(resolvePackagedBinariesPath(options), 'ecc-placeopt')
-    const placeoptEnv =
-      options.platform === 'linux' && existsSync(source)
-        ? {
-            CHIPCOMPILER_ECC_PLACEOPT_ROOT: materializePlaceOpt(
-              source,
-              ecosRoots(options.env, options.dataHome).data,
-            ),
-          }
-        : packagedPlaceOptEnv(libraryBinariesPath, options.platform)
     const chipViewerEnv = packagedChipViewerEnv(resourcesPath)
 
     if (runtimeBin) {
@@ -326,29 +282,17 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
 
       return {
         ...baseEnv,
-        ...libraryEnv,
-        ...placeoptEnv,
         ...chipViewerEnv,
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
         [nextPath.key]: nextPath.value,
       }
     }
 
-    if (Object.keys(libraryEnv).length > 0) {
-      return {
-        ...baseEnv,
-        ...libraryEnv,
-        ...placeoptEnv,
-        ...chipViewerEnv,
-        ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
-      }
-    }
-
-    return { ...baseEnv, ...placeoptEnv, ...chipViewerEnv }
+    return { ...baseEnv, ...chipViewerEnv }
   }
 
-  const externalRuntimeBin = resolveExternalRuntimeBin(options)
-  const developmentBinDir = externalRuntimeBin ?? resolveDevelopmentEccBinDir(options)
+  const developmentBinDir =
+    resolveExternalRuntimeBin(options) ?? resolveDevelopmentEccBinDir(options)
   const {
     CHIPCOMPILER_ECC_PLACEOPT_ROOT: root,
     ECC_PLACEOPT_BINARY: binary,
@@ -360,23 +304,12 @@ export function createEccRuntimeEnv(options: EccRuntimeEnvOptions): NodeJS.Proce
   if (inheritedRoot && isValidPlaceOptRoot(inheritedRoot))
     baseEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT = inheritedRoot
   else if (!baseEnv.ECC_PLACEOPT_BINARY)
-    Object.assign(
-      baseEnv,
-      installedPlaceOptEnv(options),
-      packagedPlaceOptEnv(resolvePackagedBinariesPath(options), options.platform),
-    )
+    Object.assign(baseEnv, installedPlaceOptEnv(options))
   if (!developmentBinDir) return baseEnv
 
   const nextPath = prependPath(baseEnv, developmentBinDir, options.platform)
-  // An external bundle ships the same _internal layout as a packaged one;
-  // its native tools need the library path in development mode too.
-  const libraryEnv = externalRuntimeBin
-    ? packagedEccLibraryEnv(options.env, externalRuntimeBin, options.platform)
-    : {}
-
   return {
     ...baseEnv,
-    ...libraryEnv,
     [nextPath.key]: nextPath.value,
   }
 }

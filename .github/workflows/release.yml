@@ -106,7 +106,12 @@ jobs:
             case "$package" in
               *.deb)
                 dpkg-deb --info "$package"
-                dpkg-deb --contents "$package" | grep -E '/resources/binaries/ecosup$'
+                contents="$(dpkg-deb --contents "$package")"
+                grep -E '/resources/binaries/ecosup$' <<< "$contents"
+                if grep -E '/resources/binaries/ecc-placeopt([/.[:space:]]|$)' <<< "$contents"; then
+                  echo "ADR-05 (GPLv3): forbidden PlaceOpt payload in $package" >&2
+                  exit 1
+                fi
                 ;;
               *.AppImage)
                 test -x "$package"
@@ -116,8 +121,16 @@ jobs:
                   tmp="$(mktemp -d)"
                   trap 'rm -rf "$tmp"' EXIT
                   cd "$tmp"
-                  "$package" --appimage-extract resources/binaries/ecosup
-                  test -x squashfs-root/resources/binaries/ecosup
+                  "$package" --appimage-extract > /dev/null
+                  binaries=squashfs-root/resources/binaries
+                  test -f "$binaries/ecosup"
+                  test -x "$binaries/ecosup"
+                  for forbidden in "$binaries/ecc-placeopt" "$binaries/ecc-placeopt.json"; do
+                    if [[ -e "$forbidden" || -L "$forbidden" ]]; then
+                      echo "ADR-05 (GPLv3): forbidden $forbidden in $package" >&2
+                      exit 1
+                    fi
+                  done
                 )
                 ;;
             esac

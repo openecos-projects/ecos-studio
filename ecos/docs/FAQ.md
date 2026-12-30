@@ -6,10 +6,10 @@
 
 ECOS Studio is a desktop environment for project and workspace management,
 RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
-workflows. The Linux package includes the Agent, Chip Viewer, `ecosup` and
-an offline PlaceOpt seed. Open [Resource Manager](user-guide.md#managing-resources)
-to reuse compatible ECC CLI assets, choose an ICS55 9T tier and install or
-import additional tools, PDKs and templates.
+workflows. The Linux packages include the Agent, Chip Viewer and `ecosup`.
+Open [Resource Manager](user-guide.md#managing-resources) to install PlaceOpt
+on demand, reuse compatible ECC CLI assets, choose an ICS55 9T tier and
+install or import additional tools, PDKs and templates.
 
 > [!NOTE]
 > IP integration and additional tool support are still in progress. Stay tuned for updates.

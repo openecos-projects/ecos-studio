@@ -358,16 +358,12 @@ function getDesktopServices() {
     agentEnvironment: bindAgentEnv,
   } = createStudioRuntime(
     eccRuntimeOptions,
-    runtimeEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
     resourceManagerService,
     cliInstallerService,
     runtimeInUse,
   )
   const runtimeEnvProvider = async (designTool: DesignTool = 'backend') => {
-    // Rebuild the base env on every resolution so a bundle acquired (or
-    // refreshed) by the CLI installer contributes fresh PATH and
-    // LD_LIBRARY_PATH entries — the packaged mount or bundle home may not
-    // have existed at startup.
+    // Refresh PATH for bundles acquired or updated since startup.
     const binding = profileBinding()
     const baseEccEnv =
       designTool === 'frontend' && binding

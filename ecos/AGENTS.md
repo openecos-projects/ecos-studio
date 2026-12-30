@@ -40,11 +40,10 @@ the repository-root `AGENTS.md`.
 ## Packaging
 
 - For Linux `make build`, `.github/scripts/build-binaries.sh` stages
-  `chip-viewer-native`, `ecosup`, the `ecc-placeopt/` offline seed, and the
-  `ecos-agent/` archive and manifest under
+  `chip-viewer-native`, `ecosup` and the `ecos-agent/` archive and manifest under
   `gui/apps/desktop-electron/resources/binaries/` before Electron packaging.
-  ECC is not staged. The managed Studio profile installs or reuses it via
-  `ecosup` in Resource Manager.
+  Resource Manager uses `ecosup` to install or reuse ECC and PlaceOpt on demand.
+  Keep `ecc-placeopt` and its sidecar out of both packages (ADR-05, GPLv3).
 - The macOS and Windows [release jobs](docs/release.md) stage Chip Viewer and
   ECOS Agent separately, without the Linux toolchain.
 - Do not edit `gui/apps/desktop-electron/resources/`, `release/`, `dist/`,

@@ -392,7 +392,7 @@ const previewEvent = {
   cache_available_bytes: 500,
 }
 
-function setupStudio(busy: () => boolean = () => false, seed?: string) {
+function setupStudio(busy: () => boolean = () => false) {
   const { dir, file } = fake('')
   const active = {
     ...complete,
@@ -454,7 +454,6 @@ esac`,
     activate,
     emit: (event) => events.push(event),
     busy,
-    seed,
     mirror: async () => 'github',
   })
   const states = () =>
@@ -1011,8 +1010,8 @@ it.each([
   { withAgent: true },
   { withCpuSim: true, preservePdk: true },
   { withAgent: true, withCpuSim: true, tier: 'full' },
-])('previews and seeds an ECC-only upgrade with %o', async (options) => {
-  const { service, pointer, active, calls } = setupStudio(undefined, '/seed')
+])('upgrades an ECC-only installation without a seed with %o', async (options) => {
+  const { service, pointer, active, calls } = setupStudio()
   writeFileSync(pointer, JSON.stringify(active))
   await service.discover()
   expect((await service.run({ action: 'resolve' })).preview?.selection.eccOnly).toBe(true)
@@ -1024,7 +1023,7 @@ it.each([
     .split('\n')
     .find((line) => line.includes(' install '))
   expect(install).toContain('--pdk-profile ' + tier)
-  expect(install).toContain('--seed ecc-placeopt=/seed')
+  expect(install).not.toContain('--seed')
 })
 
 it('reports an older signed channel release without recommending an upgrade', async () => {

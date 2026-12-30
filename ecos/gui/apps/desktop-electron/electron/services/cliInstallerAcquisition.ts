@@ -63,11 +63,7 @@ export interface AcquisitionContext {
     }): Promise<{ version: string; sha256: string; size: number | null }>
   }
   buildRuntimeEnv: (binariesDirOverride?: string) => Promise<NodeJS.ProcessEnv>
-  writeEnvFile: (
-    targetDir: string,
-    eccBinDir: string | null,
-    libDirProbe?: string,
-  ) => Promise<void>
+  writeEnvFile: (targetDir: string, eccBinDir: string | null) => Promise<void>
   spawnImpl: CliSpawnLike
   selfCheckTimeoutMs: number
   now: () => Date
@@ -672,13 +668,7 @@ async function finalizeStagedBundle(
       'record' in existing ? 'recorded self-check failed' : existing.error,
     )
     const repairedName = `${versionDirName}-${randomUUID().slice(0, 8)}`
-    // The _internal probe reads the staged copy, which has identical
-    // content to what the final directory will contain.
-    await ctx.writeEnvFile(
-      stagingDir,
-      join(ctx.dataDir, repairedName, 'binaries'),
-      join(stagingDir, 'binaries', '_internal'),
-    )
+    await ctx.writeEnvFile(stagingDir, join(ctx.dataDir, repairedName, 'binaries'))
     await rename(stagingDir, join(ctx.dataDir, repairedName))
     ctx.publish({
       phase: 'switching',
@@ -691,11 +681,7 @@ async function finalizeStagedBundle(
       placedPath: join(ctx.dataDir, repairedName),
     }
   }
-  await ctx.writeEnvFile(
-    stagingDir,
-    join(ctx.dataDir, versionDirName, 'binaries'),
-    join(stagingDir, 'binaries', '_internal'),
-  )
+  await ctx.writeEnvFile(stagingDir, join(ctx.dataDir, versionDirName, 'binaries'))
   await rename(stagingDir, versionDir)
 
   ctx.publish({

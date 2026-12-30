@@ -237,11 +237,12 @@ Studio looks for compatible CLI installations at startup. Legacy
 binary and leaves its directory in place. Running jobs keep their starting
 snapshot. The external terminal command is `~/.local/bin/ecos-ecc`.
 
-Both Linux packages include an offline PlaceOpt seed (`ecc-placeopt`).
-On first use, Studio verifies the package digest and publishes the seed atomically to
-`trees/<tree_sha256>`. The GUI and terminal use the persistent tree after
-the AppImage unmounts. Other components still require a verified download
-or a compatible local installation.
+The Linux AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install
+`tool:ecc-placeopt` on demand. The first installation needs a network
+connection unless a compatible verified copy is already available locally.
+The GUI and `ecos-ecc` share the installed runtime, which remains available
+after the AppImage unmounts.
 
 Without `ecosup`, **Command line tools** installs the embedded ECC bundle or
 downloads it from the resource registry. Studio checks the pinned commit, CLI

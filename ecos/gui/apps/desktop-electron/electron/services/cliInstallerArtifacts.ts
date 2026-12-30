@@ -75,20 +75,15 @@ interface BuildEnvFileOptions {
   platform: NodeJS.Platform
   /** ECC binaries directory the file must reference; null omits it. */
   eccBinDir: string | null
-  /**
-   * Where to probe for `_internal/ecc_tools_bin/lib` — the staged copy when
-   * the final directory does not exist yet.
-   */
-  libDirProbe?: string
 }
 
 /**
- * Build the generated env file: ECC-relevant variables only, with PATH and
- * LD_LIBRARY_PATH written as prepend expressions so the invoking terminal's
- * own values are preserved.
+ * Prepend tool directories to the caller's PATH and export allowlisted ECC
+ * settings. Leave LD_LIBRARY_PATH to the caller so ECC libraries cannot
+ * override PlaceOpt's DT_RUNPATH.
  */
 export function buildEnvFileContent(options: BuildEnvFileOptions): string {
-  const { runtimeEnv, toolPathValue, platform, libDirProbe } = options
+  const { runtimeEnv, toolPathValue, platform } = options
   const eccBinDir =
     options.eccBinDir && !temporaryMount(options.eccBinDir) ? options.eccBinDir : null
   const separator = pathSeparator(platform)
@@ -119,12 +114,6 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
     // while the caller's own value (outside the quotes) is still expanded.
     `PATH=${shellQuote(pathDirs.join(separator))}:$PATH`,
   ]
-  if (eccBinDir) {
-    const libDir = join(eccBinDir, '_internal', 'ecc_tools_bin', 'lib')
-    if (platform === 'linux' && existsSync(libDirProbe ?? libDir)) {
-      lines.push(`LD_LIBRARY_PATH=${shellQuote(libDir)}:$LD_LIBRARY_PATH`)
-    }
-  }
   for (const [key, value] of Object.entries(runtimeEnv)) {
     if (typeof value !== 'string' || value === '' || temporaryMount(value)) continue
     if (key === 'PATH' || key === 'LD_LIBRARY_PATH') continue
