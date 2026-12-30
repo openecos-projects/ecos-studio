@@ -75,16 +75,16 @@ impl<'a> EndpointPinLookup<'a> {
                         );
                     }
                 }
-                Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape) => {
-                    if owner_type == Some(OwnerType::IoPinPortShape) || owner.path0 == 0 {
-                        merge_named_rect(&mut lookup.io_pin_bboxes_by_name, owner_name, shape.bbox);
-                        if let Some((_, alias)) = owner_name.rsplit_once('/') {
-                            lookup
-                                .io_pin_names_by_alias
-                                .entry(alias.trim().to_owned())
-                                .or_default()
-                                .insert(owner_name.to_owned());
-                        }
+                Some(OwnerType::IoPinPortShape | OwnerType::PinPortShape)
+                    if owner_type == Some(OwnerType::IoPinPortShape) || owner.path0 == 0 =>
+                {
+                    merge_named_rect(&mut lookup.io_pin_bboxes_by_name, owner_name, shape.bbox);
+                    if let Some((_, alias)) = owner_name.rsplit_once('/') {
+                        lookup
+                            .io_pin_names_by_alias
+                            .entry(alias.trim().to_owned())
+                            .or_default()
+                            .insert(owner_name.to_owned());
                     }
                 }
                 _ => {}

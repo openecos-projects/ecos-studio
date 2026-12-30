@@ -366,10 +366,10 @@ fn append_explicit_guides(
             continue;
         };
         match (EndpointType::of(endpoint), PinDirection::of(endpoint)) {
-            (Instance, Some(Output)) | (Io, Some(Input)) => {
-                if driver_boxes.insert((bbox.lx, bbox.ly, bbox.hx, bbox.hy)) {
-                    drivers.push(bbox);
-                }
+            (Instance, Some(Output)) | (Io, Some(Input))
+                if driver_boxes.insert((bbox.lx, bbox.ly, bbox.hx, bbox.hy)) =>
+            {
+                drivers.push(bbox);
             }
             (Instance, Some(Input | InOut)) | (Io, Some(Output | InOut)) => sinks.push(bbox),
             _ => {}
