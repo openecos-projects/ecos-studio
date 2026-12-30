@@ -5426,27 +5426,6 @@ describe('registerIpc', () => {
     expect(JSON.stringify(electronLogger.warn.mock.calls)).not.toContain('hidden-')
   })
 
-  it('untracks and closes the frontend session when its renderer is destroyed', async () => {
-    const { handlers, services } = registerHandlers()
-    const sender = Object.assign(new EventEmitter(), { id: 7 })
-    services.frontendRpcRuntimeService.openWorkspace.mockResolvedValueOnce({
-      workspaceHandle: 'fe',
-    })
-    services.frontendRpcRuntimeService.closeWorkspace.mockResolvedValueOnce({ ok: true })
-    await handlers.get(desktopApiIpcChannels.designRuntimeWorkspaceOpen)!(
-      { sender },
-      { designTool: 'frontend', directory: '/work/fe' },
-    )
-    sender.emit('destroyed')
-    expect(
-      services.shutdownCoordinator.untrackWorkspaceHandle,
-    ).toHaveBeenCalledExactlyOnceWith('fe')
-    expect(
-      services.frontendRpcRuntimeService.closeWorkspace,
-    ).toHaveBeenCalledExactlyOnceWith('fe')
-    expect(services.eccRuntimeService.releaseWorkspace).not.toHaveBeenCalled()
-  })
-
   it('marks a destroyed renderer Workspace lease for lifecycle-aware release', async () => {
     const { handlers, services } = registerHandlers()
     const sender = Object.assign(new EventEmitter(), {

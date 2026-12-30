@@ -1403,7 +1403,7 @@ export function registerIpc(
     const closePromise =
       subscription.designTool === 'backend'
         ? services.eccRuntimeService.releaseWorkspace({ workspaceHandle })
-        : services.frontendRpcRuntimeService.closeWorkspace(workspaceHandle)
+        : Promise.resolve({ ok: true })
     const trackedClosePromise = closePromise.finally(() => {
       workspaceHandleClosePromises.delete(workspaceHandle)
     })

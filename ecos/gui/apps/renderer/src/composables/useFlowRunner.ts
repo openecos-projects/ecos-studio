@@ -266,7 +266,6 @@ export function useFlowRunner() {
     markFlowExecutionActiveForWorkspace(directory)
     state.value = StateEnum.Ongoing
     error.value = null
-    const designTool = getCurrentDesignTool()
     try {
       if (!isCurrentContext()) {
         clearFlowExecutionActiveForWorkspace(directory)
@@ -277,7 +276,7 @@ export function useFlowRunner() {
       const versionsBeforeRunStep = { ...resourceVersions.value }
       const runSessionId = workspaceSession.value.sessionId
 
-      if (designTool === 'frontend') {
+      if (getCurrentDesignTool() === 'frontend') {
         const result = await runStepApi({
           cmd: CMDEnum.run_step,
           data: {
@@ -359,7 +358,7 @@ export function useFlowRunner() {
       clearTransientInteractionLocks()
       // Legacy frontend RPC calls resolve synchronously. Backend operations
       // release this lock from observeRuntimeOperation after terminal state.
-      if (designTool === 'frontend') {
+      if (getCurrentDesignTool() === 'frontend') {
         clearFlowExecutionActiveForWorkspace(directory)
       }
     }
