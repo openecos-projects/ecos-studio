@@ -286,6 +286,27 @@ it('discovers only catalogued active timing controls', () => {
   expect(classifyAvailablePpaKnobs([legacy]).supportsHoldMargin).toBe(false)
   expect(
     classifyAvailablePpaKnobs([
+      { param: 'cts:timing_opt.hold_margin', firstAffected: 'cts', tool: 'placeopt' },
+      {
+        param: 'routing:timing_opt.vt_suffixes',
+        support: {
+          schemaVersion: 1,
+          catalogued: true,
+          native: 'supported',
+          consumption: 'unknown',
+          recommendable: true,
+        },
+        firstAffected: 'routing',
+        tool: 'placeopt',
+      },
+    ]),
+  ).toMatchObject({
+    supportsHoldMargin: true,
+    supportsVtSuffixes: true,
+    ppaKeys: ['timing_opt.hold_margin', 'timing_opt.vt_suffixes'],
+  })
+  expect(
+    classifyAvailablePpaKnobs([
       legacy,
       { param: 'routing:placeopt.hold_margin', tool: 'placeopt' },
     ]),

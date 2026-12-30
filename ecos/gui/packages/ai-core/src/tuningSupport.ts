@@ -72,13 +72,21 @@ const retiredScope =
 const retiredRoutingOption = /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i
 
 export function retiredParameter(key: string): boolean {
+  // PlaceOpt consumes these two timing_opt parameters at CTS and routing.
+  // Match the whole key so a retired step cannot qualify an active parameter.
+  if (/^(?:(?:cts|routing):)?timing_opt\.(?:hold_margin|vt_suffixes)$/.test(key.trim()))
+    return false
   return retiredScope.test(key.trim()) || retiredScope.test(unqualified(key))
 }
 
 export function isUnsupportedTuningKey(key: string): boolean {
   const name = unqualified(key)
   return (
-    nonDesignControl(name) || retiredRoutingOption.test(name) || retiredParameter(key)
+    nonDesignControl(name) ||
+    retiredRoutingOption.test(name) ||
+    // VT suffixes require an explicit recommendation from the runtime catalog.
+    name === 'timing_opt.vt_suffixes' ||
+    retiredParameter(key)
   )
 }
 

@@ -95,7 +95,8 @@ stage_ecosup_binary() {
 }
 
 validate_packaged_binaries() {
-  local binary_dir="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/binaries"
+  local resources="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources"
+  local binary_dir="$resources/binaries"
   validate_ecosup_binary "$binary_dir/ecosup" || return 1
   if [[ ! -f "$binary_dir/chip-viewer-native" || ! -x "$binary_dir/chip-viewer-native" ]]; then
     printf 'Missing or non-executable chip-viewer-native in %s\n' "$binary_dir" >&2
@@ -103,12 +104,12 @@ validate_packaged_binaries() {
   fi
 
   local forbidden
-  for forbidden in "$binary_dir/ecc-placeopt" "$binary_dir/ecc-placeopt.json"; do
-    if [[ -e "$forbidden" || -L "$forbidden" ]]; then
-      printf 'ADR-05 (GPLv3): Studio must not bundle %s\n' "$forbidden" >&2
-      return 1
-    fi
-  done
+  forbidden="$(find "$resources" -mindepth 1 \
+    \( -iname '*placeopt*' -o -iname '*opensta*' \) -print -quit)" || return 1
+  if [[ -n "$forbidden" ]]; then
+    printf 'ADR-05 (GPLv3): Studio must not bundle %s\n' "$forbidden" >&2
+    return 1
+  fi
 }
 
 if (( $# > 1 )) || [[ $# == 1 && "$1" != "--ecosup-only" ]]; then

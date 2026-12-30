@@ -197,6 +197,39 @@ afterEach(() => {
 })
 
 describe('CliInstallerService', () => {
+  it.each([undefined, '/verified/bin/ecc-placeopt'])(
+    'sources the managed PlaceOpt root with explicit binary %s',
+    async (binary) => {
+      const { service, root, dataDir } = createService()
+      await service.bindSharedRuntime(createExternalEccBinDir(root), {
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/verified',
+        ECC_PLACEOPT_BINARY: binary,
+      })
+      const path = join(dataDir, 'env')
+      const content = readFileSync(path, 'utf8')
+      expect(content).toContain("CHIPCOMPILER_ECC_PLACEOPT_ROOT='/verified'")
+      if (binary) {
+        expect(content).toContain(`ECC_PLACEOPT_BINARY='${binary}'`)
+        expect(content).not.toContain('unset ECC_PLACEOPT_BINARY')
+      } else expect(content).toContain('unset ECC_PLACEOPT_BINARY')
+      const shell = spawnSync(
+        '/bin/sh',
+        [
+          '-ec',
+          'set -a; . "$1"; set +a; printf "%s" "${ECC_PLACEOPT_BINARY-unset}"',
+          'sh',
+          path,
+        ],
+        {
+          env: { ECC_PLACEOPT_BINARY: '/untrusted/ecc-placeopt' },
+          encoding: 'utf8',
+        },
+      )
+      expect(shell.status).toBe(0)
+      expect(shell.stdout).toBe(binary ?? 'unset')
+    },
+  )
+
   it('retains the active environment when a replacement shim is refused', async () => {
     const { service, root, dataDir, binDir } = createService()
     const first = createExternalEccBinDir(root)

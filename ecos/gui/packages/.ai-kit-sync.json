@@ -75,7 +75,7 @@
     },
     {
       "path": "ai-core/src/goldenFixtures.test.ts",
-      "sha256": "b782a5884d6457a6b4152058e0b0037969018631a2e06e5c7d6b0667e9e74198"
+      "sha256": "9deab8cefcd610c18e414076c4c1adf3b1b6999332f04db32f9a339c115bab9a"
     },
     {
       "path": "ai-core/src/index.ts",
@@ -87,7 +87,7 @@
     },
     {
       "path": "ai-core/src/physicalEvidence.test.ts",
-      "sha256": "7b10fea62e7a535102ae4dc9f237e59b764ff196bbcbfb44332401080d0c9f00"
+      "sha256": "70466cbd012317cf4e050baf04fc5eccac47a62c55383b23c92ba1ea84a60e3a"
     },
     {
       "path": "ai-core/src/physicalEvidence.ts",
@@ -99,7 +99,7 @@
     },
     {
       "path": "ai-core/src/ppaSolver.ts",
-      "sha256": "7538fc46317dc03017a044effc70e39cf029f89a61e78d6b6aeca79c59651d07"
+      "sha256": "13ef065889172ed3c430da47439cf9e3a8a11ebe9470a0cc3914fbd664246db5"
     },
     {
       "path": "ai-core/src/proposalPolicy.test.ts",
@@ -131,11 +131,11 @@
     },
     {
       "path": "ai-core/src/tuningSupport.test.ts",
-      "sha256": "c05100cb37d5204797e5ab8f20715ffb0692e1022b538923f1649717b840fd4c"
+      "sha256": "4f30f174c75be819657730ae01f6aa200c752d9253ccfff75788703de290aff6"
     },
     {
       "path": "ai-core/src/tuningSupport.ts",
-      "sha256": "e90218a1499f0950162ffe53ec2dfd269ac63117f450f0743ba47d83e2d306d2"
+      "sha256": "042d4e73d8b2635a2f3899d5f1c0ea8382f68a64d158e24a44d30f05b00eb74d"
     },
     {
       "path": "ai-core/src/utilizationRescue.test.ts",
@@ -302,5 +302,5 @@
       "sha256": "a926966d3bbf109feaa8c199b4988a57c282c4c887a83a6c7c22eed6223de652"
     }
   ],
-  "bundleSha256": "e28cfbb7ff1ec21a2a3654dd44467774ce632da59a345246307691dcfd27bb94"
+  "bundleSha256": "f37ef4ffe3331cf80154af9e5d8d816c9c8cebc02eb8a8adf14881a638f8cdcf"
 }

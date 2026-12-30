@@ -5,6 +5,7 @@ import {
   createTuningParameterFilter,
   isForbiddenTuningParam,
   isProtectedTuningKey,
+  isUnsupportedTuningKey,
   resolveTuningParameter,
   supportsTuningProposal,
 } from './index.js'
@@ -47,7 +48,7 @@ it('allows future audited support without rewriting the old routing fallback', (
 
 it('keeps model inputs, output switches and budget controls out of older catalogs', () => {
   for (const param of [
-    'timing_opt.vt_suffixes',
+    'timing_opt.hold_rc_mode',
     'timing_opt.setup_global_routing_rc',
     'timing_opt.global_routing_rc',
     'timing_opt.placement_wire_rc_corner',
@@ -55,6 +56,7 @@ it('keeps model inputs, output switches and budget controls out of older catalog
     'timing_opt.placement_wire_resistance_ohm_per_um',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
+    expect(supportsTuningProposal({ param, support })).toBe(false)
     expect(
       supportsTuningProposal({ param, support: { ...support, recommendable: false } }),
     ).toBe(false)
@@ -128,15 +130,44 @@ it.each([
         support,
       }),
     ).toBe(true)
-    for (const param of [
-      'timing_opt.hold_margin',
-      'sizer.hold_stage.hold_margin',
-      'dreamplace.target_density',
-    ]) {
-      expect(isForbiddenTuningParam(param, { param, support })).toBe(true)
+  },
+)
+
+it.each(['timing_opt.hold_margin', 'timing_opt.vt_suffixes'])(
+  'resolves catalogued PlaceOpt parameter %s only for active scopes',
+  (param) => {
+    const row = { param, firstAffected: 'cts', tool: 'placeopt', support }
+    if (param === 'timing_opt.vt_suffixes')
+      expect(supportsTuningProposal({ param })).toBe(false)
+    for (const key of [param, 'cts:' + param, 'routing:' + param]) {
+      expect(isProtectedTuningKey(key)).toBe(false)
+      expect(isUnsupportedTuningKey(key)).toBe(param === 'timing_opt.vt_suffixes')
+      expect(resolveTuningParameter([row], key)).toBe(row)
+      expect(resolveTuningParameter([], key)).toBeUndefined()
+      expect(
+        resolveTuningParameter([{ ...row, recommendable: false }], key),
+      ).toBeUndefined()
     }
   },
 )
+
+it.each([
+  'timing_optimization:timing_opt.hold_margin',
+  'timing_opt:timing_opt.hold_margin',
+  'timing_optimization:timing_opt.vt_suffixes',
+  'placement:timing_opt.hold_margin',
+  'sizer.hold_stage.hold_margin',
+  'dreamplace.target_density',
+  'placement:dreamplace.target_density',
+  'preplace.target_density',
+  'legalization.mode',
+  'diff_opt.mode',
+  'diff_sizing.mode',
+])('rejects retired or invalid tuning key %s even with declared support', (param) => {
+  expect(isProtectedTuningKey(param)).toBe(true)
+  expect(isUnsupportedTuningKey(param)).toBe(true)
+  expect(isForbiddenTuningParam(param, { param, support })).toBe(true)
+})
 
 it('translates historical selectors only at plan construction', () => {
   expect(activePlanStep('11_timing_optimization_sizer')).toBe('routing')

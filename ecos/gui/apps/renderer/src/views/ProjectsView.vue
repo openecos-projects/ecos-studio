@@ -465,7 +465,7 @@
                   :is-action-disabled="
                     (workspace, action) => workspaceMenu.disabled(workspace, action)
                   "
-                  :is-action-locked="(workspace) => workspaceMenu.locked(workspace)"
+                  :is-delete-locked="workspaceMenu.deleteLocked"
                   :open-menu-workspace-id="
                     workspaceActionMenuTarget?.projectId === selectedProject.id
                       ? workspaceActionMenuTarget.workspaceId
@@ -1120,7 +1120,7 @@
               selectedProjectMutationsDisabled ||
               deletingWorkspace ||
               !pendingDeleteWorkspace ||
-              workspaceMenu.locked(pendingDeleteWorkspace)
+              workspaceMenu.deleteLocked(pendingDeleteWorkspace)
             "
             @click="confirmDeleteWorkspace"
           >
@@ -3140,7 +3140,14 @@ async function createWorkspaceForProject(
 function requestDeleteWorkspace(projectId: string, workspaceId: string) {
   closeRowActionMenus()
   const project = workspaceTargetProject({ projectId, workspaceId })
-  if (project && hub.isPinned(project.path, workspaceId)) return
+  const workspace = project?.workspaces.find((w) => w.id === workspaceId)
+  if (
+    !project ||
+    !workspace ||
+    workspaceMenu.deleteLocked(workspace) ||
+    hub.isPinned(project.path, workspaceId)
+  )
+    return
   pendingDeleteWorkspaceTarget.value = { projectId, workspaceId }
   keepWorkspaceDataOnDelete.value = true
   deleteWorkspaceError.value = ''
@@ -3194,7 +3201,7 @@ async function deleteWorkspace(
   const workspace = project.workspaces.find((w) => w.id === target.workspaceId)
   if (
     !workspace ||
-    workspaceMenu.locked(workspace) ||
+    workspaceMenu.deleteLocked(workspace) ||
     selectedProjectMutationsDisabled.value
   )
     return false

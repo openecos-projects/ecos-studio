@@ -112,8 +112,8 @@ async function project() {
 }
 
 describe('ECC CLI Workspace fork', () => {
-  it('keeps a historical workspace open for inspection and refuses reset and fork', async () => {
-    const { request, runtime, fork } = await project()
+  it('keeps historical workspaces readable and refuses reset, fork, archive and delete', async () => {
+    const { root, request, runtime, fork } = await project()
     const path = join(request.directory, 'home/flow.json')
     const ledger = JSON.stringify({
       schema_version: 3,
@@ -132,6 +132,11 @@ describe('ECC CLI Workspace fork', () => {
     ).resolves.toMatchObject({ workspaceId: 'source' })
     await expect(runtime.resetFlow(request)).rejects.toThrow('read-only')
     await expect(runtime.deriveWorkspace(request)).rejects.toThrow('read-only')
+    for (const type of ['archive-workspace', 'delete-workspace'] as const) {
+      await expect(
+        runtime.mutateProjectManifest(root, { type, workspaceId: 'source' }),
+      ).rejects.toThrow('Historical ECC workspaces are read-only')
+    }
     expect(fork).not.toHaveBeenCalled()
     expect(await readFile(path, 'utf8')).toBe(ledger)
   })

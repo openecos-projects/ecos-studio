@@ -114,12 +114,20 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
     // while the caller's own value (outside the quotes) is still expanded.
     `PATH=${shellQuote(pathDirs.join(separator))}:$PATH`,
   ]
+  const emitted = new Set<string>()
   for (const [key, value] of Object.entries(runtimeEnv)) {
     if (typeof value !== 'string' || value === '' || temporaryMount(value)) continue
     if (key === 'PATH' || key === 'LD_LIBRARY_PATH') continue
     if (!ECC_RUNTIME_ENV_KEYS.has(key)) continue
     lines.push(`${key}=${shellQuote(value)}`)
+    emitted.add(key)
   }
+  // An inherited binary takes precedence over the verified PlaceOpt root.
+  if (
+    emitted.has('CHIPCOMPILER_ECC_PLACEOPT_ROOT') &&
+    !emitted.has('ECC_PLACEOPT_BINARY')
+  )
+    lines.push('unset ECC_PLACEOPT_BINARY')
   return `${lines.join('\n')}\n`
 }
 

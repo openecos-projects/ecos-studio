@@ -73,7 +73,7 @@ export function buildPlannerQorContext(outcome?: EccOutcome) {
 }
 
 const ALLOWED_PLANNER_SET_RE =
-  /^(?:(?:placement:)?place\.(?:target_density|stop_overflow|cell_padding_sites|routability_opt_flag|timing_objective_lane)|(?:cts:)?cts\.(?:max_fanout|skew_bound)|synthesis\.strategy|(?:(?:cts|routing|timing_optimization):)?timing_opt\.hold_margin)=/
+  /^(?:(?:placement:)?place\.(?:target_density|stop_overflow|cell_padding_sites|routability_opt_flag|timing_objective_lane)|(?:cts:)?cts\.(?:max_fanout|skew_bound)|synthesis\.strategy|(?:(?:cts|routing):)?timing_opt\.hold_margin)=/
 
 // Send only numeric/structured QoR evidence and a bounded catalog of permitted knobs.
 // The model cannot specify paths, tool calls, workspace identities or executable commands.

@@ -384,7 +384,7 @@ describe('product e2e: backend rtl2gds journey', () => {
           .toBeGreaterThan(10)
         await metrics.getByRole('searchbox').fill('cts_buffer_count')
         expect(await metrics.locator('.metric-row').count()).toBe(1)
-        expect(await metrics.innerText()).toContain('CTS Buffer Count')
+        expect(await metrics.innerText()).toContain('Clock buffers')
         expect(await metrics.innerText()).not.toContain('feature/')
       } else {
         await metrics.locator('.phase-table tbody tr').first().waitFor()

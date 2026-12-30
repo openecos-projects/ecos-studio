@@ -101,17 +101,25 @@ jobs:
       - name: Verify Linux packages
         run: |
           set -euo pipefail
-          for package in build/ECOS-Studio_*.AppImage build/ECOS-Studio_*.deb; do
+          # make build links build to the Electron release directory.
+          list="$(mktemp)"
+          trap 'rm -f "$list"' EXIT
+          find -H build -type f \( -name 'ECOS-Studio_*.AppImage' -o -name 'ECOS-Studio_*.deb' \) -print0 > "$list"
+          mapfile -d '' -t packages < "$list"
+          debs=0
+          images=0
+          for package in "${packages[@]}"; do
             test -s "$package" || { echo "Missing or empty $package" >&2; exit 1; }
             case "$package" in
               *.deb)
                 dpkg-deb --info "$package"
                 contents="$(dpkg-deb --contents "$package")"
                 grep -E '/resources/binaries/ecosup$' <<< "$contents"
-                if grep -E '/resources/binaries/ecc-placeopt([/.[:space:]]|$)' <<< "$contents"; then
-                  echo "ADR-05 (GPLv3): forbidden PlaceOpt payload in $package" >&2
+                if grep -Ei 'placeopt|opensta' <<< "$contents"; then
+                  echo "ADR-05 (GPLv3): forbidden PlaceOpt or OpenSTA payload in $package" >&2
                   exit 1
                 fi
+                ((debs += 1))
                 ;;
               *.AppImage)
                 test -x "$package"
@@ -125,16 +133,21 @@ jobs:
                   binaries=squashfs-root/resources/binaries
                   test -f "$binaries/ecosup"
                   test -x "$binaries/ecosup"
-                  for forbidden in "$binaries/ecc-placeopt" "$binaries/ecc-placeopt.json"; do
-                    if [[ -e "$forbidden" || -L "$forbidden" ]]; then
-                      echo "ADR-05 (GPLv3): forbidden $forbidden in $package" >&2
-                      exit 1
-                    fi
-                  done
+                  forbidden="$(find squashfs-root/resources -mindepth 1 \
+                    \( -iname '*placeopt*' -o -iname '*opensta*' \) -print -quit)"
+                  if [[ -n "$forbidden" ]]; then
+                    echo "ADR-05 (GPLv3): forbidden $forbidden in $package" >&2
+                    exit 1
+                  fi
                 )
+                ((images += 1))
                 ;;
             esac
           done
+          if (( images == 0 || debs == 0 )); then
+            echo "Expected both Linux packages, found $images AppImage(s) and $debs deb(s)" >&2
+            exit 1
+          fi
 
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
@@ -142,8 +155,8 @@ jobs:
           name: ecos-studio-release-linux
           if-no-files-found: error
           path: |
-            build/**/*.AppImage
-            build/**/*.deb
+            build/**/ECOS-Studio_*.AppImage
+            build/**/ECOS-Studio_*.deb
 
   build-macos:
     name: Build macOS App

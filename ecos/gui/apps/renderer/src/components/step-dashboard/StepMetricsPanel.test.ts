@@ -33,6 +33,20 @@ function metric(
   }
 }
 
+it('finds the localized Clock buffers row by its CTS metric ID', async () => {
+  const data = stepMeasurements({
+    metrics: [
+      metric('cts_buffer_count', { display_name: 'CTS Buffer Count' }),
+      metric('cts_skew'),
+    ],
+  })
+  const wrapper = mount(StepMetricsPanel, { props: { data, step: 'cts' } })
+  await wrapper.get('input').setValue('cts_buffer_count')
+  expect(wrapper.findAll('.metric-row')).toHaveLength(1)
+  expect(wrapper.get('.metric-row').text()).toContain('Clock buffers')
+  wrapper.unmount()
+})
+
 it('shows all visible results once and filters by localized name, ID and corner', async () => {
   const { locale, setLocale } = useI18n()
   const saved = locale.value

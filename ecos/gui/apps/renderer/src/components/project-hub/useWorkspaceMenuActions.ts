@@ -64,8 +64,12 @@ export function useWorkspaceMenuActions(context: {
   function running(w: ProjectWorkspace) {
     return Boolean(operation(w) || context.flow(w.id)?.running)
   }
-  function locked(w: ProjectWorkspace) {
-    return pending.value.has(w.workspacePath) || running(w)
+  function deleteLocked(w: ProjectWorkspace) {
+    return (
+      pending.value.has(w.workspacePath) ||
+      running(w) ||
+      hasHistoricalSteps(w, context.flow(w.id))
+    )
   }
   function disabled(w: ProjectWorkspace, action: Action) {
     if (action === 'stopFlow')
@@ -191,5 +195,5 @@ export function useWorkspaceMenuActions(context: {
       pending.value.delete(w.workspacePath)
     }
   }
-  return { execution, dispatch, disabled, locked, steps, workspace, dialog }
+  return { execution, dispatch, disabled, deleteLocked, steps, workspace, dialog }
 }

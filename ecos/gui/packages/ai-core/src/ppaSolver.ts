@@ -270,7 +270,9 @@ export function classifyAvailablePpaKnobs(
       // Expose a margin or VT control only when an active tool catalogs it.
       if (
         ppaKnobs.has(key) ||
-        /^(?:placeopt|place|cts|route|routing)\.(?:hold_margin|vt_suffixes)$/.test(key)
+        /^(?:placeopt|place|cts|route|routing|timing_opt)\.(?:hold_margin|vt_suffixes)$/.test(
+          key,
+        )
       )
         ppa.add(key)
     }

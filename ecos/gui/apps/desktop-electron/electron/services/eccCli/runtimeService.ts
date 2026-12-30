@@ -465,10 +465,9 @@ export class EccCliRuntimeService {
         ])
       } else if (type === 'archive-workspace' || type === 'delete-workspace') {
         const workspaceId = requireString(requested.workspaceId)
-        const snapshot = await readPersistedEngineeringSnapshot(
-          workspaceDirectoryForId(manifest, workspaceId),
-          workspaceId,
-        )
+        const directory = workspaceDirectoryForId(manifest, workspaceId)
+        await assertActiveWorkspace(directory)
+        const snapshot = await readPersistedEngineeringSnapshot(directory, workspaceId)
         const args = [
           'workspace',
           type === 'archive-workspace' ? 'archive' : 'delete',

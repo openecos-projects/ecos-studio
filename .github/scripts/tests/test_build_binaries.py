@@ -9,6 +9,30 @@ from textwrap import dedent
 import unittest
 
 
+FORBIDDEN_PAYLOADS = [
+    ("binaries/ecc-placeopt", "file"),
+    ("binaries/ecc-placeopt", "directory"),
+    ("binaries/ecc-placeopt", "symlink"),
+    ("binaries/ecc-placeopt.json", "file"),
+    ("binaries/ecc-placeopt.tar.gz", "file"),
+    ("binaries/ecc-placeopt-v0.1.0-linux-x86_64-cpu.tar.gz", "file"),
+    ("binaries/bin/ecc-placeopt", "file"),
+    ("binaries/tools/MyPlaceOpt.zip", "file"),
+    ("nested/libOpenSTA.so", "symlink"),
+]
+
+
+def add_payload(resources, entry, kind):
+    path = resources / entry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "symlink":
+        path.symlink_to("missing")
+    else:
+        path.touch()
+
+
 class EcosupPackagingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -175,58 +199,99 @@ cp "$ENGINE" "$2/release/ecosup"
         self.assertEqual(result.returncode, 2)
         self.assertIn("Usage:", result.stderr)
 
-    def test_linux_packages_require_ecosup_and_exclude_placeopt(self):
+
+class LinuxReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
         workflow = Path(__file__).parents[2] / "workflows/release.yml"
         step = workflow.read_text().split("- name: Verify Linux packages", 1)[1]
-        script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
-        root = self.binary.parent
-        build = root / "build"
-        build.mkdir()
-        app = build / "ECOS-Studio_test.AppImage"
-        app.write_text("""#!/bin/sh
+        self.script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
+        build = self.root / "build"
+        (self.root / "release").mkdir()
+        build.symlink_to("release")
+        nested = build / "subdir"
+        nested.mkdir()
+        self.app = nested / "ECOS-Studio_0.2.0-alpha.1.AppImage"
+        self.app.write_text("""#!/bin/sh
 set -eu
 [ "$1" != --appimage-version ] || exit 0
 [ "$*" = "--appimage-extract" ]
 pwd > "$TMPDIR/extracted"
-dir=squashfs-root/resources/binaries
-mkdir -p "$dir"
-if [ "$MODE" != missing ]; then
-  touch "$dir/ecosup"
-  chmod "$MODE" "$dir/ecosup"
-fi
-case "$EXTRA" in
-  ecc-placeopt) mkdir "$dir/$EXTRA" ;;
-  ecc-placeopt.json) touch "$dir/$EXTRA" ;;
-esac
+cp -a "$0.resources" squashfs-root
 """)
-        app.chmod(0o755)
-        (build / "ECOS-Studio_test.deb").write_bytes(b"deb")
-        dpkg = root / "dpkg-deb"
-        dpkg.write_text("""#!/bin/sh
-[ "$1" = --contents ] || exit 0
-for entry in $CONTENTS; do echo "./opt/Studio/resources/binaries/$entry"; done
+        self.app.chmod(0o755)
+        self.deb = nested / "ECOS-Studio_0.2.0-alpha.1.deb"
+        self.deb_root = self.root / "deb"
+        control = self.deb_root / "DEBIAN/control"
+        control.parent.mkdir(parents=True)
+        control.parent.chmod(0o755)
+        control.write_text("""Package: ecos-studio
+Version: 0.2.0
+Architecture: all
+Maintainer: Test <test@example.invalid>
+Description: Studio packaging fixture
 """)
-        dpkg.chmod(0o755)
-        for mode, extra, contents, valid in [
-            ("755", "", "ecosup", True),
-            ("644", "", "ecosup", False),
-            ("missing", "", "ecosup", False),
-            ("755", "", "chip-viewer-native", False),
-            ("755", "ecc-placeopt", "ecosup", False),
-            ("755", "ecc-placeopt.json", "ecosup", False),
-            ("755", "", "ecosup ecc-placeopt/bin/ecc-placeopt", False),
-            ("755", "", "ecosup ecc-placeopt.json", False),
-        ]:
-            with self.subTest(mode=mode, extra=extra, contents=contents):
-                result = subprocess.run(
-                    ["bash", "-c", script], cwd=root, capture_output=True, text=True,
-                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root),
-                             MODE=mode, EXTRA=extra, CONTENTS=contents),
-                )
-                self.assertEqual(result.returncode == 0, valid, result.stderr)
-                if extra or "ecc-placeopt" in contents:
-                    self.assertIn("ADR-05", result.stderr)
-                self.assertFalse(Path((root / "extracted").read_text().strip()).exists())
+        self.app_resources = Path(str(self.app) + ".resources") / "resources"
+        self.deb_resources = self.deb_root / "opt/ECOS Studio/resources"
+        for resources in (self.app_resources, self.deb_resources):
+            for name in ("ecosup", "chip-viewer-native", "ecos-agent/ecos-agent.pyz",
+                         "ecos-agent/manifest.json"):
+                add_payload(resources, "binaries/" + name, "file")
+            (resources / "binaries/ecosup").chmod(0o755)
+        self.build_deb()
+
+    def build_deb(self):
+        subprocess.run(["dpkg-deb", "--build", self.deb_root, self.deb],
+                       check=True, capture_output=True)
+
+    def verify(self, valid=False):
+        result = subprocess.run(
+            ["bash", "-c", self.script], cwd=self.root, capture_output=True, text=True,
+            env=dict(os.environ, TMPDIR=str(self.root)),
+        )
+        self.assertEqual(result.returncode == 0, valid, result.stderr)
+        extracted = self.root / "extracted"
+        if extracted.exists():
+            self.assertFalse(Path(extracted.read_text().strip()).exists())
+        return result.stderr
+
+    def test_both_nested_packages_and_executable_ecosup_required(self):
+        self.verify(valid=True)
+        for package in (self.app, self.deb):
+            hidden = package.rename(package.with_suffix(".hidden"))
+            self.assertIn("Expected both Linux packages", self.verify())
+            hidden.rename(package)
+        engine = self.app_resources / "binaries/ecosup"
+        engine.chmod(0o644)
+        self.verify()
+        engine.unlink()
+        self.verify()
+        engine.touch(mode=0o755)
+        (self.deb_resources / "binaries/ecosup").unlink()
+        self.build_deb()
+        self.verify()
+
+    def test_rejects_forbidden_payload_in_every_nested_package(self):
+        # Valid top-level packages must not mask a second, contaminated package.
+        shutil.copy(self.deb, self.root / "build/ECOS-Studio_clean.deb")
+        clean = self.root / "build/ECOS-Studio_clean.AppImage"
+        shutil.copy(self.app, clean)
+        shutil.copytree(self.app_resources.parent, str(clean) + ".resources")
+        for resources in (self.deb_resources, self.app_resources):
+            for entry, kind in FORBIDDEN_PAYLOADS:
+                with self.subTest(resources=resources, entry=entry, kind=kind):
+                    add_payload(resources, entry, kind)
+                    if resources == self.deb_resources:
+                        self.build_deb()
+                    self.assertIn("ADR-05", self.verify())
+                    path = resources / entry
+                    if kind == "directory":
+                        path.rmdir()
+                    else:
+                        path.unlink()
+            self.build_deb()
 
 
 class ChipViewerPackagingTests(unittest.TestCase):
@@ -269,13 +334,14 @@ chmod +x target/release/chip-viewer-native
             capture_output=True, text=True, timeout=10,
         )
 
-    def test_packaged_binaries_reject_placeopt_and_sidecar(self):
+    def test_packaged_binaries_reject_forbidden_payloads(self):
         # Simulate accidental inclusion by the final staging step.
         agent = self.root / "ecos/scripts/stage-ecos-agent.sh"
-        for entry, command in [("ecc-placeopt", "mkdir"), ("ecc-placeopt.json", "touch")]:
-            with self.subTest(entry=entry):
-                agent.write_text(f'{command} "{self.target.parent / entry}"\n')
-                result = self.stage()
+        agent.write_text('cp -a "$PAYLOAD/." ecos/gui/apps/desktop-electron/resources/\n')
+        for entry, kind in FORBIDDEN_PAYLOADS:
+            with self.subTest(entry=entry, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                add_payload(Path(tmp), entry, kind)
+                result = self.stage(PAYLOAD=tmp)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ADR-05", result.stderr)
                 self.assertIn(entry, result.stderr)

@@ -434,7 +434,7 @@ describe('Web SSE and Studio IPC', () => {
             {
               ...base,
               kind: 'sandbox_params',
-              sets: ['timing_opt.hold_margin=0.2'],
+              sets: ['timing_optimization:timing_opt.hold_margin=0.2'],
               fromStep: 'sta',
             },
             { ...base, kind: 'open_analysis', analysisTab: 'timing' },
