@@ -117,11 +117,11 @@ setup inputs. Native editing and AppImage share the cached Linux
 ECC owns the full design matrix, PPA, and physical-signoff regression tests.
 The optional signoff-lit test is skipped when `ECOS_E2E_LIT_SUITE` is unset.
 
-PRs set `ECOS_E2E_CLI_THROUGH_STEP=diff_sizing` to bound `cli-flow` from
-`synthesis` through `diff_sizing`. The full `rtl2gds` journey covers Signoff
+PRs set `ECOS_E2E_CLI_THROUGH_STEP=cts` to bound `cli-flow` from
+`synthesis` through `cts`. The full `rtl2gds` journey covers Signoff
 Review and Export. Nightly runs, manual runs, and relevant `release/v*` pushes
 leave the CLI limit empty and also verify export in the original GUI session
-after a CLI revision completes all 21 steps.
+after a CLI revision completes all 17 steps.
 
 Desktop E2E uses Ubuntu 22.04 and the OSS CAD Suite release
 and Kepler release archive recorded in `.github/ecc-ci-toolchain.json`. The ECC

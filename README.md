@@ -52,8 +52,9 @@ sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
 Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
-corners or **CCS** as needed. The regional routes use CNB and OSS in China
-and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
+corners or **CCS** as needed. Downloads use CNB in China and GitHub Releases
+elsewhere. Both routes fall back to Cloudflare R2 at <https://release.openecos.com>
+using the existing mirror ID `cn-oss`. Studio and ECC CLI reuse verified
 components without downloading them twice.
 
 The AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3

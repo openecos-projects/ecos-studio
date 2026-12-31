@@ -29,7 +29,7 @@ build.
 The main tools are:
 
 - Node.js LTS and pnpm for `ecos/gui`.
-- Python 3.11+ for ecos-agent integration tests and zipapp packaging, and uv
+- Python 3.10+ for ecos-agent integration tests and zipapp packaging, and uv
   for ECC CLI packaging inputs.
 - Nix is optional, but recommended for entering a development shell before ECC
   dependency sync.

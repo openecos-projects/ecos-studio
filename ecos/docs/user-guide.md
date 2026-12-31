@@ -224,8 +224,12 @@ incompatible installation, select a verified 9T installation in project
 settings and create a fresh workspace before running the flow.
 
 The download selector maps Auto, CNB and GitHub to `ecosup --mirror auto`,
-`--mirror cn` (CNB with OSS backup) and `--mirror global` (GitHub Releases
-with OSS backup). For preloaded machines use `ecosup --offline install
+`--mirror cn` and `--mirror global`, respectively. The China route uses CNB
+and the global route uses GitHub Releases. Both fall back to Cloudflare R2
+at <https://release.openecos.com>. The mirror ID remains `cn-oss`, so clients
+need no changes.
+
+For preloaded machines use `ecosup --offline install
 --profile studio --version v<compatible-ecc-version>`. Use **Verify integrity**
 for a full check. A failed signature or self-check prevents activation.
 
@@ -1109,7 +1113,7 @@ Studio Agent runs strictly locally. Copilot and ECC MCP require `ecos-agent`, `e
 
 Open **Copilot** or **Resource Manager → ECC MCP** and select **Install missing components**. Studio uses `ecosup` to reuse compatible CLI tools and PDK trees, defaults to the standard PDK for a new installation, and rechecks readiness when setup finishes. You can also run `ecosup install --with-agent` before starting Studio. The RISC-V toolchain and CPU SoC simulation assets are optional. Without `ecosup`, use **Resource Manager → Setup Suites** and select **Recheck** after installation.
 
-Once ready, select **Configure MCP…**, choose a client and copy its configuration into the client's MCP settings. The client launches `ecos-agent mcp --mode local` over standard input and output. Studio prefers the managed Agent executable. The bundled Python archive requires Python 3.11 or newer.
+Once ready, select **Configure MCP…**, choose a client and copy its configuration into the client's MCP settings. The client launches `ecos-agent mcp --mode local` over standard input and output. Studio prefers the managed Agent executable. The bundled Python archive requires Python 3.10 or newer.
 
 ## Frontend Design (Experimental)
 

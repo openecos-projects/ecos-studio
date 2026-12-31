@@ -47,7 +47,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   `cli-flow`, and `flow-concurrency`, and `e2e-native-editing` for `wire-pdn`
   and `macro-ipc`); PRs targeting `release/v*` or labeled `run-full-e2e` run
   the full E2E matrix and AppImage build. On PRs, `cli-flow` ends at
-  `diff_sizing`; `rtl2gds` runs the full flow and checks Signoff Review and
+  `cts`; `rtl2gds` runs the full flow and checks Signoff Review and
   Export. `Build Linux AppImage` runs on relevant `push` / `workflow_dispatch`
   events and on PRs touching packaging, native, build, version, or CI surfaces
   (or targeting `release/v*` or labeled `build-cross-platform` / `run-full-e2e`).
