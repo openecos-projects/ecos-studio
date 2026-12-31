@@ -1,7 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import call, patch, sentinel
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -46,7 +46,7 @@ SKIPPED_MATRIX = {"name": "E2E (${{ matrix.design }})", "id": 9,
 def artifacts(*names):
     return {"artifacts": [
         {"id": index + 1, "name": name, "expired": False, "size_in_bytes": 10,
-         "digest": "sha256:example"}
+         "digest": f"sha256:{index + 1:064x}"}
         for index, name in enumerate(names)
     ]}
 
@@ -127,11 +127,38 @@ class ToolchainTests(unittest.TestCase):
     def test_artifact_validation(self):
         payload = artifacts("pdk")
         self.assertEqual(toolchain.artifact_records(payload, ("pdk",))["pdk"]["id"], 1)
-        for invalid in ({"artifacts": []}, {"artifacts": payload["artifacts"] * 2},
-                        {"artifacts": [dict(payload["artifacts"][0], expired=True)]},
-                        {"artifacts": [dict(payload["artifacts"][0], size_in_bytes=0)]}):
+        for invalid in ({"artifacts": []}, {"artifacts": payload["artifacts"] * 2}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 toolchain.artifact_records(invalid, ("pdk",))
+
+    @patch.object(toolchain, "api")
+    def test_invalid_artifact_fields_rejected_by_resolver_and_verifier(self, api):
+        invalid = {
+            "digest": (None, "", 1, SHA256, "sha256:" + "a" * 63, "sha256:" + "A" * 64,
+                       "sha256:" + "g" * 64, "sha256:" + SHA256 + "0"),
+            "id": (None, True, "1", 1.0, 0, -1),
+            "size_in_bytes": (None, True, "10", 10.0, 0, -1),
+            "expired": (None, True, 0, "false"),
+        }
+        manifest = dict(self.locked_manifest(), ecc_job_id=BUNDLE_JOB["id"])
+        run_jobs = [PUBLISHER_RUN, {"jobs": PUBLISHERS}]
+        for field, values in invalid.items():
+            for value in (*values, sentinel.missing):
+                with self.subTest(field=field, value=value):
+                    payload = artifacts(*toolchain.ECC_ARTIFACTS)
+                    artifact = payload["artifacts"][0]
+                    if value is sentinel.missing:
+                        del artifact[field]
+                    else:
+                        artifact[field] = value
+                    with self.assertRaisesRegex(ValueError, field):
+                        toolchain.artifact_records(payload, toolchain.ECC_ARTIFACTS)
+                    api.side_effect = [*run_jobs, LOGS, payload]
+                    with self.assertRaisesRegex(ValueError, field):
+                        toolchain.resolve(1, SHA, 0)
+                    api.side_effect = [*run_jobs, payload]
+                    with self.assertRaisesRegex(ValueError, field):
+                        toolchain.verify_lock(manifest, 1, SHA)
 
     @patch.object(toolchain, "api")
     def test_wrong_ecc_pin(self, api):
@@ -254,8 +281,47 @@ class ToolchainTests(unittest.TestCase):
                 self.assertEqual(toolchain.verify_lock(manifest, 1, SHA), manifest)
                 self.assertEqual(api.call_args_list[-2:], KEPLER_CALLS)
 
-    def assert_publisher_rejected(self, run, jobs):
+    @patch.object(toolchain, "api")
+    def test_successful_design_on_second_page(self, api):
+        design = dict(SKIPPED_MATRIX, name="E2E (gcd)", conclusion="success")
+        responses = [PUBLISHER_RUN, {"jobs": PUBLISHERS, "total_count": len(PUBLISHERS) + 1},
+                     {"jobs": [design]}]
+        path = "repos/openecos-projects/ecc/actions/runs/1/jobs?per_page=100"
+        api.side_effect = [*responses, LOGS, *metadata_responses()]
+        manifest = toolchain.resolve(1, SHA, 0)
+        self.assertEqual(manifest, self.locked_manifest())
+        self.assertEqual(api.call_args_list[1:3], [call(path), call(path + "&page=2")])
+        api.reset_mock()
+        api.side_effect = responses + metadata_responses()
+        self.assertEqual(toolchain.verify_lock(manifest, 1, SHA), manifest)
+        self.assertEqual(api.call_args_list[1:3], [call(path), call(path + "&page=2")])
+
+    @patch.object(toolchain, "api")
+    def test_invalid_job_counts_and_incomplete_pages(self, api):
+        for count in (True, "1", 1.0, 0, -1):
+            with self.subTest(count=count):
+                api.return_value = {"jobs": [BUNDLE_JOB], "total_count": count}
+                with self.assertRaisesRegex(ValueError, "Invalid ECC jobs total_count"):
+                    toolchain.fetch_run_jobs(1)
+        for pages in ([{"jobs": [BUNDLE_JOB] * 100}],
+                      [{"jobs": [BUNDLE_JOB], "total_count": 2}, {"jobs": []}],
+                      [{"jobs": [BUNDLE_JOB], "total_count": 2}, {"jobs": PUBLISHERS}]):
+            with self.subTest(pages=pages):
+                api.side_effect = pages
+                with self.assertRaisesRegex(ValueError, "Incomplete ECC jobs pagination"):
+                    toolchain.fetch_run_jobs(1)
+
+    def test_second_page_can_disqualify_publishers(self):
+        for job in (dict(SKIPPED_MATRIX, name="E2E (gcd)", conclusion="failure"),
+                    dict(BUNDLE_JOB, id=99)):
+            with self.subTest(job=job):
+                self.assert_publisher_rejected(PUBLISHER_RUN, PUBLISHERS, [job])
+
+    def assert_publisher_rejected(self, run, jobs, second_page=None):
         responses = [run, {"jobs": jobs}]
+        if second_page is not None:
+            responses[1]["total_count"] = len(jobs) + len(second_page)
+            responses.append({"jobs": second_page})
         with patch.object(toolchain, "api", side_effect=responses):
             with self.assertRaisesRegex(ValueError, "no successful packaged design job"):
                 toolchain.resolve(1, SHA, 0)

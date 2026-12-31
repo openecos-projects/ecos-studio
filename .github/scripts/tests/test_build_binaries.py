@@ -283,6 +283,14 @@ Description: Studio packaging fixture
         self.build_deb()
         self.verify()
 
+    def test_rejects_forbidden_appimage_files_outside_resources(self):
+        root = self.app_resources.parent
+        for entry in ("ecc-placeopt", "usr/lib/libOpenSTA.so"):
+            with self.subTest(entry=entry):
+                add_payload(root, entry, "file")
+                self.assertIn(f"ADR-05 (GPLv3): forbidden squashfs-root/{entry}", self.verify())
+                (root / entry).unlink()
+
     def test_rejects_forbidden_payload_in_every_nested_package(self):
         # Valid top-level packages must not mask a second, contaminated package
         # or a symlinked contaminated package.

@@ -66,6 +66,12 @@ chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 
 The AppImage uses the static FUSE 3 runtime and runs directly on modern distributions (including Ubuntu 24.04) without requiring FUSE 2 (`libfuse2`). In environments where FUSE is unavailable (such as unprivileged containers), see the Troubleshooting section below.
 
+**Q: Where does Resource Manager download components from?**
+
+Resource Manager uses `ecosup` to download components from CNB in China and
+GitHub Releases elsewhere. Both routes fall back to Cloudflare R2 at
+<https://release.openecos.com> using the existing mirror ID `cn-oss`.
+
 ## Usage
 
 See the [User Guide](user-guide.md) for detailed instructions on creating workspaces, running the RTL-to-GDS flow, and viewing results.

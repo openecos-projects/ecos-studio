@@ -64,6 +64,29 @@ def api(path, *, raw=False):
     return result.stdout if raw else json.loads(result.stdout)
 
 
+def fetch_run_jobs(run_id):
+    path = f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100"
+    page_payload = api(path)
+    jobs = list(page_payload["jobs"])
+    total_count = page_payload.get("total_count")
+    if total_count is None:
+        if len(jobs) >= 100:
+            raise ValueError("Incomplete ECC jobs pagination")
+        return jobs
+    if type(total_count) is not int or total_count < len(jobs):
+        raise ValueError("Invalid ECC jobs total_count")
+    page = 1
+    while len(jobs) < total_count:
+        page += 1
+        next_jobs = api(f"{path}&page={page}")["jobs"]
+        if not next_jobs:
+            raise ValueError("Incomplete ECC jobs pagination")
+        jobs.extend(next_jobs)
+    if len(jobs) != total_count:
+        raise ValueError("Incomplete ECC jobs pagination")
+    return jobs
+
+
 def unique_match(pattern, logs, label):
     values = set(re.findall(pattern, logs, re.MULTILINE))
     if len(values) != 1:
@@ -93,14 +116,20 @@ def parse_toolchain(logs):
 def artifact_records(payload, names):
     records = {}
     for name in names:
-        matches = [item for item in payload["artifacts"] if item["name"] == name]
+        matches = [item for item in payload["artifacts"] if item.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"Expected one artifact named {name}")
         artifact = matches[0]
-        if artifact["expired"] or artifact["size_in_bytes"] <= 0:
-            raise ValueError(f"Artifact {name} is expired or empty")
+        if artifact.get("expired") is not False:
+            raise ValueError(f"Artifact {name} must have expired=false")
+        for key in ("id", "size_in_bytes"):
+            if type(artifact.get(key)) is not int or artifact[key] <= 0:
+                raise ValueError(f"Invalid ECC artifact {key} for {name}")
+        digest = artifact.get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid ECC artifact digest for {name}")
         records[name] = {
-            key: artifact.get(key) for key in ("id", "name", "digest", "size_in_bytes")
+            key: artifact[key] for key in ("id", "name", "digest", "size_in_bytes")
         }
     return records
 
@@ -133,7 +162,7 @@ def resolve(run_id, sha, timeout):
         run = api(run_path)
         if run["head_sha"] != sha:
             raise ValueError("ECC runtime run does not match the pinned ECC commit")
-        jobs = api(f"{run_path}/jobs?per_page=100")["jobs"]
+        jobs = fetch_run_jobs(run_id)
         designs = [job for job in jobs if is_packaged_design_job(job["name"])]
         successful = [job for job in designs if job["conclusion"] == "success"]
         if successful:
@@ -176,7 +205,7 @@ def verify_lock(manifest, run_id, sha):
     run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
     if run["head_sha"] != sha:
         raise ValueError("ECC runtime run does not match the pinned ECC commit")
-    jobs = api(f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+    jobs = fetch_run_jobs(run_id)
     if not any(job["id"] == manifest["ecc_job_id"] and job["conclusion"] == "success"
                and is_packaged_design_job(job["name"]) for job in jobs):
         publisher = runtime_publisher_job(run, jobs)

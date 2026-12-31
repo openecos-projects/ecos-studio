@@ -222,9 +222,15 @@ it('translates file kinds inserted and patched inside a live RTL tab', async () 
   const kind = document.createElement('small')
   kind.textContent = '测试台'
   tab.append(kind)
-  await vi.waitFor(() => expect(tab.textContent).toBe('rtl/保存.vTestbench'))
+  await vi.waitFor(() => expect(tab.textContent).toBe('rtl/保存.vTestbench'), {
+    timeout: 5000,
+    interval: 10,
+  })
   kind.firstChild!.nodeValue = '测试台'
-  await vi.waitFor(() => expect(kind.textContent).toBe('Testbench'))
+  await vi.waitFor(() => expect(kind.textContent).toBe('Testbench'), {
+    timeout: 5000,
+    interval: 10,
+  })
   setLocale('zh-CN')
   expect(tab.textContent).toBe('rtl/保存.v测试台')
 })

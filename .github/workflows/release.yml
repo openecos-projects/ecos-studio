@@ -136,7 +136,7 @@ jobs:
                   binaries=squashfs-root/resources/binaries
                   test -f "$binaries/ecosup"
                   test -x "$binaries/ecosup"
-                  forbidden="$(find squashfs-root/resources -mindepth 1 \
+                  forbidden="$(find squashfs-root -mindepth 1 \
                     \( -iname '*placeopt*' -o -iname '*opensta*' \) -print -quit)"
                   if [[ -n "$forbidden" ]]; then
                     echo "ADR-05 (GPLv3): forbidden $forbidden in $package" >&2
