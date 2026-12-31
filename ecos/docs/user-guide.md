@@ -91,12 +91,12 @@ Chip Viewer, and working with the experimental frontend
 **Linux Alpha packages**
 
 For Debian or Ubuntu, download the amd64 `.deb` from
-[v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+[v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 After installation, open ECOS Studio from the desktop menu.
@@ -104,14 +104,14 @@ After installation, open ECOS Studio from the desktop menu.
 **Portable AppImage**
 
 Download the [AppImage](https://en.wikipedia.org/wiki/AppImage) from
-[v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+[v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 Use a Linux x86_64 desktop with glibc 2.34 or newer and X11 or Wayland.
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
 The dashboard and workbench screenshots below show the Studio redesign.

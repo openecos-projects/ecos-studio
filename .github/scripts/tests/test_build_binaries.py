@@ -213,7 +213,7 @@ class LinuxReleaseTests(unittest.TestCase):
         build.symlink_to("release")
         nested = build / "subdir"
         nested.mkdir()
-        self.app = nested / "ECOS-Studio_0.2.0-alpha.1.AppImage"
+        self.app = nested / "ECOS-Studio_0.2.0-alpha.2.AppImage"
         self.app.write_text("""#!/bin/sh
 set -eu
 [ "$1" != --appimage-version ] || exit 0
@@ -222,7 +222,7 @@ pwd > "$TMPDIR/extracted"
 cp -a "$0.resources" squashfs-root
 """)
         self.app.chmod(0o755)
-        self.deb = nested / "ECOS-Studio_0.2.0-alpha.1.deb"
+        self.deb = nested / "ECOS-Studio_0.2.0-alpha.2.deb"
         self.deb_root = self.root / "deb"
         control = self.deb_root / "DEBIAN/control"
         control.parent.mkdir(parents=True)
@@ -260,8 +260,8 @@ Description: Studio packaging fixture
     def test_both_nested_packages_and_executable_ecosup_required(self):
         self.verify(valid=True)
         for rel in (
-            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.1.AppImage",
-            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.1.deb",
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.2.AppImage",
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.2.deb",
         ):
             self.assertTrue((self.root / rel).is_file())
             self.assertFalse((self.root / rel).is_symlink())

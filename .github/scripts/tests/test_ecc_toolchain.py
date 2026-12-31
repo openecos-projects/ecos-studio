@@ -29,6 +29,18 @@ LOGS = f"""2026-11-09T09:28:16.2032090Z e2e_designs_git_commit={DESIGNS_SHA}
 """
 VERSIONS_JOB = {"name": "List dependency versions", "id": 7,
                 "status": "completed", "conclusion": "success"}
+PUBLISHER_RUN = {"head_sha": SHA, "event": "push", "head_branch": "main",
+                 "status": "completed"}
+BUNDLE_JOB = dict(VERSIONS_JOB, name="Build PyInstaller Bundle", id=12)
+PUBLISHERS = [
+    dict(VERSIONS_JOB, name="Check Version Consistency", id=11),
+    VERSIONS_JOB,
+    BUNDLE_JOB,
+    dict(VERSIONS_JOB, name="Fetch PDK", id=13),
+    dict(VERSIONS_JOB, name="Fetch PlaceOpt", id=14),
+]
+SKIPPED_MATRIX = {"name": "E2E (${{ matrix.design }})", "id": 9,
+                  "status": "completed", "conclusion": "skipped"}
 
 
 def artifacts(*names):
@@ -39,12 +51,18 @@ def artifacts(*names):
     ]}
 
 
+def metadata_responses():
+    return [
+        artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
+        {"sha": KEPLER_SHA}, {"assets": [ASSET]},
+    ]
+
+
 def lock_responses():
     return [
         {"head_sha": SHA},
         {"jobs": [{"id": 9, "name": "E2E (gcd)", "conclusion": "success"}]},
-        artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
-        {"sha": KEPLER_SHA}, {"assets": [ASSET]},
+        *metadata_responses(),
     ]
 
 
@@ -124,7 +142,7 @@ class ToolchainTests(unittest.TestCase):
 
     @patch.object(toolchain, "api")
     def test_no_successful_design(self, api):
-        api.side_effect = [{"head_sha": SHA}, {"jobs": [
+        api.side_effect = [{"head_sha": SHA, "status": "completed"}, {"jobs": [
             {"name": "E2E (gcd)", "status": "completed", "conclusion": "failure"}
         ]}]
         with self.assertRaisesRegex(ValueError, "no successful"):
@@ -142,7 +160,8 @@ class ToolchainTests(unittest.TestCase):
     @patch.object(toolchain, "api")
     def test_waits_for_design_matrix_to_start(self, api, sleep):
         api.side_effect = [
-            {"head_sha": SHA}, {"jobs": []}, {"status": "in_progress"},
+            {"head_sha": SHA, "status": "in_progress"}, {"jobs": []},
+            {"head_sha": SHA, "status": "in_progress"},
             {"jobs": [{"name": "E2E (gcd)", "id": 9,
                        "status": "completed", "conclusion": "success"}, VERSIONS_JOB]},
             LOGS, artifacts("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt"),
@@ -154,7 +173,7 @@ class ToolchainTests(unittest.TestCase):
     @patch.object(toolchain, "api")
     def test_completed_run_without_design_jobs_is_rejected(self, api):
         api.side_effect = [
-            {"head_sha": SHA}, {"jobs": []}, {"status": "completed"},
+            {"head_sha": SHA, "status": "completed"}, {"jobs": []},
         ]
         with self.assertRaisesRegex(ValueError, "no successful"):
             toolchain.resolve(1, SHA, 60)
@@ -178,7 +197,8 @@ class ToolchainTests(unittest.TestCase):
         pending = {"name": "E2E (gcd)", "id": 9,
                    "status": "in_progress", "conclusion": None}
         api.side_effect = [
-            {"head_sha": SHA}, {"jobs": [pending]},
+            {"head_sha": SHA, "status": "in_progress"}, {"jobs": [pending]},
+            {"head_sha": SHA, "status": "in_progress"},
             {"jobs": [dict(pending, status="completed", conclusion="success"),
                       dict(pending, name="E2E (other)", conclusion="failure"),
                       VERSIONS_JOB]},
@@ -219,6 +239,93 @@ class ToolchainTests(unittest.TestCase):
         self.assertEqual(toolchain.verify_lock(manifest, 1, SHA), manifest)
         self.assertEqual(api.call_args_list[-2:], KEPLER_CALLS)
         self.assertTrue(all(not call.args[0].endswith("/logs") for call in api.call_args_list))
+
+    @patch.object(toolchain, "api")
+    def test_main_push_provenance_prefers_successful_design(self, api):
+        design = dict(SKIPPED_MATRIX, name="E2E (gcd)", conclusion="success")
+        for designs, expected in (([SKIPPED_MATRIX], BUNDLE_JOB), ([], BUNDLE_JOB),
+                                  ([design], design)):
+            with self.subTest(designs=designs):
+                run_jobs = [PUBLISHER_RUN, {"jobs": PUBLISHERS + designs}]
+                api.side_effect = [*run_jobs, LOGS, *metadata_responses()]
+                manifest = toolchain.resolve(1, SHA, 0)
+                self.assertEqual(manifest, dict(self.locked_manifest(), ecc_job_id=expected["id"]))
+                api.side_effect = run_jobs + metadata_responses()
+                self.assertEqual(toolchain.verify_lock(manifest, 1, SHA), manifest)
+                self.assertEqual(api.call_args_list[-2:], KEPLER_CALLS)
+
+    def assert_publisher_rejected(self, run, jobs):
+        responses = [run, {"jobs": jobs}]
+        with patch.object(toolchain, "api", side_effect=responses):
+            with self.assertRaisesRegex(ValueError, "no successful packaged design job"):
+                toolchain.resolve(1, SHA, 0)
+        manifest = dict(self.locked_manifest(), ecc_job_id=BUNDLE_JOB["id"])
+        with patch.object(toolchain, "api", side_effect=responses):
+            with self.assertRaisesRegex(ValueError, "Locked ECC design validation job"):
+                toolchain.verify_lock(manifest, 1, SHA)
+
+    def test_publisher_requires_main_push(self):
+        for run in (dict(PUBLISHER_RUN, event="schedule"),
+                    dict(PUBLISHER_RUN, event="workflow_dispatch"),
+                    dict(PUBLISHER_RUN, head_branch="release/v0.2.0")):
+            with self.subTest(run=run):
+                self.assert_publisher_rejected(run, PUBLISHERS + [SKIPPED_MATRIX])
+
+    def test_publisher_cannot_override_unsuccessful_design(self):
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                design = dict(SKIPPED_MATRIX, name="E2E (gcd)", id=10, conclusion=conclusion)
+                self.assert_publisher_rejected(PUBLISHER_RUN, PUBLISHERS + [SKIPPED_MATRIX, design])
+
+    def test_publisher_requires_all_jobs_and_unique_bundle(self):
+        for job in PUBLISHERS:
+            others = [other for other in PUBLISHERS if other != job] + [SKIPPED_MATRIX]
+            for replacement in ([], [dict(job, conclusion="failure")]):
+                with self.subTest(job=job["name"], replacement=replacement):
+                    self.assert_publisher_rejected(PUBLISHER_RUN, others + replacement)
+        self.assert_publisher_rejected(PUBLISHER_RUN, PUBLISHERS + [dict(BUNDLE_JOB, id=99)])
+
+    @patch.object(toolchain, "api")
+    def test_publisher_lock_must_identify_bundle_job(self, api):
+        api.side_effect = [PUBLISHER_RUN, {"jobs": PUBLISHERS + [SKIPPED_MATRIX]}]
+        manifest = dict(self.locked_manifest(), ecc_job_id=VERSIONS_JOB["id"])
+        with self.assertRaisesRegex(ValueError, "Locked ECC design validation job"):
+            toolchain.verify_lock(manifest, 1, SHA)
+
+    @patch.object(toolchain.time, "sleep")
+    @patch.object(toolchain, "api")
+    def test_publisher_waits_for_run_completion(self, api, sleep):
+        pending = dict(PUBLISHER_RUN, status="in_progress")
+        jobs = {"jobs": PUBLISHERS + [SKIPPED_MATRIX]}
+        api.side_effect = [pending, jobs, PUBLISHER_RUN, jobs, LOGS, *metadata_responses()]
+        manifest = toolchain.resolve(1, SHA, 60)
+        sleep.assert_called_once()
+        self.assertEqual(manifest["ecc_job_id"], BUNDLE_JOB["id"])
+        api.side_effect = [pending, jobs]
+        with self.assertRaisesRegex(ValueError, "Locked ECC design validation job"):
+            toolchain.verify_lock(manifest, 1, SHA)
+
+    @patch.object(toolchain, "api")
+    def test_pending_design_blocks_publisher(self, api):
+        pending = dict(SKIPPED_MATRIX, name="E2E (gcd)", status="in_progress", conclusion=None)
+        responses = [PUBLISHER_RUN, {"jobs": PUBLISHERS + [pending]}]
+        api.side_effect = responses
+        with self.assertRaisesRegex(ValueError, "Timed out"):
+            toolchain.resolve(1, SHA, 0)
+        api.side_effect = responses
+        manifest = dict(self.locked_manifest(), ecc_job_id=BUNDLE_JOB["id"])
+        with self.assertRaisesRegex(ValueError, "Locked ECC design validation job"):
+            toolchain.verify_lock(manifest, 1, SHA)
+
+    @patch.object(toolchain, "api")
+    def test_publisher_lock_still_checks_artifacts_and_kepler(self, api):
+        for field, error in (("artifacts", "artifact metadata"), ("kepler_asset", "asset metadata")):
+            with self.subTest(field=field):
+                manifest = dict(self.locked_manifest(), ecc_job_id=BUNDLE_JOB["id"])
+                manifest[field] = {}
+                api.side_effect = [PUBLISHER_RUN, {"jobs": PUBLISHERS}, *metadata_responses()]
+                with self.assertRaisesRegex(ValueError, error):
+                    toolchain.verify_lock(manifest, 1, SHA)
 
     @patch.object(toolchain, "api")
     def test_outdated_lock_is_rejected_before_network_access(self, api):

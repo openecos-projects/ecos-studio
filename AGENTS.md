@@ -61,8 +61,9 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   PR title or description edits only run PR Metadata and do not replace or
   cancel product CI results. GUI integration tests exercise the pinned
   `ecos-agent/` submodule. Its Python test suite runs upstream.
-- Resolve third-party E2E inputs from a successful packaged-design job in the
-  pinned ECC CI run. Keep PDK and `ecc-placeopt` artifacts in that same run, and reuse
+- Prefer a successful packaged-design job in the pinned ECC CI run for E2E
+  provenance. When a completed push to `main` skips E2E, use the verified
+  runtime publishers. Keep PDK and `ecc-placeopt` artifacts in that same run, and reuse
   its OSS CAD Suite release and Kepler release archive. The original ECC
   design-suite commit remains recorded as provenance.
   Preserve the uploaded `ecc-toolchain-provenance` manifest when diagnosing

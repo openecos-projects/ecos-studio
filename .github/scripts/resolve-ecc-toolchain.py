@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover the toolchain actually used by a successful pinned ECC design job."""
+"""Recover toolchain provenance from a pinned ECC CI run."""
 
 import argparse
 import json
@@ -13,6 +13,14 @@ import time
 ECC_REPO = "openecos-projects/ecc"
 KEPLER_REPO = "openecos-projects/kepler-formal"
 ECC_ARTIFACTS = ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt")
+BUNDLE_PUBLISHER_JOB = "Build PyInstaller Bundle"
+REQUIRED_PUBLISHER_JOBS = (
+    "Check Version Consistency",
+    "List dependency versions",
+    BUNDLE_PUBLISHER_JOB,
+    "Fetch PDK",
+    "Fetch PlaceOpt",
+)
 
 # ECC dependency-version log key -> lock/GITHUB_OUTPUT field and format.
 TOOLCHAIN_OUTPUTS = {
@@ -27,6 +35,25 @@ TOOLCHAIN_OUTPUTS = {
 
 def is_packaged_design_job(name):
     return bool(re.fullmatch(r"E2E \(.+\)", name))
+
+
+def runtime_publisher_job(run, jobs):
+    """Only completed pushes to main may establish provenance without E2E."""
+    if (run.get("event") != "push" or run.get("head_branch") != "main"
+            or run.get("status") != "completed"):
+        return None
+    publishers = {}
+    for job in jobs:
+        name = job["name"]
+        if is_packaged_design_job(name) and job["conclusion"] != "skipped":
+            return None
+        if name in REQUIRED_PUBLISHER_JOBS:
+            if name in publishers or job["conclusion"] != "success":
+                return None
+            publishers[name] = job
+    if len(publishers) != len(REQUIRED_PUBLISHER_JOBS):
+        return None
+    return publishers[BUNDLE_PUBLISHER_JOB]
 
 
 def api(path, *, raw=False):
@@ -100,23 +127,25 @@ def verify_kepler_release(release, expected_sha, archive, expected_sha256):
 
 
 def resolve(run_id, sha, timeout):
-    run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
-    if run["head_sha"] != sha:
-        raise ValueError("ECC runtime run does not match the pinned ECC commit")
+    run_path = f"repos/{ECC_REPO}/actions/runs/{run_id}"
     deadline = time.monotonic() + timeout
     while True:
-        jobs = api(f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+        run = api(run_path)
+        if run["head_sha"] != sha:
+            raise ValueError("ECC runtime run does not match the pinned ECC commit")
+        jobs = api(f"{run_path}/jobs?per_page=100")["jobs"]
         designs = [job for job in jobs if is_packaged_design_job(job["name"])]
         successful = [job for job in designs if job["conclusion"] == "success"]
         if successful:
             job = successful[0]
             break
-        if designs and all(job["status"] == "completed" for job in designs):
-            raise ValueError("ECC run has no successful packaged design job to establish tool provenance")
-        if not designs:
-            run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
-            if run["status"] == "completed":
+        if run.get("status") == "completed" and all(
+            job["status"] == "completed" for job in designs
+        ):
+            job = runtime_publisher_job(run, jobs)
+            if job is None:
                 raise ValueError("ECC run has no successful packaged design job to establish tool provenance")
+            break
         if time.monotonic() >= deadline:
             raise ValueError("Timed out waiting for a successful ECC packaged design job")
         print("Waiting for ECC design validation to establish tool provenance", flush=True)
@@ -150,7 +179,9 @@ def verify_lock(manifest, run_id, sha):
     jobs = api(f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
     if not any(job["id"] == manifest["ecc_job_id"] and job["conclusion"] == "success"
                and is_packaged_design_job(job["name"]) for job in jobs):
-        raise ValueError("Locked ECC design validation job is no longer successful")
+        publisher = runtime_publisher_job(run, jobs)
+        if publisher is None or publisher["id"] != manifest["ecc_job_id"]:
+            raise ValueError("Locked ECC design validation job is no longer successful")
     actual = artifact_records(
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
         ECC_ARTIFACTS,

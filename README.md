@@ -38,15 +38,15 @@ Studio and ECC use the mainline ICS55 v2 (9T) data and standard cells.
 ## Download ECOS Studio Alpha
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
 To download and install the Debian package, run:
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
@@ -67,12 +67,12 @@ See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 ```shell
 # Download and run ECOS Studio on Linux x86_64
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
-**Note:** The AppImage uses the static FUSE 3 runtime and runs on modern distributions such as Ubuntu 24.04 without installing `libfuse2`. In environments where FUSE is unavailable (such as unprivileged containers), bypass FUSE by running `./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage --appimage-extract-and-run`.
+**Note:** The AppImage uses the static FUSE 3 runtime and runs on modern distributions such as Ubuntu 24.04 without installing `libfuse2`. In environments where FUSE is unavailable (such as unprivileged containers), bypass FUSE by running `./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage --appimage-extract-and-run`.
 
 ## Quick Start (For Developers)
 

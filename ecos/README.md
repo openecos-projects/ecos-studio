@@ -23,15 +23,15 @@ warnings. Execution status and signoff readiness are explained in the
 ## Download ECOS Studio Alpha
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
 To download and install the Debian package, run:
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
@@ -52,9 +52,9 @@ Download and run the AppImage on a Linux x86_64 desktop with X11 or Wayland
 and glibc 2.34 or newer.
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
 See the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
