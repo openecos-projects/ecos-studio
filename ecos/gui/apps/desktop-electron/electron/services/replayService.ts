@@ -78,24 +78,22 @@ async function publish(path: string, data: unknown): Promise<void> {
   }
 }
 
-export async function replaySettings(workspace: string): Promise<{ enabled: boolean }> {
-  const root = await realpath(workspace)
+async function legacyReplayEnabled(root: string, home: string): Promise<boolean> {
   try {
-    const home = await inside(root, join(root, 'home'))
-    const path = join(home, 'params.toml')
-    const params = record(
-      parse(await readReplayDocument(await inside(root, path))),
-    ).params
-    // Mirror ecc/chipcompiler/replay/settings.py: missing replay config means enabled.
-    if (params === undefined) return { enabled: true }
-    const settings = record(params).replay
-    if (settings === undefined) return { enabled: true }
-    const enabled = record(settings).enabled
-    if (enabled === undefined) return { enabled: true }
+    const path = await inside(root, join(home, 'params.toml'))
+    const params = record(parse(await readReplayDocument(path)).params ?? {})
+    const snapshot = record(params.geometry ?? {}).snapshot
+    if (snapshot !== undefined && typeof snapshot !== 'boolean')
+      throw new Error('Invalid geometry.snapshot setting')
+    if (snapshot === false) return false
+    // Mirror pre-projection ecc/chipcompiler/replay/settings.py: missing replay config means enabled.
+    if (params.replay === undefined) return true
+    const enabled = record(params.replay).enabled
+    if (enabled === undefined) return true
     if (typeof enabled !== 'boolean') throw new Error('Invalid Replay setting')
-    return { enabled }
+    return enabled
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { enabled: true }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
   }
 }
@@ -121,16 +119,44 @@ async function readStepStateNoFollow(
   }
 }
 
-export async function buildReplayCatalog(workspace: string): Promise<string> {
-  if (!(await replaySettings(workspace)).enabled)
-    throw new Error('Replay capture is not enabled for this Workspace')
+async function enabledReplayWorkspace(
+  workspace: string,
+  { reconcileFlow = false }: { reconcileFlow?: boolean } = {},
+) {
   const root = await realpath(workspace)
-  const home = await inside(root, join(root, 'home'))
-  const rawFlow = await readReplayDocument(await inside(root, join(home, 'flow.json')))
-  const reconciled = await reconcileFlowDocumentText(rawFlow, (dir) =>
-    readStepStateNoFollow(root, dir),
-  )
-  const flow = record(reconciled ?? JSON.parse(rawFlow))
+  try {
+    const home = await inside(root, join(root, 'home'))
+    let flow: Record<string, unknown> = {}
+    try {
+      const rawFlow = await readReplayDocument(await inside(root, join(home, 'flow.json')))
+      const parsed = reconcileFlow
+        ? await reconcileFlowDocumentText(rawFlow, (dir) =>
+            readStepStateNoFollow(root, dir),
+          )
+        : null
+      flow = record(parsed ?? JSON.parse(rawFlow))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    const options = flow.options as { replay?: { enabled?: unknown } } | undefined
+    const projected = options?.replay?.enabled
+    const enabled =
+      typeof projected === 'boolean' ? projected : await legacyReplayEnabled(root, home)
+    return enabled ? { root, home, flow } : null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { root, home: join(root, 'home'), flow: {} }
+    throw error
+  }
+}
+
+export async function replaySettings(workspace: string): Promise<{ enabled: boolean }> {
+  return { enabled: (await enabledReplayWorkspace(workspace)) !== null }
+}
+
+export async function buildReplayCatalog(workspace: string): Promise<string> {
+  const context = await enabledReplayWorkspace(workspace, { reconcileFlow: true })
+  if (!context) throw new Error('Replay capture is not enabled for this Workspace')
+  const { root, home, flow } = context
   if (!Array.isArray(flow.steps) || !flow.steps.length)
     throw new Error('Workspace has no flow steps')
   const steps = await Promise.all(flow.steps.map((raw) => inspectStep(root, raw)))

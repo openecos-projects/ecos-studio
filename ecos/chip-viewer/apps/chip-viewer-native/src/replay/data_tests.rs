@@ -328,7 +328,8 @@ fn sampled_checkpoints_translations_and_removals_use_one_recording_predicate() {
         json!({"sequence":0,"checkpoint":true,"base_revision":-1,"upsert":objects,"remove":[]}),
     );
     let mut record = fixture.open();
-    record.policy = LargeFramePolicy::for_shared_shapes(1_000_000);
+    let policy = LargeFramePolicy::for_shared_shapes(1_000_000);
+    record.policy.set(policy).unwrap();
     record.seek_frame(0).unwrap();
     let initial = record.scene.clone();
     let summary = record.sampling_summary();
@@ -344,7 +345,7 @@ fn sampled_checkpoints_translations_and_removals_use_one_recording_predicate() {
         let kind = obj["kind"].as_str().unwrap();
         assert_eq!(
             initial.objects.contains_key(key),
-            record.policy.keep_key(kind, key)
+            policy.keep_key(kind, key)
         );
         if !key.starts_with("g:") {
             assert!(initial.objects.contains_key(key));

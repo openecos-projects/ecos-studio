@@ -29,4 +29,9 @@ it('passes the Replay toggle using the ECC catalog key and preserves the selecte
   expect(() => backendWorkspaceOptions(config, config.directory)).toThrow(
     'does not support Replay',
   )
+
+  config.parameters.geometry_snapshot = false
+  const legacy = backendWorkspaceOptions(config, config.directory)
+  expect(legacy.workspaceSpec.parameters).toHaveProperty('geometry.snapshot', false)
+  expect(legacy.workspaceSpec.parameters).not.toHaveProperty('replay.enabled')
 })

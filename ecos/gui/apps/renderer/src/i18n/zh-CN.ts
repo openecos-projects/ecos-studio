@@ -1157,6 +1157,7 @@ export default {
   clockTreeRequiresSnapshot: '开启「保存几何快照」后，时钟树可视化才会生效。',
   captureReplay: '捕获回放数据',
   replayDescription: '— 运行结束后查看版图变化',
+  replayRequiresSnapshot: '开启「保存几何快照」后，才能捕获回放数据。',
   noFlowDefinition: 'ECC 运行时未提供流程定义。请检查运行时日志后重新打开向导。',
   startStep: '起始步骤',
   endStep: '结束步骤',

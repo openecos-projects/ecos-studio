@@ -118,8 +118,8 @@ impl LargeFramePolicy {
         }
     }
 
-    pub fn with_shared_shapes(self, count: usize) -> Self {
-        match (self, Self::for_shared_shapes(count)) {
+    pub fn merge(self, other: Self) -> Self {
+        match (self, other) {
             (Self::Exact, policy) | (policy, Self::Exact) => policy,
             (Self::Sampled(frame), Self::Sampled(shared)) => Self::Sampled(SampleConfig {
                 skip_track_grid: frame.skip_track_grid || shared.skip_track_grid,

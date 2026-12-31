@@ -26,16 +26,23 @@ impl Metadata {
         let mut layers = BTreeMap::new();
         let mut units = None;
         let mut die = None;
+        let mut snapshot_metadata = false;
+        let mut names = std::collections::BTreeSet::new();
         if let Some(file) = record.final_geometry_path()? {
             let manifest = chipgeom_reader::read_manifest(&file)?;
             units = manifest.dbu_per_micron;
-            if record.manifest.geometry_detail.as_deref() == Some("shared_geometry") {
-                die = if let Some(object) = record.scene.objects.get("die") {
-                    Some(object.bbox)
-                } else {
-                    chipgeom_reader::read_die_bounds(&manifest)?
-                        .map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from))
-                };
+            snapshot_metadata = record.manifest.geometry_detail.as_deref()
+                == Some("shared_geometry")
+                || record
+                    .manifest
+                    .frames
+                    .iter()
+                    .any(|frame| frame.geometry_ref.is_some());
+            if snapshot_metadata {
+                // Read only the verified snapshot tables; the current scene may
+                // still be an input or intermediate placement with another die.
+                die = chipgeom_reader::read_die_bounds(&manifest)?
+                    .map(|b| [b.lx, b.ly, b.hx, b.hy].map(i64::from));
             }
             if let Some(layer_path) = manifest.layers {
                 let verified = crate::replay::data::within(file.parent().unwrap(), &layer_path)?;
@@ -50,12 +57,16 @@ impl Metadata {
                     );
                 }
             }
+            if snapshot_metadata && layers.is_empty() {
+                // Older snapshots without a layer catalog use numeric layer IDs.
+                let db = chip_view_db::ChipViewDb::open(file)?;
+                names.extend(db.layer_summaries().iter().map(|l| l.layer_id.to_string()));
+            }
         }
         // For legacy captures collect the complete layer vocabulary, not the
         // layers visible in one frame. Heights must not jump as routing appears.
         let legacy = layers.is_empty();
-        let mut names = std::collections::BTreeSet::new();
-        if legacy || die.is_none() {
+        if !snapshot_metadata && (legacy || die.is_none()) {
             for i in 0..record.manifest.frames.len() {
                 ensure!(alive(), "Seek superseded");
                 let delta = record.delta(i)?;

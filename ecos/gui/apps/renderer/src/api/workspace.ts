@@ -104,7 +104,11 @@ export function backendWorkspaceOptions(
   }
   const clockTreeSpecKey = parameterDisplayIndex?.clock_tree?.trim() ?? ''
   const replaySpecKey = parameterDisplayIndex?.replay_enabled?.trim() ?? ''
-  if (parameters.replay_enabled === true && !replaySpecKey) {
+  if (
+    parameters.replay_enabled === true &&
+    parameters.geometry_snapshot !== false &&
+    !replaySpecKey
+  ) {
     throw new Error(
       'The installed ECC runtime does not support Replay capture. Update ECC first.',
     )

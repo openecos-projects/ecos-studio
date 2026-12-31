@@ -70,7 +70,7 @@ fn decode_with_limit(
         "Replay input must be a regular file"
     );
     let input: Box<dyn Read> = match encoding {
-        "json" | "json+base" | "bin" | "bin+base" => Box::new(file),
+        "json" | "json+base" | "json+geometry_ref" | "bin" | "bin+base" => Box::new(file),
         "gzip+bin" | "gzip+bin+base" | "gzip+json" | "gzip+json+base" => Box::new(
             flate2::bufread::MultiGzDecoder::new(BufReader::with_capacity(BUFFER, file)),
         ),
@@ -92,6 +92,12 @@ fn decode_with_limit(
         return Ok((delta, summary));
     }
     let mut de = serde_json::Deserializer::from_reader(reader);
+    // Never let sampling hide illegal upserts or removals in a reference envelope.
+    let policy = if encoding == "json+geometry_ref" {
+        &LargeFramePolicy::Exact
+    } else {
+        policy
+    };
     let result = DeltaSeed(policy).deserialize(&mut de)?;
     de.end()?;
     Ok(result)
@@ -215,6 +221,7 @@ impl<'de> Visitor<'de> for DeltaSeed<'_> {
         let mut base_revision = None;
         let mut checkpoint = None;
         let mut base_checkpoint = None;
+        let mut replace_scope = None;
         let mut upsert = None;
         let mut remove = None;
         let mut translate = None;
@@ -242,6 +249,7 @@ impl<'de> Visitor<'de> for DeltaSeed<'_> {
                 "base_revision" => read_field!(base_revision, map.next_value()),
                 "checkpoint" => read_field!(checkpoint, map.next_value()),
                 "base_checkpoint" => read_field!(base_checkpoint, map.next_value()),
+                "replace_scope" => read_field!(replace_scope, map.next_value()),
                 "upsert" => read_field!(upsert, map.next_value_seed(UpsertSeed(self.0))),
                 "remove" => read_field!(remove, map.next_value_seed(RemoveSeed(self.0))),
                 "translate" => read_field!(translate, map.next_value()),
@@ -267,6 +275,7 @@ impl<'de> Visitor<'de> for DeltaSeed<'_> {
                     .ok_or_else(|| de::Error::missing_field("base_revision"))?,
                 checkpoint: checkpoint.ok_or_else(|| de::Error::missing_field("checkpoint"))?,
                 base_checkpoint: base_checkpoint.unwrap_or_default(),
+                replace_scope: replace_scope.unwrap_or_default(),
                 upsert,
                 remove: remove.ok_or_else(|| de::Error::missing_field("remove"))?,
                 translate: translate.unwrap_or_default(),

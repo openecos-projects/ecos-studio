@@ -1,12 +1,16 @@
 #[path = "geometry.rs"]
 mod geometry;
-use super::large_frame::{LargeFramePolicy, SamplingSummary};
+use super::{
+    large_frame::{LargeFramePolicy, SamplingSummary},
+    shared_scene::Objects,
+};
 use anyhow::{ensure, Context, Result};
 use chipgeom_format::replay::{
     Delta, Manifest, Scene, SharedGeometry, SCHEMA, SCHEMA_V2, SCHEMA_V3,
 };
 pub(super) use geometry::CatalogGeometry;
 use serde::Deserialize;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
@@ -69,34 +73,39 @@ struct GeometryVerification {
 }
 
 #[must_use]
-pub(super) struct GeometryVerificationGuard<'a>(&'a std::cell::RefCell<GeometryVerification>);
+pub(super) struct GeometryVerificationGuard<'a>([&'a RefCell<GeometryVerification>; 2]);
 
 impl Drop for GeometryVerificationGuard<'_> {
     fn drop(&mut self) {
-        let mut cache = self.0.borrow_mut();
-        cache.scopes -= 1;
-        cache.manifest = None;
+        for cache in self.0 {
+            let mut cache = cache.borrow_mut();
+            cache.scopes -= 1;
+            cache.manifest = None;
+        }
     }
 }
 
 pub struct Recording {
-    policy: LargeFramePolicy,
-    frame_sampling: std::cell::RefCell<std::collections::HashMap<usize, SamplingSummary>>,
-    shared_sampling: std::cell::Cell<SamplingSummary>,
+    policy: OnceCell<LargeFramePolicy>,
+    frame_sampling: RefCell<std::collections::HashMap<usize, SamplingSummary>>,
+    shared_sampling: Cell<SamplingSummary>,
+    input_sampling: Cell<SamplingSummary>,
     scene_sampling: SamplingSummary,
     pub manifest: Manifest,
     workspace: PathBuf,
     root: PathBuf,
     pointer: PathBuf,
-    validated_pointer: std::cell::Cell<Option<(std::time::SystemTime, u64)>>,
+    validated_pointer: Cell<Option<(std::time::SystemTime, u64)>>,
     pub scene: Scene,
     pub metadata3d: Option<std::sync::Arc<crate::replay::scene3d::Metadata>>,
-    cache: std::cell::RefCell<crate::replay::cache::DeltaCache>,
-    verified_geometry: std::cell::RefCell<GeometryVerification>,
-    macro_io: std::cell::RefCell<Option<std::sync::Arc<super::macro_io::MacroIoCatalog>>>,
-    clock_instances: std::cell::RefCell<Option<std::sync::Arc<std::collections::HashSet<String>>>>,
-    shared_scene: std::cell::RefCell<Option<super::shared_scene::Objects>>,
-    anchor: std::cell::RefCell<Option<Delta>>,
+    cache: RefCell<crate::replay::cache::DeltaCache>,
+    verified_geometry: RefCell<GeometryVerification>,
+    verified_input_geometry: RefCell<GeometryVerification>,
+    macro_io: RefCell<Option<std::sync::Arc<super::macro_io::MacroIoCatalog>>>,
+    clock_instances: RefCell<Option<std::sync::Arc<std::collections::HashSet<String>>>>,
+    shared_scene: RefCell<Option<Objects>>,
+    input_scene: RefCell<Option<Objects>>,
+    anchor: RefCell<Option<Delta>>,
 }
 
 impl Recording {
@@ -112,18 +121,6 @@ impl Recording {
     pub(super) fn set_scene(&mut self, scene: Scene, sampling: SamplingSummary) {
         self.scene = scene;
         self.scene_sampling = sampling;
-    }
-
-    fn hydrate_shared(
-        &self,
-        db: &chip_view_db::ChipViewDb,
-        alive: &impl Fn() -> bool,
-    ) -> Result<()> {
-        let policy = self.policy.with_shared_shapes(db.stats().shape_count);
-        let (objects, sampling) = super::shared_scene::hydrate_with_policy(db, &policy, alive)?;
-        *self.shared_scene.borrow_mut() = Some(objects);
-        self.shared_sampling.set(sampling);
-        Ok(())
     }
 
     pub fn current_pointer(&self) -> &Path {
@@ -150,11 +147,16 @@ impl Recording {
     }
 
     pub fn delta(&self, index: usize) -> Result<Delta> {
-        self.resolved_delta(index).map(|(delta, _)| delta)
+        self.scene_delta(index, &|| true).map(|(delta, _)| delta)
     }
 
-    fn resolved_delta(&self, index: usize) -> Result<(Delta, SamplingSummary)> {
-        let (mut delta, mut sampling) = self.raw_delta(index)?;
+    fn resolved_delta_with(
+        &self,
+        index: usize,
+        policy: &LargeFramePolicy,
+        alive: &impl Fn() -> bool,
+    ) -> Result<(Delta, SamplingSummary)> {
+        let (mut delta, mut sampling) = self.raw_delta(index, policy)?;
         if let Some(base) = delta.base_checkpoint {
             ensure!(
                 matches!(self.manifest.schema.as_str(), SCHEMA_V2 | SCHEMA_V3)
@@ -167,25 +169,33 @@ impl Recording {
                 delta.translate.is_empty(),
                 "Referenced checkpoint contains translations"
             );
-            let (mut baseline, base_sampling) = self.raw_delta(base)?;
+            let (mut baseline, base_sampling) = self.scene_delta(0, alive)?;
             sampling.merge(base_sampling);
             ensure!(
                 baseline.checkpoint && baseline.base_checkpoint.is_none(),
                 "Invalid Replay anchor"
             );
             let objects = std::sync::Arc::make_mut(&mut baseline.upsert);
+            if delta.replace_scope.as_deref() == Some("routing") {
+                objects.retain(|_, object| !object.is_signal_routing());
+            }
             for id in &delta.remove {
                 objects.remove(id);
             }
             objects.extend(std::sync::Arc::unwrap_or_clone(delta.upsert));
             delta.upsert = baseline.upsert;
             delta.remove.clear();
+            delta.replace_scope = None;
             delta.base_checkpoint = None;
         }
         Ok((delta, sampling))
     }
 
-    fn raw_delta(&self, index: usize) -> Result<(Delta, SamplingSummary)> {
+    fn raw_delta(
+        &self,
+        index: usize,
+        policy: &LargeFramePolicy,
+    ) -> Result<(Delta, SamplingSummary)> {
         if index == 0 {
             if let Some(delta) = self.anchor.borrow().as_ref() {
                 return Ok((delta.clone(), self.frame_sampling.borrow()[&index]));
@@ -203,7 +213,7 @@ impl Recording {
         let (delta, sampling) = super::frame_decode::decode_frame(
             &path,
             frame.encoding.as_deref().unwrap_or("json"),
-            &self.policy,
+            policy,
         )?;
         ensure!(
             delta.sequence == index && delta.checkpoint == frame.checkpoint,
@@ -217,6 +227,18 @@ impl Recording {
                     .is_some_and(|e| e.ends_with("+base")),
             "Checkpoint base/encoding mismatch"
         );
+        delta.validate_replace_scope().map_err(anyhow::Error::msg)?;
+        if frame.geometry_ref.is_some() {
+            ensure!(
+                delta.checkpoint
+                    && delta.base_checkpoint.is_none()
+                    && delta.upsert.is_empty()
+                    && delta.remove.is_empty()
+                    && delta.translate.is_empty()
+                    && delta.replace_scope.is_none(),
+                "Invalid Replay geometry_ref envelope"
+            );
+        }
         self.frame_sampling.borrow_mut().insert(index, sampling);
         if index == 0
             && self
@@ -234,25 +256,15 @@ impl Recording {
         Ok((delta, sampling))
     }
 
-    /// Reuse one full shared-geometry verification during a replay load.
+    /// Reuse verification independently for each bundle during a replay load.
     pub(super) fn cache_verified_geometry(&self) -> GeometryVerificationGuard<'_> {
-        let mut cache = self.verified_geometry.borrow_mut();
-        cache.scopes += 1;
-        cache.manifest = None;
-        GeometryVerificationGuard(&self.verified_geometry)
-    }
-
-    fn shared_geometry_root(&self) -> Result<&Path> {
-        let root = self
-            .root
-            .ancestors()
-            .nth(3)
-            .context("Missing step geometry directory")?;
-        ensure!(
-            root.starts_with(&self.workspace) && root.ends_with("output/geometry"),
-            "Invalid shared geometry root"
-        );
-        Ok(root)
+        let caches = [&self.verified_geometry, &self.verified_input_geometry];
+        for cache in caches {
+            let mut cache = cache.borrow_mut();
+            cache.scopes += 1;
+            cache.manifest = None;
+        }
+        GeometryVerificationGuard(caches)
     }
 
     fn shared_clock_tree(
@@ -377,7 +389,13 @@ impl Recording {
             } else if self.scene.revision == last {
                 Some(self.scene.objects.clone())
             } else if let Some(i) = last.filter(|i| self.manifest.frames[*i].checkpoint) {
-                Some(self.delta(i)?.upsert)
+                if self.manifest.frames[i].geometry_ref.as_deref() == Some("final")
+                    && self.shared_scene.borrow().is_none()
+                {
+                    // Reuse the verified database already open for this catalog.
+                    self.hydrate_shared(&db, alive)?;
+                }
+                Some(self.scene_delta(i, alive)?.0.upsert)
             } else {
                 None
             };
@@ -478,6 +496,7 @@ impl Recording {
                 i != 0 || frame.checkpoint,
                 "Replay must start at a checkpoint"
             );
+            geometry::validate_geometry_ref(&manifest, frame)?;
             elapsed = frame.elapsed_ns;
         }
         ensure!(
@@ -497,9 +516,10 @@ impl Recording {
             .join("manifest.json");
         let pointer = within(&canonical_workspace, &pointer)?;
         let result = Self {
-            policy: LargeFramePolicy::for_manifest(&root, &manifest),
+            policy: Default::default(),
             frame_sampling: Default::default(),
             shared_sampling: Default::default(),
+            input_sampling: Default::default(),
             scene_sampling: Default::default(),
             manifest,
             workspace: canonical_workspace,
@@ -509,10 +529,12 @@ impl Recording {
             metadata3d: None,
             cache: Default::default(),
             verified_geometry: Default::default(),
+            verified_input_geometry: Default::default(),
             macro_io: Default::default(),
             clock_instances: Default::default(),
             validated_pointer: Default::default(),
             shared_scene: Default::default(),
+            input_scene: Default::default(),
             anchor: Default::default(),
         };
         result.check_current()?;
@@ -556,25 +578,23 @@ impl Recording {
         index: usize,
         alive: &impl Fn() -> bool,
     ) -> Result<(Delta, SamplingSummary)> {
-        let (mut delta, mut sampling) = self.resolved_delta(index)?;
-        if delta.checkpoint
+        let reference = self
+            .manifest
+            .frames
+            .get(index)
+            .context("Missing Replay frame")?
+            .geometry_ref
+            .as_deref();
+        let (policy, prepared) = self.prepare_policy(reference)?;
+        let (mut delta, mut sampling) = self.resolved_delta_with(index, &policy, alive)?;
+        let legacy_shared = delta.checkpoint
             && delta.upsert.is_empty()
             && !sampling.sampled
-            && self.manifest.geometry_detail.as_deref() == Some("shared_geometry")
-        {
-            if self.shared_scene.borrow().is_none() {
-                let path = self
-                    .final_geometry_path()?
-                    .context("Missing shared geometry")?;
-                self.hydrate_shared(&chip_view_db::ChipViewDb::open(path)?, alive)?;
-            }
-            delta.upsert = self
-                .shared_scene
-                .borrow()
-                .as_ref()
-                .context("Missing shared scene")?
-                .clone();
-            sampling.merge(self.shared_sampling.get());
+            && self.manifest.geometry_detail.as_deref() == Some("shared_geometry");
+        if let Some(kind) = reference.or(legacy_shared.then_some("final")) {
+            let (objects, hydrated) = self.hydrate_geometry_ref(kind, prepared, &policy, alive)?;
+            delta.upsert = objects;
+            sampling.merge(hydrated);
         }
         Ok((delta, sampling))
     }
@@ -664,6 +684,10 @@ fn shared_fingerprint<'a>(
         .with_context(|| format!("Unindexed shared geometry side file: {relative}"))?;
     Ok((path, expected))
 }
+
+#[cfg(test)]
+#[path = "geometry_ref_tests.rs"]
+mod geometry_ref_tests;
 
 #[cfg(test)]
 #[path = "shared_geometry_tests.rs"]

@@ -40,10 +40,13 @@
       </span>
     </label>
     <label
-      class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
+      class="mt-4 flex items-center gap-3 text-sm text-(--text-primary)"
+      :class="geometrySnapshot ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
     >
       <input
         v-model="captureReplay"
+        :disabled="!geometrySnapshot"
+        :aria-describedby="!geometrySnapshot ? 'replay-requires-snapshot' : undefined"
         type="checkbox"
         data-testid="replay-capture-toggle"
       />
@@ -52,6 +55,13 @@
         <span class="text-(--text-secondary)">{{ t('replayDescription') }}</span></span
       >
     </label>
+    <p
+      v-if="!geometrySnapshot"
+      id="replay-requires-snapshot"
+      class="mt-2 text-xs text-(--text-secondary)"
+    >
+      {{ t('replayRequiresSnapshot') }}
+    </p>
   </header>
 
   <p

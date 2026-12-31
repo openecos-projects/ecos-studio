@@ -3243,6 +3243,12 @@ describe('NewProjectWizard behavior', () => {
       '[data-testid="geometry-snapshot-toggle"]',
     )
     expect(snapshot.element.checked).toBe(false)
+    const replay = wrapper.get<HTMLInputElement>('[data-testid="replay-capture-toggle"]')
+    expect(replay.element.disabled).toBe(true)
+    expect(replay.attributes('aria-describedby')).toBe('replay-requires-snapshot')
+    expect(wrapper.get('#replay-requires-snapshot').text()).toBe(
+      'Enable geometry snapshots to capture Replay data.',
+    )
     wrapper.unmount()
   })
 
@@ -3280,12 +3286,8 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     await chooseCustomRange(wrapper)
 
-    const replay = wrapper.get('[data-testid="replay-capture-toggle"]')
-    expect((replay.element as HTMLInputElement).checked).toBe(true)
-    await replay.setValue(false)
-    expect(wizard.config.parameters.replay_enabled).toBe(false)
-    await replay.setValue(true)
-    expect(wizard.config.parameters.replay_enabled).toBe(true)
+    const replay = wrapper.get<HTMLInputElement>('[data-testid="replay-capture-toggle"]')
+    expect(replay.element.checked).toBe(true)
 
     const ctsCard = wrapper.get('[data-flow-step-card="CTS"]')
     const clockTree = ctsCard.get('#cts-clock-tree-visualization')
@@ -3300,14 +3302,27 @@ describe('NewProjectWizard behavior', () => {
       '[data-testid="geometry-snapshot-toggle"]',
     )
     expect(snapshot.element.checked).toBe(true)
-    await snapshot.setValue(false)
-    expect(wizard.config.parameters.geometry_snapshot).toBe(false)
-    expect(clockTree.attributes('disabled')).toBeDefined()
-    expect(ctsCard.text()).toContain('Enable geometry snapshots')
-    expect(wizard.config.parameters.replay_enabled).toBe(true)
-    await snapshot.setValue(true)
-    expect(clockTree.attributes('disabled')).toBeUndefined()
-    expect((clockTree.element as HTMLInputElement).checked).toBe(true)
+    for (const preference of [false, true]) {
+      await replay.setValue(preference)
+      await snapshot.setValue(false)
+      expect(wizard.config.parameters.geometry_snapshot).toBe(false)
+      expect(clockTree.attributes('disabled')).toBeDefined()
+      expect(ctsCard.text()).toContain('Enable geometry snapshots')
+      expect(replay.element.disabled).toBe(true)
+      expect(replay.attributes('aria-describedby')).toBe('replay-requires-snapshot')
+      expect(wrapper.find('#replay-requires-snapshot').exists()).toBe(true)
+      expect(replay.element.checked).toBe(preference)
+      expect(wizard.config.parameters.replay_enabled).toBe(preference)
+
+      await snapshot.setValue(true)
+      expect(clockTree.attributes('disabled')).toBeUndefined()
+      expect((clockTree.element as HTMLInputElement).checked).toBe(true)
+      expect(replay.element.disabled).toBe(false)
+      expect(replay.attributes('aria-describedby')).toBeUndefined()
+      expect(wrapper.find('#replay-requires-snapshot').exists()).toBe(false)
+      expect(replay.element.checked).toBe(preference)
+      expect(wizard.config.parameters.replay_enabled).toBe(preference)
+    }
 
     const staCard = wrapper.get('[data-flow-step-card="sta"]')
     const parallelCorners = staCard.get('#sta-max-parallel-corners')

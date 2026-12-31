@@ -1211,6 +1211,7 @@ export default {
   clockTreeRequiresSnapshot: 'Enable geometry snapshots to visualize the clock tree.',
   captureReplay: 'Capture Replay data',
   replayDescription: '— view layout changes after the run completes',
+  replayRequiresSnapshot: 'Enable geometry snapshots to capture Replay data.',
   noFlowDefinition:
     'Flow steps are unavailable: the ECC runtime did not provide a flow definition. Check the runtime logs and reopen this wizard.',
   startStep: 'Start Step',

@@ -95,6 +95,7 @@ describe('workspaceReconfigureInitialConfig', () => {
         top_module: 'gcd_top',
         frequency_max: 250,
         geometry_snapshot: false,
+        replay_enabled: true,
         margin: 3,
         manual_macro_placement: true,
         max_fanout: 32,
