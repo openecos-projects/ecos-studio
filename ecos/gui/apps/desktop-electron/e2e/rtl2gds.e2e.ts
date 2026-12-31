@@ -382,9 +382,9 @@ describe('product e2e: backend rtl2gds journey', () => {
         await expect
           .poll(() => metrics.locator('.metric-row').count())
           .toBeGreaterThan(10)
-        await metrics.getByRole('searchbox').fill('cts_buffer_count')
+        await metrics.getByRole('searchbox').fill('clock_count')
         expect(await metrics.locator('.metric-row').count()).toBe(1)
-        expect(await metrics.innerText()).toContain('Clock buffers')
+        expect(await metrics.innerText()).toContain('Clock cells')
         expect(await metrics.innerText()).not.toContain('feature/')
       } else {
         await metrics.locator('.phase-table tbody tr').first().waitFor()

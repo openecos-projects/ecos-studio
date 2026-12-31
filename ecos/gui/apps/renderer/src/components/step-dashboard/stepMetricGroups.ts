@@ -29,11 +29,11 @@ const stepOrder: Record<string, Section[]> = {
   preplace: ['placement', 'area'],
   placement: ['placement', 'optimization', 'area'],
   legalization: ['placement', 'area'],
-  cts: ['clocks', 'timing'],
+  cts: ['clocks', 'optimization', 'timing'],
   diff_opt: ['optimization', 'timing', 'placement'],
   diff_sizing: ['optimization', 'timing', 'placement'],
   timing_optimization: ['optimization', 'timing', 'placement'],
-  routing: ['routing', 'verification'],
+  routing: ['routing', 'optimization', 'verification'],
   filler: ['floorplan', 'area'],
   lvs: ['verification'],
   drc: ['verification'],
@@ -79,17 +79,17 @@ function sectionOf(m: EccEngineeringMetric): Section {
   )
 }
 
-// Only the step prefix varies for these families. Keep the same engineering
-// order for shared diagnostics across floorplanning, placement and optimization.
-function termKey(id: string) {
-  return id.replace(
-    /^(pre_floorplan|post_floorplan|macro_placement|preplace|placement|legalization|timing_optimization|diff_sizing|diff_opt|filler)_/,
-    '',
-  )
-}
 const terms = new Map(
   Object.entries(metricTerms).map(([key, zh], rank) => [key, { zh, rank }]),
 )
+// Prefer step-specific terms before falling back to shared phase diagnostics.
+function termKey(id: string) {
+  if (terms.has(id)) return id
+  return id.replace(
+    /^(pre_floorplan|post_floorplan|macro_placement|preplace|placement|cts|routing|legalization|timing_optimization|diff_sizing|diff_opt|filler)_/,
+    '',
+  )
+}
 const utilization = new Set([
   'core_utilization',
   'effective_std_cell_utilization',

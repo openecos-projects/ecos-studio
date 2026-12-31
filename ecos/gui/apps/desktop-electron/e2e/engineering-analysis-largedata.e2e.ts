@@ -151,14 +151,15 @@ it('explores the completed large-data workspace through Engineering Analysis', a
     await area.waitFor()
     expect(await hub.getByText('Cell growth vs synthesis').count()).toBe(0)
     expect(await area.locator('td[data-change]').count()).toBe(6)
-    expect(await area.locator('td[data-change="interval"]').count()).toBe(5)
+    // Placement → CTS → routing are adjacent in the 17-step PlaceOpt flow, leaving three gaps.
+    expect(await area.locator('td[data-change="interval"]').count()).toBe(3)
     const instances = hub.locator('tbody tr').filter({ hasText: 'Instances' })
     expect(await instances.locator('td[data-change="structural"]').innerText()).toContain(
       '+2,000',
     )
     await page.screenshot({ path: join(outDir, 'database-trends.png') })
     await hub.getByRole('checkbox', { name: 'Changes only' }).check()
-    expect(await area.locator('td').count()).toBe(10)
+    expect(await area.locator('td').count()).toBe(8)
     await hub.locator('.flow-trend-chart').first().scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(outDir, 'database-changes.png') })
     await tab('Overview').click()
