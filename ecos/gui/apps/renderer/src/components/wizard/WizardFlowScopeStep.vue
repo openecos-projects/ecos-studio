@@ -24,29 +24,40 @@
       :supported="supportsWorkspaceExecution"
       :inherit="Boolean(sourceContext)"
     />
-    <label
-      class="mt-4 flex cursor-pointer items-center gap-3 text-sm text-(--text-primary)"
-    >
-      <input
-        v-model="geometrySnapshot"
-        type="checkbox"
-        data-testid="geometry-snapshot-toggle"
-      />
-      <span>
-        {{ t('geometrySnapshot') }}
-        <span class="text-(--text-secondary)">{{
-          t('geometrySnapshotDescription')
-        }}</span>
+    <div class="mt-4 flex flex-wrap items-center gap-3 text-sm text-(--text-primary)">
+      <label for="geometry-mode">{{ t('geometryMode') }}</label>
+      <select
+        id="geometry-mode"
+        v-model="geometryMode"
+        data-testid="geometry-mode"
+        aria-describedby="geometry-mode-description"
+        class="cursor-pointer rounded-lg border border-(--border-color) bg-(--bg-primary) px-2.5 py-1.5"
+      >
+        <option value="eager">{{ t('geometryEager') }}</option>
+        <option
+          v-if="supportsGeometryMode || geometryMode === 'lazy'"
+          value="lazy"
+          :disabled="!supportsGeometryMode"
+        >
+          {{ t('geometryLazy') }}
+        </option>
+        <option value="off">{{ t('geometryOff') }}</option>
+      </select>
+      <span
+        id="geometry-mode-description"
+        class="min-w-56 flex-1 text-(--text-secondary)"
+      >
+        {{ t(geometryDescription) }}
       </span>
-    </label>
+    </div>
     <label
       class="mt-4 flex items-center gap-3 text-sm text-(--text-primary)"
-      :class="geometrySnapshot ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'"
+      :class="geometryOff ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
     >
       <input
         v-model="captureReplay"
-        :disabled="!geometrySnapshot"
-        :aria-describedby="!geometrySnapshot ? 'replay-requires-snapshot' : undefined"
+        :disabled="geometryOff"
+        :aria-describedby="geometryOff ? 'geometry-mode-description' : undefined"
         type="checkbox"
         data-testid="replay-capture-toggle"
       />
@@ -55,13 +66,20 @@
         <span class="text-(--text-secondary)">{{ t('replayDescription') }}</span></span
       >
     </label>
-    <p
-      v-if="!geometrySnapshot"
-      id="replay-requires-snapshot"
-      class="mt-2 text-xs text-(--text-secondary)"
+    <label
+      v-if="showClockTree"
+      class="mt-4 flex items-center gap-3 text-sm text-(--text-primary)"
+      :class="geometryOff ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
     >
-      {{ t('replayRequiresSnapshot') }}
-    </p>
+      <input
+        id="clock-tree-visualization"
+        v-model="clockTree"
+        :disabled="geometryOff"
+        :aria-describedby="geometryOff ? 'geometry-mode-description' : undefined"
+        type="checkbox"
+      />
+      {{ t('clockTree') }}
+    </label>
   </header>
 
   <p
@@ -222,41 +240,6 @@
           </button>
 
           <div
-            v-if="sameFlowStepName(step.name, 'cts') && step.runnable"
-            class="mt-4 border-t border-(--border-color)/70 pt-3"
-            @click.stop
-          >
-            <label
-              for="cts-clock-tree-visualization"
-              class="flex items-center gap-2.5"
-              :class="
-                geometrySnapshot ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'
-              "
-            >
-              <input
-                id="cts-clock-tree-visualization"
-                v-model="clockTree"
-                :disabled="!geometrySnapshot"
-                :aria-describedby="
-                  !geometrySnapshot ? 'clock-tree-requires-snapshot' : undefined
-                "
-                type="checkbox"
-                class="h-4 w-4 shrink-0 accent-(--accent-color)"
-              />
-              <span class="text-xs font-semibold text-(--text-primary)">{{
-                t('clockTree')
-              }}</span>
-            </label>
-            <p
-              v-if="!geometrySnapshot"
-              id="clock-tree-requires-snapshot"
-              class="mt-2 text-xs text-(--text-secondary)"
-            >
-              {{ t('clockTreeRequiresSnapshot') }}
-            </p>
-          </div>
-
-          <div
             v-if="step.name === 'sta' && step.runnable"
             class="mt-4 border-t border-(--border-color)/70 pt-3"
             @click.stop
@@ -347,14 +330,17 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import type { GeometryMode } from '@ecos-studio/shared'
 import { stepTitleFor } from '@/i18n/steps'
-import { sameFlowStepName } from '@/api/type'
+import { isClockTreeStage } from '@/utils/workspaceGeometry'
 import { useI18n } from '@/i18n'
 import WorkspaceExecutionSettings from '../WorkspaceExecutionSettings.vue'
 import { flowPresets, type WorkspaceFlowScope } from './wizardFlowPresets'
 
 const { t } = useI18n()
-defineProps<{
+const props = defineProps<{
+  supportsGeometryMode: boolean
   flowScope: WorkspaceFlowScope
   quickPrototypeAvailable: boolean
   supportsWorkspaceExecution: boolean
@@ -393,13 +379,25 @@ const stepSubprocess = defineModel<boolean | undefined>('stepSubprocess', {
   required: true,
 })
 const flowEndStep = defineModel<string>('flowEndStep', { required: true })
-const geometrySnapshot = defineModel<boolean | undefined>('geometrySnapshot', {
+const geometryMode = defineModel<GeometryMode | undefined>('geometryMode', {
   required: true,
 })
+const geometryOff = computed(() => geometryMode.value === 'off')
+const geometryDescription = computed(() => {
+  if (geometryOff.value) return 'geometryOffDescription'
+  if (geometryMode.value === 'lazy')
+    return props.supportsGeometryMode
+      ? 'geometryLazyDescription'
+      : 'geometryLazyUnsupported'
+  return 'geometryEagerDescription'
+})
+const showClockTree = computed(() =>
+  props.steps.some((step) => step.runnable && isClockTreeStage(step.name)),
+)
 const captureReplay = defineModel<boolean | undefined>('captureReplay', {
   required: true,
 })
-const clockTree = defineModel<unknown>('clockTree', { required: true })
+const clockTree = defineModel<boolean | undefined>('clockTree', { required: true })
 const parallelCorners = defineModel<number | undefined>('parallelCorners', {
   required: true,
 })

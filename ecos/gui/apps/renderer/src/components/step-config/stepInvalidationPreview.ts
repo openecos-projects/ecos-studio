@@ -31,7 +31,13 @@ const executed = new Set([
   'ongoing',
 ])
 
-const outputOnly = new Set(['geometry.snapshot', 'geometry.clock_tree', 'replay.enabled'])
+const outputOnly = new Set([
+  'geometry.mode',
+  'geometry.snapshot',
+  'geometry.clock_tree',
+  'replay.enabled',
+  'flow.skip_display_plots',
+])
 
 class ConfigRead {
   constructor(

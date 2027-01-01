@@ -5,6 +5,7 @@ import {
   type WorkspaceCreationModel,
 } from '@ecos-studio/shared'
 import { getDesktopApi } from '@/platform/desktop'
+import { supportsGeometryMode } from '@/utils/workspaceGeometry'
 
 const CACHE_TTL_MS = 5 * 60 * 1000
 
@@ -12,10 +13,12 @@ function catalogFromModel(model: WorkspaceCreationModel) {
   const entries = workspaceParameterCatalogEntries(model.discovery).filter(
     (entry) => typeof entry.id === 'string',
   )
+  const displayKeyIndex = buildWorkspaceDisplayKeyIndex(entries)
+  if (supportsGeometryMode(entries)) displayKeyIndex.geometry_mode = 'geometry.mode'
   return {
     model,
     entries,
-    displayKeyIndex: buildWorkspaceDisplayKeyIndex(entries),
+    displayKeyIndex,
     knobToParamIndex: buildWorkspaceKnobIndex(entries),
   }
 }

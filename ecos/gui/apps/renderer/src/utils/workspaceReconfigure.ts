@@ -1,4 +1,9 @@
-import type { EccWorkspaceRuntimeSnapshot } from '@ecos-studio/shared'
+import {
+  WORKSPACE_FLOW_DEFAULTS,
+  workspaceFlowOverrides,
+  type EccWorkspaceRuntimeSnapshot,
+} from '@ecos-studio/shared'
+import { backendWorkspaceOptions } from '@/api/workspace'
 import type { WorkspaceConfig } from '@/types'
 import type { ProjectRouteContext } from '@/utils/projectManifestRegistration'
 import type { WorkspaceWizardInitialConfig } from '@/utils/workspaceNavigation'
@@ -22,6 +27,32 @@ function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
     ? value.map(record).filter((item) => Object.keys(item).length)
     : []
+}
+
+export function workspaceReconfigureOptions(
+  config: WorkspaceConfig,
+  directory: string,
+  parameterDisplayIndex: Record<string, string> | null,
+) {
+  const draft = backendWorkspaceOptions(config, directory, parameterDisplayIndex)
+  if (!config.updateBaseline) return draft
+
+  // Update retains its PDK; the manual resource lists in the wizard are for display.
+  delete draft.eccPdkConfig
+  // Project both sides through the same runtime catalog before comparing aliases.
+  const before = backendWorkspaceOptions(
+    { ...config, parameters: config.updateBaseline.parameters },
+    directory,
+    parameterDisplayIndex,
+    'baseline',
+  ).workspaceSpec.parameters as Record<string, unknown>
+  const after = draft.workspaceSpec.parameters as Record<string, unknown>
+  draft.workspaceSpec.parameters = Object.fromEntries(
+    Object.entries(after).filter(
+      ([key, value]) => JSON.stringify(before[key]) !== JSON.stringify(value),
+    ),
+  )
+  return draft
 }
 
 export function workspaceReconfigureInitialConfig(
@@ -120,11 +151,13 @@ export function workspaceReconfigureInitialConfig(
           parameters['place.target_overflow'] ??
           parameters['place.stop_overflow'],
       ),
-      geometry_snapshot: parameters['geometry.snapshot'] !== false,
-      clock_tree: parameters['geometry.clock_tree'] === true,
-      sta_max_parallel_corners: number(parameters['sta.max_parallel_corners']),
+      ...WORKSPACE_FLOW_DEFAULTS,
+      ...workspaceFlowOverrides(parameters),
+      sta_max_parallel_corners:
+        number(
+          parameters['sta.max_parallel_corners'] ?? parameters.sta_max_parallel_corners,
+        ) ?? WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
       manual_macro_placement: parameters['macro.manual_placement'] === true,
-      replay_enabled: parameters['replay.enabled'] !== false,
     } as WorkspaceConfig['parameters'],
     origin_def: pathForInputRole('def'),
     origin_verilog: pathForInputRole('netlist'),

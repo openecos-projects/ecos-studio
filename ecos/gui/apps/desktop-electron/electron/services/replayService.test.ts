@@ -78,6 +78,64 @@ describe('Replay workspace boundary', () => {
     },
   )
 
+  it.each([
+    ['eager', true],
+    ['lazy', true],
+    ['off', false],
+  ] as const)(
+    'gates projected and persisted Replay on geometry.mode=%s',
+    async (mode, enabled) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { mode, snapshot: !enabled } },
+      })
+      expect(await replaySettings(workspace)).toEqual({ enabled })
+      await rm(join(workspace, 'home/flow.json'))
+      await writeFile(
+        join(workspace, 'home/params.toml'),
+        `[params.replay]\nenabled = true\n[params.geometry]\nmode = "${mode}"\n`,
+      )
+      expect(await replaySettings(workspace)).toEqual({ enabled })
+    },
+  )
+
+  it.each(['unknown', false, null])(
+    'rejects invalid projected geometry.mode=%j even with a snapshot',
+    async (mode) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { mode, snapshot: true } },
+      })
+      await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry.mode')
+    },
+  )
+
+  it.each(['off', false, { snapshot: 'false' }])(
+    'rejects a malformed geometry projection: %j',
+    async (geometry) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry },
+      })
+      await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry')
+    },
+  )
+
+  it('rejects invalid geometry.mode in params.toml', async () => {
+    await writeFile(
+      join(workspace, 'home/params.toml'),
+      '[params.replay]\nenabled = true\n[params.geometry]\nmode = "headless"\n',
+    )
+    await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry.mode')
+  })
+
+  it.each([false, true])(
+    'gates projected Replay on legacy geometry.snapshot=%s',
+    async (snapshot) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { snapshot } },
+      })
+      expect(await replaySettings(workspace)).toEqual({ enabled: snapshot })
+    },
+  )
+
   it.each([false, true])(
     'gates legacy Replay on geometry.snapshot=%s',
     async (snapshot) => {

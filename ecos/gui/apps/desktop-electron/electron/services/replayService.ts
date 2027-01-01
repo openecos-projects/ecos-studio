@@ -1,3 +1,4 @@
+import { normalizeGeometryMode } from '@ecos-studio/shared'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, realpath, rename, unlink } from 'node:fs/promises'
@@ -82,16 +83,16 @@ async function legacyReplayEnabled(root: string, home: string): Promise<boolean>
   try {
     const path = await inside(root, join(home, 'params.toml'))
     const params = record(parse(await readReplayDocument(path)).params ?? {})
-    const snapshot = record(params.geometry ?? {}).snapshot
-    if (snapshot !== undefined && typeof snapshot !== 'boolean')
-      throw new Error('Invalid geometry.snapshot setting')
-    if (snapshot === false) return false
+    const mode = normalizeGeometryMode(params)
     // Mirror pre-projection ecc/chipcompiler/replay/settings.py: missing replay config means enabled.
-    if (params.replay === undefined) return true
-    const enabled = record(params.replay).enabled
-    if (enabled === undefined) return true
-    if (typeof enabled !== 'boolean') throw new Error('Invalid Replay setting')
-    return enabled
+    let enabled = true
+    if (params.replay !== undefined) {
+      const value = record(params.replay).enabled
+      if (value !== undefined && typeof value !== 'boolean')
+        throw new Error('Invalid Replay setting')
+      enabled = value ?? true
+    }
+    return enabled && mode !== 'off'
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
     throw error
@@ -128,7 +129,9 @@ async function enabledReplayWorkspace(
     const home = await inside(root, join(root, 'home'))
     let flow: Record<string, unknown> = {}
     try {
-      const rawFlow = await readReplayDocument(await inside(root, join(home, 'flow.json')))
+      const rawFlow = await readReplayDocument(
+        await inside(root, join(home, 'flow.json')),
+      )
       const parsed = reconcileFlow
         ? await reconcileFlowDocumentText(rawFlow, (dir) =>
             readStepStateNoFollow(root, dir),
@@ -138,13 +141,16 @@ async function enabledReplayWorkspace(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    const options = flow.options as { replay?: { enabled?: unknown } } | undefined
-    const projected = options?.replay?.enabled
+    const options = record(flow.options ?? {})
+    const projected = record(options.replay ?? {}).enabled
+    const mode = normalizeGeometryMode(options)
     const enabled =
-      typeof projected === 'boolean' ? projected : await legacyReplayEnabled(root, home)
+      mode !== 'off' &&
+      (typeof projected === 'boolean' ? projected : await legacyReplayEnabled(root, home))
     return enabled ? { root, home, flow } : null
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { root, home: join(root, 'home'), flow: {} }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return { root, home: join(root, 'home'), flow: {} }
     throw error
   }
 }

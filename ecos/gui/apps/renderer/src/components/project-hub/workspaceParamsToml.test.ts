@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { parseWorkspaceParamsToml } from './workspaceParamsToml'
 
 describe('parseWorkspaceParamsToml', () => {
+  it('reads dotted project geometry settings like the corresponding params table', () => {
+    expect(parseWorkspaceParamsToml('params.geometry.mode = "lazy"')).toEqual(
+      parseWorkspaceParamsToml('[params.geometry]\nmode = "lazy"'),
+    )
+  })
+
   it('flattens ECC params.toml sections, multi-line arrays, and workspace_param_overrides', () => {
     const content = `
 schema_version = 4

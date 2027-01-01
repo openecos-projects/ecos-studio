@@ -414,6 +414,7 @@ export async function inspectLocalRtl(
 export type EccRunner = Pick<EccCliProcess, 'run'>
 
 function intakeWorkspaceDefaults(project?: ParsedProjectEccToml) {
+  // Leave geometry.mode and its snapshot alias to ECC, including project overrides.
   const overrides = workspaceFlowOverrides(project?.params)
   const sets: string[] = []
   if (overrides.replay_enabled === undefined)

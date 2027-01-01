@@ -192,19 +192,22 @@ it.each([
   },
 )
 
-it.each(['geometry.snapshot', 'geometry.clock_tree', 'replay.enabled'])(
-  'never resets for %s',
-  (param) => {
-    const preview = computeDownstreamInvalidation([edit(param, 'all')], stages)
-    expect(preview.earliestStepId).toBeUndefined()
-    expect(preview.affectedSteps).toEqual([])
-    const unavailable = computeDownstreamInvalidation([edit(param, 'all')], [], {
-      flowProjectionAvailable: false,
-    })
-    expect(unavailable.impactUnknown).toBe(false)
-    expect(needsInvalidationConfirmation(unavailable)).toBe(false)
-  },
-)
+it.each([
+  'geometry.mode',
+  'geometry.snapshot',
+  'geometry.clock_tree',
+  'replay.enabled',
+  'flow.skip_display_plots',
+])('never resets for %s', (param) => {
+  const preview = computeDownstreamInvalidation([edit(param, 'all')], stages)
+  expect(preview.earliestStepId).toBeUndefined()
+  expect(preview.affectedSteps).toEqual([])
+  const unavailable = computeDownstreamInvalidation([edit(param, 'all')], [], {
+    flowProjectionAvailable: false,
+  })
+  expect(unavailable.impactUnknown).toBe(false)
+  expect(needsInvalidationConfirmation(unavailable)).toBe(false)
+})
 
 it('requires confirmation when an invalidating edit has no verified flow state', () => {
   const change = edit('route.bottom_layer', 'placement,routing')

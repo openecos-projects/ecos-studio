@@ -268,6 +268,20 @@ describe('useStepConfigInfo', () => {
     })
   })
 
+  it.each([true, false])(
+    'shows exactly one geometry editor (mode available: %s)',
+    async (hasMode) => {
+      const geometry = hasMode
+        ? { 'geometry.mode': 'lazy' }
+        : { 'geometry.snapshot': true }
+      testState.readWorkspaceStepConfigurationApi.mockResolvedValue(
+        available({ 'geometry.snapshot': true, ...geometry }),
+      )
+      const result = scope.run(() => useStepConfigInfo())!
+      await vi.waitFor(() => expect(result.stepConfigDraft.value).toEqual(geometry))
+    },
+  )
+
   it('hides Flow Setup and ECC DB parameters from the step configuration', async () => {
     testState.route.path = '/workspace/Synthesis'
     testState.readWorkspaceStepConfigurationApi.mockResolvedValue({

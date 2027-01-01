@@ -5,6 +5,12 @@ const WORKSPACE_PARAMETER_IDS = new Set([
   'db.vcd_path',
 ])
 
-export function hasDedicatedWorkspaceEditor(parameterId: unknown): boolean {
-  return typeof parameterId === 'string' && WORKSPACE_PARAMETER_IDS.has(parameterId)
+export function isHiddenStepParameter(
+  parameterId: unknown,
+  hasGeometryMode: boolean,
+): boolean {
+  return (
+    (parameterId === 'geometry.snapshot' && hasGeometryMode) ||
+    (typeof parameterId === 'string' && WORKSPACE_PARAMETER_IDS.has(parameterId))
+  )
 }

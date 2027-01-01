@@ -1724,7 +1724,8 @@
                 <WizardFlowScopeStep
                   v-model:flow-end-step="flowEndStep"
                   v-model:step-subprocess="stepSubprocess"
-                  v-model:geometry-snapshot="config.parameters.geometry_snapshot"
+                  v-model:geometry-mode="config.parameters.geometry_mode"
+                  :supports-geometry-mode="geometryModeAvailable"
                   v-model:capture-replay="config.parameters.replay_enabled"
                   v-model:clock-tree="config.parameters.clock_tree"
                   v-model:parallel-corners="config.parameters.sta_max_parallel_corners"
@@ -1923,6 +1924,7 @@ import {
 } from '@ecos-studio/shared'
 import PdkResourcePickerDialog from './PdkResourcePickerDialog.vue'
 import ProjectSpecDraftSection from './project-hub/ProjectSpecDraftSection.vue'
+import { supportsGeometryMode } from '@/utils/workspaceGeometry'
 import { normalizeDesignSpecDraft } from './project-hub/projectSpecDraft'
 import WizardCreateCheck from './wizard/WizardCreateCheck.vue'
 import DesignTemplatePicker from './wizard/DesignTemplatePicker.vue'
@@ -2434,6 +2436,9 @@ const stepSubprocess = ref(
     props.initialConfig?.source_config?.flow_config?.step_subprocess ??
     (props.initialConfig?.source_context ? undefined : true),
 )
+const geometryModeAvailable = computed(() =>
+  supportsGeometryMode(workspaceCreationModel.value?.discovery),
+)
 const supportsWorkspaceExecution = computed(
   () => workspaceCreationModel.value?.discovery.workspaceExecutionConfig === true,
 )
@@ -2670,7 +2675,6 @@ function createInitialConfig(
       ...initialConfig?.parameters,
       ...WORKSPACE_FLOW_DEFAULTS,
       ...initialFlowOverrides,
-      geometry_snapshot: initialGeometrySnapshot(initialConfig) ?? true,
     }),
     origin_def:
       startStep === 'Synthesis' || startStep === 'preFloorplan'
@@ -2846,21 +2850,6 @@ function normalizeFlowStepName(value: unknown, fallback: FlowStepName): FlowStep
   // ECC discovery is authoritative. Preserve an unrecognized persisted value
   // until the discovered chain arrives, then reset it if the chain omits it.
   return candidate
-}
-
-function geometrySnapshotValue(parameters?: Record<string, unknown>) {
-  return firstBoolean(
-    parameters?.geometry_snapshot,
-    parameters?.['geometry.snapshot'],
-    isRecord(parameters?.geometry) ? parameters.geometry.snapshot : undefined,
-  )
-}
-
-function initialGeometrySnapshot(initial?: WorkspaceWizardInitialConfig) {
-  return (
-    geometrySnapshotValue(initial?.parameters) ??
-    geometrySnapshotValue(initial?.source_config?.parameters)
-  )
 }
 
 function normalizeDieAreaMode(value: unknown): DieAreaMode {
@@ -3810,10 +3799,6 @@ function applyProjectParameterDefaults(
     'max_fanout',
     firstNumber(parameters.max_fanout, parameters['Max Fanout']),
   )
-  const snapshot = geometrySnapshotValue(parameters)
-  if (snapshot !== null && initialGeometrySnapshot(props.initialConfig) === null) {
-    config.value.parameters.geometry_snapshot = snapshot
-  }
   const flowDefaults: Record<string, unknown> = WORKSPACE_FLOW_DEFAULTS
   for (const [key, value] of Object.entries(workspaceFlowOverrides(parameters))) {
     if (
@@ -4246,8 +4231,6 @@ function applySourceWorkspaceDefaults(initialConfig?: WorkspaceWizardInitialConf
     }
   }
   Object.assign(config.value.parameters, source_config.parameters, initialFlowOverrides)
-  config.value.parameters.geometry_snapshot =
-    initialGeometrySnapshot(initialConfig) ?? config.value.parameters.geometry_snapshot
   syncWorkspaceConfig()
 }
 

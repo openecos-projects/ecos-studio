@@ -38,6 +38,8 @@ export interface WorkspaceSummary {
   committedFreshness?: 'last-verified' | 'stale'
 }
 
+export type GeometryMode = 'eager' | 'lazy' | 'off'
+
 export interface WorkspaceParameters {
   frontend_design_kind?: FrontendDesignKind
   design: string
@@ -60,7 +62,9 @@ export interface WorkspaceParameters {
   utilitization?: number
   margin?: number
   manual_macro_placement?: boolean
+  geometry_mode?: GeometryMode
   geometry_snapshot?: boolean
+  clock_tree?: boolean
   replay_enabled?: boolean
 }
 

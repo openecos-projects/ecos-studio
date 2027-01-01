@@ -368,10 +368,10 @@ in **Project Hub** and click **New Workspace** to reuse its project settings.
    entry points also need a DEF. Add a timing constraint file if applicable.
 3. **Flow & Create** — select **Full RTL-to-GDS**, **Quick Prototype** (through
    routing), or **Custom Step Range**. Review the start and end steps and any
-   skipped or reused stages. Enable Replay capture here to record subsequent
-   runs. Eligible steps offer their own settings, including manual macro
-   placement, CTS clock tree capture and STA parallel corners. Review the
-   creation checks, then click **Create Workspace**.
+   skipped or reused stages. Choose when to save [geometry snapshots](#layout-replay),
+   whether to capture Replay, and whether to visualize clock trees for post-floorplan,
+   CTS or filler. Individual steps offer manual macro placement and STA parallel
+   corners. Review the creation checks, then click **Create Workspace**.
 
 ![Backend workspace wizard showing project selection and the three setup steps](asset/backend-wizard.png)
 
@@ -971,8 +971,8 @@ Viewer** when a layout is available. For an editable macro session, see
 You can also use the built-in terminal:
 
 ```bash
-ecc chipview --project /path/to/project --workspace ws_0001 --step route
-ecc gdsview --project /path/to/project --workspace ws_0001 --step Harden
+ecc chipview --project /path/to/project --workspace ws_0001 --step routing
+ecc gdsview --project /path/to/project --workspace ws_0001 --step harden
 ```
 
 `chipview` opens saved geometry in the native Chip Viewer. `gdsview` opens an
@@ -986,6 +986,19 @@ focus the corresponding layout. Selecting an object in the connected viewer
 shows its available instance, net, and layer information back in Studio.
 
 ### Layout Replay
+
+In **Flow & Create**, **Geometry snapshots** controls when ECC prepares layout
+data (`geometry.mode`):
+
+- **Eager** (default) saves snapshots as physical steps finish.
+- **Lazy** builds snapshots when you open a layout. Studio may prepare the latest
+  layout in the background. Steps captured for Replay still save snapshots during
+  the run, so Lazy saves work mainly when Replay is off.
+- **Off** skips automatic snapshots and disables Replay and clock-tree visualization.
+  Studio keeps both preferences for when you turn snapshots back on.
+
+Older ECC versions offer only Eager and Off (`geometry.snapshot=true` or `false`).
+Changing these settings does not rerun completed steps.
 
 To record a flow, enable **Capture Replay data** in **Flow & Create** when creating
 the workspace, then run the desired steps. For an existing workspace, enable

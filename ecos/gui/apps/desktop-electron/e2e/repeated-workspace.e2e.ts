@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { parse } from 'smol-toml'
 import type { Page } from 'playwright-core'
 import { launchE2EApp, repoRoot, resolveOutDir } from './support/launch'
 import { prepareGcdProject } from './support/design'
@@ -87,10 +88,11 @@ describe('product e2e: repeated workspace creation', () => {
         await shot('second-workspace-top-module')
         await panel.getByTestId('workspace-wizard-continue').click()
         await expect.poll(() => panel.getAttribute('data-current-step')).toBe('3')
-        const snapshots = panel.getByTestId('geometry-snapshot-toggle')
-        expect(await snapshots.isChecked()).toBe(true)
+        const snapshots = panel.getByTestId('geometry-mode')
+        expect(await snapshots.inputValue()).toBe('eager')
         const saveSnapshots = mode === 'rtl'
-        await snapshots.setChecked(saveSnapshots)
+        const geometryMode = saveSnapshots ? 'eager' : 'off'
+        await snapshots.selectOption(geometryMode)
         await shot('second-workspace-flow-settings')
         const openConfiguration = panel.getByRole('checkbox', {
           name: 'Open Step Configuration after creating',
@@ -145,6 +147,14 @@ describe('product e2e: repeated workspace creation', () => {
               await readFile(join(directory, 'home/flow.json'), 'utf8'),
             )
             expect(flow.options.geometry.snapshot).toBe(saveSnapshots)
+            const supportsMode = 'mode' in flow.options.geometry
+            if (supportsMode) expect(flow.options.geometry.mode).toBe(geometryMode)
+            const { params } = parse(
+              await readFile(join(directory, 'home/params.toml'), 'utf8'),
+            )
+            expect(params).toMatchObject({
+              replay: { enabled: supportsMode || saveSnapshots },
+            })
           }
           expect(await readFile(join(directory, 'origin/gcd.v'), 'utf8')).toBe(
             originalSource,
