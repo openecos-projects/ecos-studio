@@ -225,7 +225,7 @@ pub(super) fn catalog(
         .drc
         .as_deref()
         .filter(|p| {
-            step.eq_ignore_ascii_case("drc") && p.extension().is_some_and(|ext| ext == "gdisplay")
+            super::step_kind(step) == "drc" && p.extension().is_some_and(|ext| ext == "gdisplay")
         })
         .map(DisplayAsset::open)
         .transpose()?;

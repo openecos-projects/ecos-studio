@@ -159,6 +159,10 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
         "placement" => &[
             "place_hpwl",
             "place_grwl",
+            "placeopt_setup_wns_ns",
+            "placeopt_setup_tns_ns",
+            "placeopt_hold_wns_ns",
+            "placeopt_gr_overflow",
             "place_congestion_egr_overflow_total",
             "place_congestion_egr_overflow_max",
             "place_rudy_utilization_max",
@@ -174,12 +178,17 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
         ],
         "legalization" => &["instance_count", "instance_area", "core_utilization"],
         "cts" => &[
+            "cts_worst_optimized_skew_ns",
+            "cts_worst_max_insertion_latency_ns",
+            "cts_buffer_count",
+            "clock_wirelength",
+            "placeopt_setup_wns_ns",
+            "placeopt_hold_wns_ns",
+            "clock_count",
+            "cts_buffer_area",
+            "cts_clock_tree_max_level",
             "cts_skew",
             "cts_insertion_delay",
-            "cts_buffer_count",
-            "cts_buffer_area",
-            "clock_wirelength",
-            "cts_clock_tree_max_level",
             "instance_count",
             "core_utilization",
         ],
@@ -189,6 +198,12 @@ pub fn select(step: &str, metrics: &[Value]) -> Vec<Value> {
             "route_dr_total_violation_count",
             "route_dr_total_patch_count",
             "route_la_total_overflow",
+            "route_wirelength",
+            "route_via_count",
+            "placeopt_gr_overflow",
+            "placeopt_setup_wns_ns",
+            "placeopt_hold_wns_ns",
+            "placeopt_pre_dr_setup_wns_ns",
             "instance_count",
             "core_utilization",
         ],
@@ -364,6 +379,93 @@ mod tests {
                 .map(|m| m["value"].as_f64().unwrap())
                 .collect::<Vec<_>>(),
             [30.0, 99.0]
+        );
+    }
+
+    #[test]
+    fn placeopt_placement_cts_and_routing_select_canonical_and_placeopt_metrics() {
+        let ids = |step: &str, metrics: &[Value]| -> Vec<String> {
+            select(step, metrics)
+                .into_iter()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect()
+        };
+
+        let placement_metrics = vec![
+            json!({"id":"place_hpwl","value":1200.0}),
+            json!({"id":"placeopt_setup_wns_ns","value":-0.15}),
+            json!({"id":"placeopt_setup_tns_ns","value":-1.2}),
+            json!({"id":"placeopt_hold_wns_ns","value":0.05}),
+            json!({"id":"placeopt_gr_overflow","value":4.0}),
+            json!({"id":"core_utilization","value":0.62}),
+        ];
+        assert_eq!(
+            ids("05_placement_placeopt", &placement_metrics),
+            vec![
+                "place_hpwl",
+                "placeopt_setup_wns_ns",
+                "placeopt_setup_tns_ns",
+                "placeopt_hold_wns_ns",
+                "placeopt_gr_overflow",
+                "core_utilization",
+            ]
+        );
+
+        let cts_metrics = vec![
+            json!({"id":"cts_worst_optimized_skew_ns","value":0.04}),
+            json!({"id":"cts_worst_max_insertion_latency_ns","value":0.32}),
+            json!({"id":"cts_buffer_count","value":42.0}),
+            json!({"id":"clock_wirelength","value":890.5}),
+            json!({"id":"placeopt_setup_wns_ns","value":-0.08}),
+            json!({"id":"placeopt_hold_wns_ns","value":0.02}),
+            json!({"id":"clock_count","value":1.0}),
+        ];
+        assert_eq!(
+            ids("06_cts_placeopt", &cts_metrics),
+            vec![
+                "cts_worst_optimized_skew_ns",
+                "cts_worst_max_insertion_latency_ns",
+                "cts_buffer_count",
+                "clock_wirelength",
+                "placeopt_setup_wns_ns",
+                "placeopt_hold_wns_ns",
+            ]
+        );
+
+        let placeopt_cts_only = vec![
+            json!({"id":"placeopt_setup_wns_ns","value":-0.08}),
+            json!({"id":"placeopt_hold_wns_ns","value":0.02}),
+            json!({"id":"clock_count","value":1.0}),
+            json!({"id":"core_utilization","value":0.64}),
+        ];
+        assert_eq!(
+            ids("06_cts_placeopt", &placeopt_cts_only),
+            vec![
+                "placeopt_setup_wns_ns",
+                "placeopt_hold_wns_ns",
+                "clock_count",
+                "core_utilization",
+            ]
+        );
+
+        let routing_metrics = vec![
+            json!({"id":"route_wirelength","value":4500.0}),
+            json!({"id":"route_via_count","value":912.0}),
+            json!({"id":"placeopt_gr_overflow","value":0.0}),
+            json!({"id":"placeopt_setup_wns_ns","value":-0.03}),
+            json!({"id":"placeopt_hold_wns_ns","value":0.04}),
+            json!({"id":"placeopt_pre_dr_setup_wns_ns","value":-0.05}),
+        ];
+        assert_eq!(
+            ids("07_routing_placeopt", &routing_metrics),
+            vec![
+                "route_wirelength",
+                "route_via_count",
+                "placeopt_gr_overflow",
+                "placeopt_setup_wns_ns",
+                "placeopt_hold_wns_ns",
+                "placeopt_pre_dr_setup_wns_ns",
+            ]
         );
     }
 }
