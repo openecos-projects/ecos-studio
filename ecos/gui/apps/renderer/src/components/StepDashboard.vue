@@ -1049,6 +1049,7 @@ import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import { useI18n } from '@/i18n'
 import ChipViewerLayoutActions from './step-dashboard/ChipViewerLayoutActions.vue'
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import { formatStepToolName, StepEnum, sameFlowStepName } from '@/api/type'
 import { useStepDashboardData } from '@/composables/useStepDashboardData'
 import { useStepConfigInfo } from '@/composables/useStepConfigInfo'
@@ -1145,11 +1146,17 @@ const showStepConfiguration = ref(false)
 const dataSummaryFocusId = ref<string | null>(null)
 const imagePreview = ref({ label: '', url: '', visible: false })
 
-const chipViewerStep = computed(() =>
-  Object.values(StepEnum).find(
-    (step) => step.trim().toLowerCase() === currentStep.value.trim().toLowerCase(),
-  ),
-)
+const chipViewerStep = computed(() => {
+  const raw = currentStep.value.trim()
+  if (!raw) return undefined
+  const rawLower = raw.toLowerCase()
+  const key = eccFlowStepKey(raw)
+  const matched = Object.values(StepEnum).find(
+    (step) => step.trim().toLowerCase() === rawLower || eccFlowStepKey(step) === key,
+  )
+  if (!matched) return undefined
+  return /^[a-z][a-z0-9_]*$/.test(raw) ? raw : matched
+})
 const chipViewerAvailable = computed(() =>
   canOpenChipViewer({
     chipViewerBusy: chipViewerBusy.value,
@@ -1159,11 +1166,16 @@ const chipViewerAvailable = computed(() =>
   }),
 )
 const currentFlowStage = computed(() => {
-  const step = (data.value?.step ?? currentStep.value).trim().toLowerCase()
+  const step = (data.value?.step ?? currentStep.value).trim()
+  if (!step) return undefined
+  const stepLower = step.toLowerCase()
+  const stepKey = eccFlowStepKey(step)
   return flowStages.value.find(
     (stage) =>
-      stage.path.trim().toLowerCase() === step ||
-      stage.label.trim().toLowerCase() === step,
+      stage.path.trim().toLowerCase() === stepLower ||
+      stage.label.trim().toLowerCase() === stepLower ||
+      eccFlowStepKey(stage.path) === stepKey ||
+      sameFlowStepName(stage.path, step),
   )
 })
 const basicInfo = computed(() => {
@@ -1215,13 +1227,12 @@ const staCorners = computed(() => {
   )
 })
 const isSynthesisStep = computed(
-  () => (data.value?.step ?? currentStep.value).trim().toLowerCase() === 'synthesis',
+  () => eccFlowStepKey(data.value?.step ?? currentStep.value) === 'synthesis',
 )
-const isLecStep = computed(() =>
-  ['lec', 'postroutelec'].includes(
-    (data.value?.step ?? currentStep.value).trim().toLowerCase(),
-  ),
-)
+const isLecStep = computed(() => {
+  const key = eccFlowStepKey(data.value?.step ?? currentStep.value)
+  return key === 'lec' || key === 'postroutelec' || key.startsWith('lec@')
+})
 const lecStatusLabel = computed(() => {
   switch (data.value?.lecInsights?.status) {
     case 'proven':

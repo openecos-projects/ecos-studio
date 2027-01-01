@@ -456,3 +456,345 @@ it('does not turn skipped routing stages and unknown layer counts into clean zer
     routingLayers: [{ wireLenUm: null, patchNum: null }],
   })
 })
+
+it('detects PlaceOpt CTS from placeopt feature facts, cts.db.json, qor_metrics.json, and geometry manifest', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('home/flow.json', {
+    steps: [
+      { name: 'cts', tool: 'placeopt', directory: '06_cts_placeopt', state: 'Success' },
+    ],
+  })
+  await put('06_cts_placeopt/feature/cts.step.json', {
+    run: { state: 'Success' },
+    placeopt: {
+      placeopt_setup_wns_ns: -0.05,
+      placeopt_setup_tns_ns: -0.18,
+      placeopt_hold_wns_ns: 0.04,
+      placeopt_hold_tns_ns: 0,
+    },
+  })
+  await put('06_cts_placeopt/feature/cts.db.json', {
+    'Design Layout': { design_dbu: 1000 },
+    Instances: { clock: { num: 42, area: 185.5 } },
+    Nets: { num_clock: 1, wire_len_clock: 1245.5 },
+  })
+  await put('06_cts_placeopt/analysis/qor_metrics.json', {
+    metrics: [
+      { id: 'cts_worst_optimized_skew_ns', value: 0.03 },
+      { id: 'cts_worst_max_insertion_latency_ns', value: 0.25 },
+    ],
+  })
+
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: false,
+    clockCellCount: 42,
+    clockCellArea: 185.5,
+    totalClockWirelength: 1245.5,
+    setupWnsNs: -0.05,
+    setupTnsNs: -0.18,
+    holdWnsNs: 0.04,
+    holdTnsNs: 0,
+    worstSkewNs: 0.03,
+    worstLatencyNs: 0.25,
+    clocks: [],
+  })
+
+  // Unstarted or failed CTS does not expose stale PlaceOpt CTS artifacts.
+  await put('home/flow.json', {
+    steps: [
+      { name: 'cts', tool: 'placeopt', directory: '06_cts_placeopt', state: 'Unstart' },
+    ],
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+})
+
+it('marks PlaceOpt CTS layoutAvailable using Chip Viewer materialization rules', async (ctx) => {
+  const { put, read } = await fixture(ctx)
+  await put('home/parameters.json', { Design: 'gcd', 'Top module': 'gcd', PDK: 'ics55' })
+  await put('home/flow.json', {
+    steps: [
+      { name: 'cts', tool: 'placeopt', directory: '06_cts_placeopt', state: 'Success' },
+    ],
+  })
+  // Non-canonical top-level output/geometry.manifest, unrelated DEF, uncompressed DEF
+  // without a headless marker, and pre_edit DEF are all unavailable for Chip Viewer.
+  await put('06_cts_placeopt/output/geometry.manifest', 'schema_version=2\n')
+  await put('06_cts_placeopt/output/old.def.gz', 'DEF')
+  await put('06_cts_placeopt/output/gcd_cts.def', 'DEF')
+  await put('06_cts_placeopt/output/gcd_cts.pre_edit.def.gz', 'DEF')
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  // Declared compressed DEF matches workspaceResourceService & canMaterialize.
+  await put('06_cts_placeopt/output/gcd_cts.def.gz', 'DEF')
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: true,
+  })
+
+  // An unready headless marker owns the attempt and blocks fallback to the declared DEF.
+  await put('06_cts_placeopt/output/geometry/headless.json', {
+    mode: 'headless',
+    schema_version: 2,
+    ready: false,
+    step: 'cts',
+    attempt_id: 'a1',
+    sidecars_dir: 'geometry_sidecars/a1',
+    def: 'gcd_cts.def',
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  // A valid ready headless marker enables materialization on its referenced DEF.
+  await put('06_cts_placeopt/output/geometry/headless.json', {
+    mode: 'headless',
+    schema_version: 2,
+    ready: true,
+    step: 'cts',
+    attempt_id: 'a1',
+    sidecars_dir: 'geometry_sidecars/a1',
+    def: 'gcd_cts.def',
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: true,
+  })
+
+  // A truncated/incomplete canonical geometry.manifest fails production validation
+  // and disables Open CTS rather than falling back to materialization.
+  await put('06_cts_placeopt/output/geometry/geometry.manifest', 'schema_version=2\n')
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  // A schema v2 manifest missing required sidecars also stays unavailable.
+  const requiredFiles = [
+    'meta',
+    'shapes',
+    'owners',
+    'payload',
+    'names',
+    'name_index',
+    'sidmap',
+    'masters_geom',
+    'masters_rects',
+    'vias_geom',
+    'vias_rects',
+    'instances',
+    'via_instances',
+    'grids',
+    'wires',
+  ] as const
+  const v2Manifest = [
+    'schema_version=2',
+    'shape_count=1',
+    'owner_count=1',
+    'payload_size=0',
+    'instance_count=0',
+    'via_instance_count=0',
+    'master_geom_count=0',
+    'via_geom_count=0',
+    'wire_count=0',
+    ...requiredFiles.map((key) => `${key}=${key}.bin`),
+  ].join('\n')
+  await put('06_cts_placeopt/output/geometry/geometry.manifest', v2Manifest + '\n')
+  for (const key of requiredFiles.slice(0, -1)) {
+    await put(`06_cts_placeopt/output/geometry/${key}.bin`, 'ok')
+  }
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  // Completing every required sidecar makes the geometry snapshot valid.
+  await put('06_cts_placeopt/output/geometry/wires.bin', 'ok')
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: true,
+  })
+})
+
+it('gates CTS layoutAvailable on ledger resolution and reconciles digest-matching state.json', async (ctx) => {
+  // 1. Filesystem-fallback CTS outside flow.json exposes metrics, not Open CTS.
+  const { put, read } = await fixture(ctx)
+  await put('home/flow.json', {
+    steps: [
+      {
+        name: 'placement',
+        tool: 'placeopt',
+        directory: '05_placement_placeopt',
+        state: 'Success',
+      },
+    ],
+  })
+  await put('06_cts_placeopt/feature/cts.step.json', {
+    placeopt: { placeopt_setup_wns_ns: -0.15 },
+  })
+  const requiredFiles = [
+    'meta',
+    'shapes',
+    'owners',
+    'payload',
+    'names',
+    'name_index',
+    'sidmap',
+    'masters_geom',
+    'masters_rects',
+    'vias_geom',
+    'vias_rects',
+    'instances',
+    'via_instances',
+    'grids',
+    'wires',
+  ] as const
+  const v2Manifest = [
+    'schema_version=2',
+    'shape_count=1',
+    'owner_count=1',
+    'payload_size=0',
+    'instance_count=0',
+    'via_instance_count=0',
+    'master_geom_count=0',
+    'via_geom_count=0',
+    'wire_count=0',
+    ...requiredFiles.map((key) => `${key}=${key}.bin`),
+  ].join('\n')
+  await put('06_cts_placeopt/output/geometry/geometry.manifest', v2Manifest + '\n')
+  for (const key of requiredFiles) {
+    await put(`06_cts_placeopt/output/geometry/${key}.bin`, 'ok')
+  }
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: false,
+    setupWnsNs: -0.15,
+  })
+
+  // 2. Digest-matching flow.json with old Success + Incomplete state.json excludes CTS
+  // (digest matches Python results_digest with float 128.0 preserved).
+  const flowRaw =
+    '{"schema_version":3,"step_results_digest":"sha256:9284f696243aeea5195d2f18f3ef1ed1dad3917a67088d7ecf2caff8a9ae3d57","steps":[{"name":"cts","tool":"placeopt","directory":"06_cts_placeopt","state":"Success","peak memory (mb)":128.0,"info":{"execution":{"run_id":"r2"},"other":"ignored"}}]}'
+  await put('home/flow.json', flowRaw)
+  await put('06_cts_placeopt/state.json', {
+    schema_version: 1,
+    step: 'cts',
+    tool: 'placeopt',
+    state: 'Incomplete',
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  // 3. Externally edited flow.json (digest mismatch) ignores state.json and keeps Success.
+  await put(
+    'home/flow.json',
+    flowRaw.replace(
+      'sha256:9284f696243aeea5195d2f18f3ef1ed1dad3917a67088d7ecf2caff8a9ae3d57',
+      'sha256:0000',
+    ),
+  )
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: true,
+  })
+
+  // 4. Equivalent Python float spellings (128.00 / 1.28e2) match the same digest,
+  // and schema-3 CTS records missing `directory` cannot claim layoutAvailable.
+  await put(
+    'home/flow.json',
+    '{"schema_version":3,"step_results_digest":"sha256:9284f696243aeea5195d2f18f3ef1ed1dad3917a67088d7ecf2caff8a9ae3d57","steps":[{"name":"cts","tool":"placeopt","directory":"06_cts_placeopt","state":"Success","peak memory (mb)":1.28e2,"info":{"execution":{"run_id":"r2"},"other":"ignored"}}]}',
+  )
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  await put('home/flow.json', {
+    schema_version: 3,
+    steps: [{ name: 'cts', tool: 'placeopt', state: 'Success' }],
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: false,
+  })
+
+  // Invalid directory names rejected by isWorkspaceStepDirectory (e.g. trailing dot)
+  // and legacy records whose inferred dir differs from the discovered dir stay disabled.
+  await put('home/flow.json', {
+    schema_version: 3,
+    steps: [
+      {
+        name: 'cts',
+        tool: 'placeopt',
+        directory: '06_cts_placeopt.',
+        state: 'Success',
+      },
+    ],
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: false,
+    layoutAvailable: false,
+  })
+
+  await put('home/flow.json', {
+    schema_version: 2,
+    steps: [{ name: 'cts', tool: 'ecc', state: 'Success' }],
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: false,
+  })
+
+  // A schema-3 record whose tool does not expose layout resources stays disabled.
+  await put('home/flow.json', {
+    schema_version: 3,
+    steps: [
+      {
+        name: 'cts',
+        tool: 'unknown',
+        directory: '06_cts_placeopt',
+        state: 'Success',
+      },
+    ],
+  })
+  expect((await read('timing')).timing?.cts).toMatchObject({
+    available: true,
+    layoutAvailable: false,
+  })
+
+  // 5. Reconciled Incomplete STA state suppresses stale STA timing enrichment.
+  const staFlow =
+    '{"schema_version":3,"step_results_digest":"sha256:4e179857df5ee9a4cc48ef83d186112560ed4ef8f1e1e082c4efb5e7c0bb32b5","steps":[{"name":"routing","tool":"placeopt","directory":"07_routing_placeopt","state":"Success","peak memory (mb)":256.5},{"name":"sta","tool":"ecc","directory":"14_sta_ecc","state":"Success","info":{"execution":{"run_id":"r1"}}}]}'
+  await put('home/flow.json', staFlow)
+  await put('14_sta_ecc/feature/sta.step.json', {
+    sta: {
+      loaded_corners: ['tt_25/nom'],
+      signoff_metrics: {
+        setup: { worst_wns_ns: 1.2 },
+        corners: [{ sta_corner: 'tt_25/nom', availability: 'available' }],
+      },
+    },
+  })
+  await put('14_sta_ecc/feature/tt_25/nom/qor_summary.json', {
+    summary: { setup: { wns: 1.2, tns: 0, nvp: 0 } },
+  })
+  await put('14_sta_ecc/state.json', {
+    schema_version: 1,
+    step: 'sta',
+    tool: 'ecc',
+    state: 'Incomplete',
+  })
+  expect((await read('timing')).timing).toMatchObject({
+    available: false,
+    corners: [],
+  })
+})

@@ -80,21 +80,77 @@ const clocks = computed(() => {
     ),
   ]
 })
-const overhead = computed(() => {
+const overhead = computed<AnalysisKpi[]>(() => {
   const c = cts.value
-  return [
-    { label: t('buffers'), value: num(c?.bufferNum), detail: area(c?.bufferArea) },
-    { label: t('levels'), value: num(c?.maxLevel) },
-    {
-      label: t('bufferDepth'),
-      value: num(c?.minBufferDepth) + ' – ' + num(c?.maxBufferDepth),
-    },
-    {
+  if (!c) return []
+  const hasLegacyCts =
+    c.bufferNum != null ||
+    c.bufferArea != null ||
+    c.maxLevel != null ||
+    c.minBufferDepth != null ||
+    c.maxBufferDepth != null ||
+    c.clocks.length > 0
+  const cards: AnalysisKpi[] = hasLegacyCts
+    ? [
+        { label: t('buffers'), value: num(c.bufferNum), detail: area(c.bufferArea) },
+        { label: t('levels'), value: num(c.maxLevel) },
+        {
+          label: t('bufferDepth'),
+          value: num(c.minBufferDepth) + ' – ' + num(c.maxBufferDepth),
+        },
+        {
+          label: t('clockLength'),
+          value: wire(c.totalClockWirelength),
+          detail: wire(c.maxClockWirelength),
+        },
+      ]
+    : []
+  if (!hasLegacyCts && (c.clockCellCount != null || c.clockCellArea != null)) {
+    cards.push({
+      label: t('clockCells'),
+      value: num(c.clockCellCount),
+      detail: area(c.clockCellArea),
+    })
+  }
+  if (c.setupWnsNs != null || c.setupTnsNs != null) {
+    cards.push({
+      label: t('setup') + ' · WNS',
+      value: ns(c.setupWnsNs),
+      detail: 'TNS ' + tnsText(c.setupTnsNs) + ' ns',
+      tone: slackTone({
+        wnsNs: c.setupWnsNs ?? null,
+        tnsNs: c.setupTnsNs ?? null,
+        nvp: null,
+      }),
+    })
+  }
+  if (c.holdWnsNs != null || c.holdTnsNs != null) {
+    cards.push({
+      label: t('hold') + ' · WNS',
+      value: ns(c.holdWnsNs),
+      detail: 'TNS ' + tnsText(c.holdTnsNs) + ' ns',
+      tone: slackTone({
+        wnsNs: c.holdWnsNs ?? null,
+        tnsNs: c.holdTnsNs ?? null,
+        nvp: null,
+      }),
+    })
+  }
+  if (!hasLegacyCts && (c.totalClockWirelength != null || c.maxClockWirelength != null)) {
+    cards.push({
       label: t('clockLength'),
-      value: wire(c?.totalClockWirelength),
-      detail: wire(c?.maxClockWirelength),
-    },
-  ]
+      value: wire(c.totalClockWirelength),
+      detail: wire(c.maxClockWirelength),
+    })
+  }
+  if (c.clocks.length === 0 && (c.worstSkewNs != null || c.worstLatencyNs != null)) {
+    cards.push({
+      label: t('skew'),
+      value: time(c.worstSkewNs),
+      detail: time(c.worstLatencyNs),
+    })
+  }
+  return cards
 })
 </script>
 <template>
@@ -132,7 +188,11 @@ const overhead = computed(() => {
           <button
             class="ea-btn"
             type="button"
-            :disabled="sub === 'cts' ? !cts?.available : !timing.available"
+            :disabled="
+              sub === 'cts'
+                ? !(cts?.layoutAvailable ?? cts?.available)
+                : !timing.available
+            "
             @click="emit('open-layout', sub)"
           >
             {{ t('layoutStep', sub === 'cts' ? t('cts') : t('sta')) }} ↗
@@ -145,8 +205,8 @@ const overhead = computed(() => {
         @tune="emit('open-params-step', 'cts')"
       />
       <template v-else-if="sub === 'cts' && cts?.available">
-        <AnalysisKpiStrip :items="overhead" />
-        <section class="ea-card">
+        <AnalysisKpiStrip v-if="overhead.length" :items="overhead" />
+        <section v-if="cts.clocks.length" class="ea-card">
           <h3>{{ t('clockTable') }}</h3>
           <div class="ea-scroll">
             <table>

@@ -589,4 +589,129 @@ describe('analyzeWorkspaceQor', () => {
       ['STA', 1],
     ])
   })
+
+  it('groups all 9 PlaceOpt metrics under Place, CTS, and Route in QoR steps and comparison metrics', () => {
+    const makeMetric = (
+      id: string,
+      scope: string,
+      sourcePath: string,
+      value: number,
+    ) => ({
+      analysis_group: 'placeopt_optimization',
+      category: 'timing' as const,
+      confidence: 'high' as const,
+      corner: null,
+      corner_context: null,
+      direction: id.includes('overflow')
+        ? ('lower_is_better' as const)
+        : ('higher_is_better' as const),
+      display_name: id,
+      id,
+      project_role: 'trend' as const,
+      rating: { gate: false, score: false, trend: true },
+      scope,
+      source: { kind: 'feature', path: sourcePath, selector: `/placeopt/${id}` },
+      step_role: 'secondary' as const,
+      unit: id.includes('overflow') ? 'count' : 'ns',
+      value,
+    })
+    const facts = {
+      metrics: [
+        makeMetric(
+          'placeopt_setup_wns_ns',
+          'placeopt_optimization',
+          'feature/placement.step.json',
+          -0.2,
+        ),
+        makeMetric(
+          'placeopt_setup_tns_ns',
+          'placeopt_optimization',
+          'feature/placement.step.json',
+          -1.5,
+        ),
+        makeMetric(
+          'placeopt_hold_wns_ns',
+          'placeopt_optimization',
+          'feature/cts.step.json',
+          0.05,
+        ),
+        makeMetric(
+          'placeopt_hold_tns_ns',
+          'placeopt_optimization',
+          'feature/cts.step.json',
+          0,
+        ),
+        makeMetric(
+          'placeopt_gr_overflow',
+          'placeopt_optimization',
+          'feature/routing.step.json',
+          3,
+        ),
+        makeMetric(
+          'placeopt_pre_dr_setup_wns_ns',
+          'placeopt_pre_dr',
+          'feature/routing.step.json',
+          -0.1,
+        ),
+        makeMetric(
+          'placeopt_pre_dr_setup_tns_ns',
+          'placeopt_pre_dr',
+          'feature/routing.step.json',
+          -0.4,
+        ),
+        makeMetric(
+          'placeopt_pre_dr_hold_wns_ns',
+          'placeopt_pre_dr',
+          'feature/routing.step.json',
+          0.02,
+        ),
+        makeMetric(
+          'placeopt_pre_dr_hold_tns_ns',
+          'placeopt_pre_dr',
+          'feature/routing.step.json',
+          0,
+        ),
+      ],
+      flow: {
+        steps: [
+          { name: 'placement', state: 'Success' },
+          { name: 'cts', state: 'Success' },
+          { name: 'routing', state: 'Success' },
+        ],
+      },
+      qorSnapshotExtension: qorSnapshotExtension(),
+    }
+    const manifest = {
+      project_id: 'project-1',
+      name: 'demo',
+      design_name: 'gcd',
+      workspaces: [workspace('current', 'Current')],
+      qor_baseline: null,
+    } as ProjectManifest
+
+    const analyzed = analyzeWorkspaceQor(manifest, 'current', { current: facts })
+    expect(analyzed.qor.status).toBe('ready')
+    if (analyzed.qor.status === 'ready') {
+      expect(analyzed.qor.data.metrics.every((m) => m.stepId !== '')).toBe(true)
+      expect(
+        analyzed.qor.data.steps.map((step) => [step.stepId, step.summaryMetricCount]),
+      ).toEqual([
+        ['Place', 2],
+        ['CTS', 2],
+        ['Route', 5],
+      ])
+    }
+    const qorInput = projectQorInputForWorkspace(manifest, 'current', facts)
+    expect(qorInput?.normalizedMetrics?.map((m) => [m.step, m.metricName])).toEqual([
+      ['Place', 'placeopt_setup_wns_ns'],
+      ['Place', 'placeopt_setup_tns_ns'],
+      ['CTS', 'placeopt_hold_wns_ns'],
+      ['CTS', 'placeopt_hold_tns_ns'],
+      ['Route', 'placeopt_gr_overflow'],
+      ['Route', 'placeopt_pre_dr_setup_wns_ns'],
+      ['Route', 'placeopt_pre_dr_setup_tns_ns'],
+      ['Route', 'placeopt_pre_dr_hold_wns_ns'],
+      ['Route', 'placeopt_pre_dr_hold_tns_ns'],
+    ])
+  })
 })

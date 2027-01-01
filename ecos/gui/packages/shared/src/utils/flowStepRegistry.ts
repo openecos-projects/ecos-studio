@@ -409,6 +409,26 @@ export function eccCliFlowStepId(value: string): string {
   return cliStepIds.get(eccFlowStepKey(value)) ?? value
 }
 
+const KNOWN_ECC_STEP_DIR_SUFFIX =
+  /_(?:kepler_formal|yosys_lec|dreamplace|placeopt|klayout|kepler|yosys|sizer|ecc)$/i
+
+/**
+ * Resolve a known ECC step directory name (e.g. `07_routing_placeopt`,
+ * `08_filler_ecc`, `12_post_route_lec_kepler_formal`, `place_dreamplace`) to
+ * its normalized ECC step key. Returns `null` for bare names or unknown
+ * runtime selectors (such as `routing_magic` or `01_cts`).
+ */
+export function eccStepDirectoryKey(value: string): string | null {
+  const trimmed = String(value).trim()
+  if (!trimmed || trimmed.toLowerCase().startsWith('lec@')) return null
+  const withoutIndex = trimmed.replace(/^\d+_/, '')
+  if (!KNOWN_ECC_STEP_DIR_SUFFIX.test(withoutIndex)) return null
+  const stem = withoutIndex.replace(KNOWN_ECC_STEP_DIR_SUFFIX, '')
+  if (!stem) return null
+  const key = eccFlowStepKey(stem)
+  return cliStepIds.has(key) ? key : null
+}
+
 /** Normalized-name → canonical id index built from id, label, eccNames, aliases. */
 const FLOW_STEP_BY_NAME: ReadonlyMap<string, ProjectManifestFlowStep> = (() => {
   const map = new Map<string, ProjectManifestFlowStep>()

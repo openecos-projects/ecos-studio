@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, realpath, rename, unlink } from 'node:fs/promises'
+import { lstat, open, realpath, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { reconcileFlowDocumentText } from './flowStepProjection'
 import { isPathWithinRoot } from './pathScope'
 import { electronLogger } from './logger'
 import { parse } from 'smol-toml'
@@ -51,7 +52,12 @@ async function readJson(path: string): Promise<unknown> {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
     throw new Error('Invalid Replay document')
   return value as Record<string, unknown>
 }
@@ -80,15 +86,38 @@ export async function replaySettings(workspace: string): Promise<{ enabled: bool
     const params = record(
       parse(await readReplayDocument(await inside(root, path))),
     ).params
-    const settings = params && record(params).replay
-    if (!settings) return { enabled: false }
+    // Mirror ecc/chipcompiler/replay/settings.py: missing replay config means enabled.
+    if (params === undefined) return { enabled: true }
+    const settings = record(params).replay
+    if (settings === undefined) return { enabled: true }
     const enabled = record(settings).enabled
-    if (enabled !== undefined && typeof enabled !== 'boolean')
-      throw new Error('Invalid Replay setting')
-    return { enabled: enabled === true }
+    if (enabled === undefined) return { enabled: true }
+    if (typeof enabled !== 'boolean') throw new Error('Invalid Replay setting')
+    return { enabled }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { enabled: false }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { enabled: true }
     throw error
+  }
+}
+
+async function readStepStateNoFollow(
+  root: string,
+  stepDir: string,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const dirPath = join(root, stepDir)
+    const dirStat = await lstat(dirPath)
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return null
+    const statePath = join(dirPath, 'state.json')
+    const fileStat = await lstat(statePath)
+    if (!fileStat.isFile() || fileStat.isSymbolicLink()) return null
+    const resolved = await inside(root, statePath)
+    const parsed = JSON.parse(await readReplayDocument(resolved))
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
   }
 }
 
@@ -97,7 +126,11 @@ export async function buildReplayCatalog(workspace: string): Promise<string> {
     throw new Error('Replay capture is not enabled for this Workspace')
   const root = await realpath(workspace)
   const home = await inside(root, join(root, 'home'))
-  const flow = record(await readJson(await inside(root, join(home, 'flow.json'))))
+  const rawFlow = await readReplayDocument(await inside(root, join(home, 'flow.json')))
+  const reconciled = await reconcileFlowDocumentText(rawFlow, (dir) =>
+    readStepStateNoFollow(root, dir),
+  )
+  const flow = record(reconciled ?? JSON.parse(rawFlow))
   if (!Array.isArray(flow.steps) || !flow.steps.length)
     throw new Error('Workspace has no flow steps')
   const steps = await Promise.all(flow.steps.map((raw) => inspectStep(root, raw)))

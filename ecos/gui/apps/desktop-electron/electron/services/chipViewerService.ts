@@ -1,11 +1,15 @@
-import { resolveChipViewerEditDomain } from './chipViewer/chipViewerEditDomain'
+import {
+  chipViewerEccStepId,
+  chipViewerSessionStepKey,
+  chipViewerStepKey,
+  resolveChipViewerEditDomain,
+} from './chipViewer/chipViewerEditDomain'
 import {
   handleWireControl,
   parseNativeSessionControlCommand,
   type NativeSessionControlCommand,
   type WireEditRuntime,
 } from './chipViewer/chipViewerWireEdits'
-import { eccFlowStepKey } from '@ecos-studio/shared'
 import type { ViewerEditHandler } from './chipViewer/chipViewerProcessRegistry'
 import { readCoreBounds } from './macroCoreBounds'
 import {
@@ -26,6 +30,7 @@ import {
 import { mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
+  eccStepDirectoryKey,
   type ChipViewerFocusTargetRequest,
   type ChipViewerNotifyUpdatingRequest,
   type ChipViewerOpenRequest,
@@ -661,6 +666,8 @@ export class ChipViewerService {
           },
         }
       },
+      resolveStepDirectory: (workspacePath, step) =>
+        this.resolveStepDirectoryName(workspacePath, step),
       launch: (request, mode, fixedScope) =>
         this.openOnce(request.step, request.projectPath, mode, request, fixedScope),
     })
@@ -1098,7 +1105,7 @@ export class ChipViewerService {
   async setOverlay(
     request: ChipViewerSetOverlayRequest,
   ): Promise<ChipViewerSetOverlayResult> {
-    const session = this.requireVisualSession(request)
+    const session = await this.requireVisualSession(request)
     const data = await sendVisualCommand(this.visualIpcIo(), session, {
       cmd: 'set_overlay',
       kind: request.kind,
@@ -1111,7 +1118,7 @@ export class ChipViewerService {
   async visualFocusTarget(
     request: ChipViewerVisualFocusTargetRequest,
   ): Promise<ChipViewerVisualFocusTargetResult> {
-    const session = this.requireVisualSession(request)
+    const session = await this.requireVisualSession(request)
     const data = await sendVisualCommand(this.visualIpcIo(), session, {
       cmd: 'focus_target',
       kind: request.kind,
@@ -1124,7 +1131,7 @@ export class ChipViewerService {
   async captureViewport(
     request: ChipViewerCaptureViewportRequest,
   ): Promise<ChipViewerCaptureViewportResult> {
-    const session = this.requireVisualSession(request)
+    const session = await this.requireVisualSession(request)
     for (const dimension of [request.width, request.height]) {
       if (dimension !== undefined && !isCaptureDimension(dimension)) {
         throw new Error(
@@ -1168,15 +1175,20 @@ export class ChipViewerService {
     }
   }
 
-  private requireVisualSession(request: ChipViewerTargetRef): VisualIpcSession {
+  private async requireVisualSession(
+    request: ChipViewerTargetRef,
+  ): Promise<VisualIpcSession> {
     // Studio reuses a process across steps and opens editable steps in edit mode.
     const { projectPath, step, mode } = request
+    const workspacePath = resolve(projectPath)
     const actualMode =
       resolveChipViewerEditDomain(step, mode) === 'none' ? (mode ?? 'view') : 'edit'
+    const expectedDir = await this.resolveExpectedStepDirectory(workspacePath, step)
     const viewer = this.nativeViewers.processes.find(
-      resolve(projectPath),
+      workspacePath,
       actualMode,
       step,
+      expectedDir,
     )
     const id = viewer?.launchResult.ipcSessionId
     const session =
@@ -1232,13 +1244,59 @@ export class ChipViewerService {
     }
   }
 
+  private async resolveStepDirectoryName(
+    workspacePath: string,
+    step: string,
+  ): Promise<string | null> {
+    const info = await this.options.workspaceResourceService.resolveStepInfoForWorkspace(
+      { id: 'layout', step },
+      workspacePath,
+    )
+    if (info.step && chipViewerStepKey(info.step) !== chipViewerStepKey(step)) {
+      return null
+    }
+    const manifest = info.info.geometryManifest
+    if (typeof manifest === 'string' && manifest.length > 0) {
+      return basename(dirname(dirname(dirname(manifest))))
+    }
+    const outputFile = info.info.def ?? info.info.image ?? info.info.gds ?? info.info.db
+    if (typeof outputFile === 'string' && outputFile.length > 0) {
+      return basename(dirname(dirname(outputFile)))
+    }
+    return null
+  }
+
+  private async resolveExpectedStepDirectory(
+    workspacePath: string,
+    step: string,
+  ): Promise<string | undefined> {
+    if (eccStepDirectoryKey(step) !== null) return undefined
+    const sessions = this.nativeViewers.processes.forWorkspace(workspacePath)
+    if (
+      sessions.length === 0 ||
+      (sessions.length === 1 && sessions[0]!.state.mode !== 'edit')
+    ) {
+      return undefined
+    }
+    const resolved = await this.resolveStepDirectoryName(workspacePath, step).catch(
+      () => null,
+    )
+    return resolved ?? undefined
+  }
+
   async isOpen(request: ChipViewerOpenRequest): Promise<ChipViewerOpenStatus> {
     const workspacePath = resolve(request.projectPath)
     const saving = this.savingProjectPaths.has(workspacePath)
     if (request.includeWorkspaceState) {
+      const requestedStep = request.step === 'Home' ? undefined : request.step
+      const expectedDir =
+        requestedStep !== undefined
+          ? await this.resolveExpectedStepDirectory(workspacePath, requestedStep)
+          : undefined
       const status = this.nativeViewers.processes.status(
         workspacePath,
-        request.step === 'Home' ? undefined : request.step,
+        requestedStep,
+        expectedDir,
       )
       return { workspacePath, open: status.state?.open ?? false, saving, ...status }
     }
@@ -1248,12 +1306,20 @@ export class ChipViewerService {
     )
     const loading = this.replayLoadingSessions.get(key)
     const replayLoading = loading ? await loading.progress.read() : undefined
+    const expectedDir =
+      request.mode !== 'replay'
+        ? await this.resolveExpectedStepDirectory(workspacePath, request.step)
+        : undefined
     return {
       open:
         this.openingViewers.has(key) ||
         (this.openViewerCounts.get(key) ?? 0) > 0 ||
         (request.mode !== 'replay' &&
-          this.nativeViewers.processes.hasProcess(workspacePath, request.step)),
+          this.nativeViewers.processes.hasProcess(
+            workspacePath,
+            request.step,
+            expectedDir,
+          )),
       ...(saving ? { saving: true } : {}),
       ...(replayLoading ? { replayLoading } : {}),
     }
@@ -1314,7 +1380,7 @@ export class ChipViewerService {
   }
 
   private viewerKey(projectPath: string, step: string): string {
-    return `${resolve(projectPath)}\u0000${step.trim()}`
+    return `${resolve(projectPath)}\u0000${step === 'replay' ? 'replay' : chipViewerSessionStepKey(step)}`
   }
 
   private async launchViewer(
@@ -1935,13 +2001,32 @@ export class ChipViewerService {
           step: target.step,
           geometryManifestPath: target.manifest,
         }
+        const canonicalStep = chipViewerEccStepId(context.step)
         if (
-          eccFlowStepKey(context.step) !== eccFlowStepKey(layoutEdit.step) ||
-          target.manifest !== layoutEdit.geometryManifestPath
+          command.action !== 'discard' &&
+          command.patch?.step !== undefined &&
+          command.patch.step !== context.step &&
+          eccStepDirectoryKey(command.patch.step) === null
+        ) {
+          const patchDir = await this.resolveStepDirectoryName(
+            layoutEdit.projectPath,
+            command.patch.step,
+          ).catch(() => null)
+          const targetDir = basename(dirname(dirname(dirname(target.manifest))))
+          if (patchDir && patchDir.toLowerCase() !== targetDir.toLowerCase()) {
+            throw new Error('Patch step does not match the open snapshot')
+          }
+        }
+        if (
+          command.action !== 'discard' &&
+          (canonicalStep !== context.step ||
+            eccStepDirectoryKey(context.step) !== null ||
+            chipViewerStepKey(context.step) !== chipViewerStepKey(layoutEdit.step) ||
+            target.manifest !== layoutEdit.geometryManifestPath)
         ) {
           const saved = await this.snapshotResolver.resolveSaved(
             layoutEdit.projectPath,
-            context.step,
+            canonicalStep,
             'view',
             true,
           )

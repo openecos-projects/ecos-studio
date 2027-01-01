@@ -382,4 +382,96 @@ describe('StepDashboard committed Snapshot rendering', () => {
       /\.reports-card\.is-sta-report-card \.report-copy small\s*{[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/s,
     )
   })
+
+  it('enables Chip Viewer and recognizes persisted ECC step names like placement, routing, and post_route_lec', async () => {
+    const placementDetail = detail()
+    placementDetail.step = {
+      stepId: 'placement',
+      order: 4,
+      name: 'placement',
+      state: 'succeeded',
+      toolId: 'placeopt',
+    }
+    placementDetail.artifacts.push({
+      artifactId: 'geometry-placement',
+      availability: 'available',
+      kind: 'layout_geometry',
+      name: 'gcd_placement',
+      stepId: 'placement',
+    })
+    testState.projected = []
+    testState.dashboard = {
+      currentStep: ref('placement'),
+      data: ref(snapshotStepDashboardData(placementDetail)),
+      error: ref(null),
+      loadTimingCorner: vi.fn(),
+      loading: ref(false),
+      refresh: vi.fn(),
+      timingDetailErrors: ref({}),
+      timingDetailLoading: ref([]),
+    }
+
+    const wrapper = mount(StepDashboard, {
+      global: {
+        stubs: {
+          Dialog: { template: '<div><slot /></div>' },
+          StatusPieChart: true,
+          StepConfigPanel: true,
+          TimingAnalysisDialog: true,
+          TimingCornerTable: true,
+          TimingKpis: true,
+          StepDataSummaryDialog: true,
+          StepSnapshotPanel: true,
+        },
+      },
+    })
+
+    const openBtn = wrapper.get('[aria-label="Open Chip Viewer"]')
+    expect(openBtn.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+
+    const lecDetail = detail()
+    lecDetail.step = {
+      stepId: 'post_route_lec',
+      order: 11,
+      name: 'post_route_lec',
+      state: 'succeeded',
+      toolId: 'kepler_formal',
+    }
+    lecDetail.analysis.lec = {
+      status: 'proven',
+      golden_verilog: '01_synthesis_yosys/output/gcd_synthesis.v.gz',
+      gate_verilog: '07_routing_placeopt/output/gcd_routing.v.gz',
+      golden_sha256: 'a'.repeat(64),
+      gate_sha256: 'b'.repeat(64),
+      golden_size_bytes: 1024,
+      gate_size_bytes: 2048,
+    } as never
+    testState.dashboard = {
+      currentStep: ref('post_route_lec'),
+      data: ref(snapshotStepDashboardData(lecDetail)),
+      error: ref(null),
+      loadTimingCorner: vi.fn(),
+      loading: ref(false),
+      refresh: vi.fn(),
+      timingDetailErrors: ref({}),
+      timingDetailLoading: ref([]),
+    }
+    const lecWrapper = mount(StepDashboard, {
+      global: {
+        stubs: {
+          Dialog: { template: '<div><slot /></div>' },
+          StatusPieChart: true,
+          StepConfigPanel: true,
+          TimingAnalysisDialog: true,
+          TimingCornerTable: true,
+          TimingKpis: true,
+          StepDataSummaryDialog: true,
+          StepSnapshotPanel: true,
+        },
+      },
+    })
+    expect(lecWrapper.text()).toContain('Equivalence proven')
+    lecWrapper.unmount()
+  })
 })

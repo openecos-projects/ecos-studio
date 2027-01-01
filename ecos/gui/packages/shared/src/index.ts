@@ -486,6 +486,7 @@ export {
   flowStepRegistry,
   eccFlowStepKey,
   eccCliFlowStepId,
+  eccStepDirectoryKey,
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowState,

@@ -20,6 +20,26 @@ export type StaExecution = Awaited<ReturnType<typeof readSta>>
 
 /** Shared by timing and RCX. Power-only reads never open timing path files. */
 export async function readSta(step: StepFiles) {
+  if (
+    !step.id ||
+    (step.state !== null && !/^(success|succeeded|completed)$/i.test(step.state))
+  ) {
+    return {
+      step,
+      data: {} as Fields,
+      sta: {} as Fields,
+      metrics: {} as Fields,
+      loadedCorners: [] as string[],
+      missingCorners: [] as string[],
+      executed: [] as Array<{
+        corner: string
+        configuredRole: string | null
+        processCorner: string | null
+        temperatureC: number | null
+        rcCorner: string | null
+      }>,
+    }
+  }
   const [data, publication] = await Promise.all([
     step.feature(),
     step.json('feature/sta_published_corners.json'),
@@ -211,23 +231,126 @@ async function clockDbu(lookup: StepLookup) {
 }
 
 async function readCts(lookup: StepLookup): Promise<EngineeringTimingEnrichment['cts']> {
-  const cts = fields((await lookup.step('cts').feature()).cts)
+  const ctsStep = lookup.step('cts')
+  if (
+    !ctsStep.id ||
+    (ctsStep.state !== null && !/^(success|succeeded|completed)$/i.test(ctsStep.state))
+  ) {
+    return {
+      available: false,
+      layoutAvailable: false,
+      bufferNum: null,
+      bufferArea: null,
+      maxLevel: null,
+      minBufferDepth: null,
+      maxBufferDepth: null,
+      totalClockWirelength: null,
+      maxClockWirelength: null,
+      worstSkewNs: null,
+      worstLatencyNs: null,
+      targetUnmetCount: null,
+      clocks: [],
+    }
+  }
+  const [stepFeature, dbFeature, qorMetricsDoc, layoutAvailable] = await Promise.all([
+    ctsStep.feature(),
+    ctsStep.feature('db'),
+    ctsStep.json('analysis/qor_metrics.json'),
+    ctsStep.hasLayout(),
+  ])
+  const runState = label(fields(stepFeature.run).state)
+  if (!ctsStep.state && runState && !/^(success|succeeded|completed)$/i.test(runState)) {
+    return {
+      available: false,
+      layoutAvailable: false,
+      bufferNum: null,
+      bufferArea: null,
+      maxLevel: null,
+      minBufferDepth: null,
+      maxBufferDepth: null,
+      totalClockWirelength: null,
+      maxClockWirelength: null,
+      worstSkewNs: null,
+      worstLatencyNs: null,
+      targetUnmetCount: null,
+      clocks: [],
+    }
+  }
+  const cts = fields(stepFeature.cts)
+  const placeopt = fields(stepFeature.placeopt)
+  const qorMetrics = rows(qorMetricsDoc.metrics)
+  const qorMetric = (id: string) =>
+    finite(qorMetrics.find((metric) => metric.id === id)?.value)
+  const dbClock = fields(fields(dbFeature.Instances).clock)
+  const dbNets = fields(dbFeature.Nets)
   const total = finite(cts.total_clock_wirelength)
   const max = finite(cts.max_clock_wirelength)
   const dbu = total !== null || max !== null ? await clockDbu(lookup) : null
   const quality = fields(cts.timing_quality)
+
+  const bufferNum = finite(cts.buffer_num) ?? qorMetric('cts_buffer_count')
+  const bufferArea = finite(cts.buffer_area) ?? qorMetric('cts_buffer_area')
+  const maxLevel =
+    finite(cts.max_level_of_clock_tree) ?? qorMetric('cts_clock_tree_max_level')
+  const minBufferDepth =
+    finite(cts.clock_path_min_buffer) ?? qorMetric('clock_path_min_buffer')
+  const maxBufferDepth =
+    finite(cts.clock_path_max_buffer) ?? qorMetric('clock_path_max_buffer')
+  // Legacy cts.step.json wirelengths are in DBU; qor_metrics.json and cts.db.json are in µm.
+  const totalClockWirelength =
+    ratio(total, dbu) ?? qorMetric('clock_wirelength') ?? finite(dbNets.wire_len_clock)
+  const maxClockWirelength = ratio(max, dbu) ?? qorMetric('cts_clock_wirelength_max')
+  const worstSkewNs =
+    finite(quality.worst_optimized_skew_ns) ?? qorMetric('cts_worst_optimized_skew_ns')
+  const worstLatencyNs =
+    finite(quality.worst_max_insertion_latency_ns) ??
+    qorMetric('cts_worst_max_insertion_latency_ns')
+  const targetUnmetCount =
+    finite(quality.target_unmet_count) ?? qorMetric('cts_skew_target_unmet_count')
+  const clockCellCount = finite(dbClock.num) ?? qorMetric('clock_count')
+  const clockCellArea = finite(dbClock.area) ?? qorMetric('clock_area')
+  const setupWnsNs =
+    finite(placeopt.placeopt_setup_wns_ns) ?? qorMetric('placeopt_setup_wns_ns')
+  const setupTnsNs =
+    finite(placeopt.placeopt_setup_tns_ns) ?? qorMetric('placeopt_setup_tns_ns')
+  const holdWnsNs =
+    finite(placeopt.placeopt_hold_wns_ns) ?? qorMetric('placeopt_hold_wns_ns')
+  const holdTnsNs =
+    finite(placeopt.placeopt_hold_tns_ns) ?? qorMetric('placeopt_hold_tns_ns')
+
+  const hasPlaceoptOrDbData =
+    Object.keys(placeopt).length > 0 ||
+    clockCellCount !== null ||
+    clockCellArea !== null ||
+    bufferNum !== null ||
+    totalClockWirelength !== null ||
+    worstSkewNs !== null ||
+    worstLatencyNs !== null ||
+    setupWnsNs !== null ||
+    setupTnsNs !== null ||
+    holdWnsNs !== null ||
+    holdTnsNs !== null ||
+    layoutAvailable
+
   return {
-    available: Object.keys(cts).length > 0,
-    bufferNum: finite(cts.buffer_num),
-    bufferArea: finite(cts.buffer_area),
-    maxLevel: finite(cts.max_level_of_clock_tree),
-    minBufferDepth: finite(cts.clock_path_min_buffer),
-    maxBufferDepth: finite(cts.clock_path_max_buffer),
-    totalClockWirelength: ratio(total, dbu),
-    maxClockWirelength: ratio(max, dbu),
-    worstSkewNs: finite(quality.worst_optimized_skew_ns),
-    worstLatencyNs: finite(quality.worst_max_insertion_latency_ns),
-    targetUnmetCount: finite(quality.target_unmet_count),
+    available: Object.keys(cts).length > 0 || hasPlaceoptOrDbData,
+    layoutAvailable,
+    bufferNum,
+    bufferArea,
+    maxLevel,
+    minBufferDepth,
+    maxBufferDepth,
+    totalClockWirelength,
+    maxClockWirelength,
+    worstSkewNs,
+    worstLatencyNs,
+    targetUnmetCount,
+    ...(clockCellCount !== null ? { clockCellCount } : {}),
+    ...(clockCellArea !== null ? { clockCellArea } : {}),
+    ...(setupWnsNs !== null ? { setupWnsNs } : {}),
+    ...(setupTnsNs !== null ? { setupTnsNs } : {}),
+    ...(holdWnsNs !== null ? { holdWnsNs } : {}),
+    ...(holdTnsNs !== null ? { holdTnsNs } : {}),
     clocks: rows(quality.clocks).map((row) => ({
       clock: label(row.clock) ?? '',
       sinkCount: finite(row.sink_count) ?? 0,

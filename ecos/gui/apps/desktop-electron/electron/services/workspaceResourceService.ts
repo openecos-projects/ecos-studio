@@ -1,11 +1,12 @@
 import { readdir, stat } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { openRegularFile, readBoundedHandle } from './boundedFileRead'
 import { reviewHistory } from './frontendProjectRuns'
 import { isFixedReviewRun } from './frontendReviewSettings'
 import {
   frontendReviewSettings,
   eccFlowStepKey,
+  eccStepDirectoryKey,
   isObsoleteFlowStepName,
 } from '@ecos-studio/shared'
 import type {
@@ -196,10 +197,25 @@ export class WorkspaceResourceService {
         }
       }
 
-      const stepKey = eccFlowStepKey(request.step)
-      const step = index.flow.steps.find(
-        (candidate) => eccFlowStepKey(candidate.name) === stepKey,
-      )
+      const raw = request.step.trim()
+      const rawLower = raw.toLowerCase()
+      const directKey = eccFlowStepKey(raw)
+      const dirKey = eccStepDirectoryKey(raw)
+      const step =
+        index.flow.steps.find(
+          (candidate) => candidate.name.trim().toLowerCase() === rawLower,
+        ) ??
+        index.flow.steps.find(
+          (candidate) => basename(candidate.directory).trim().toLowerCase() === rawLower,
+        ) ??
+        index.flow.steps.find(
+          (candidate) => eccFlowStepKey(candidate.name) === directKey,
+        ) ??
+        (dirKey && !/^\d+_/.test(raw)
+          ? index.flow.steps.find(
+              (candidate) => eccFlowStepKey(candidate.name) === dirKey,
+            )
+          : undefined)
       if (!step) {
         return {
           step: request.step,
@@ -217,7 +233,7 @@ export class WorkspaceResourceService {
         index.root,
       )
       const info = stepInfoResult.info
-      if (request.id === 'layout' && stepKey === 'antennacheck') {
+      if (request.id === 'layout' && eccFlowStepKey(step.name) === 'antennacheck') {
         const antenna = step.resources.feature.step
         if (antenna?.exists) info.antenna = antenna.path
       }

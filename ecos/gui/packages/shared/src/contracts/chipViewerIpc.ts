@@ -69,6 +69,7 @@ export interface ChipViewerStateEvent {
   editDomain?: ChipViewerEditDomain
   workspacePath: string
   step: string
+  stepDirectory?: string
   open: boolean
   mode: ChipViewerIpcMode
   theme: ChipViewerTheme
@@ -86,6 +87,7 @@ export interface ChipViewerSelectionEvent {
   cellKind?: string | null
   workspacePath: string
   step: string
+  stepDirectory?: string
   mode: ChipViewerIpcMode
   shapeId: number | null
   layerId: number | null

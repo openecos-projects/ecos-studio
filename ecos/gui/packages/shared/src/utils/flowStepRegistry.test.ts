@@ -5,6 +5,7 @@ import {
   isLegacyFlowStep,
   eccFlowStepKey,
   eccCliFlowStepId,
+  eccStepDirectoryKey,
   flowStepCanonicalIds,
   flowStepDefinition,
   flowStepLabel,
@@ -45,6 +46,22 @@ describe('flow step registry', () => {
   ])('resolves the CLI selector %s to %s', (input, expected) => {
     expect(eccFlowStepKey(input)).toBe(eccFlowStepKey(expected))
     expect(eccCliFlowStepId(input)).toBe(expected)
+  })
+
+  it('resolves known ECC step directory names without rewriting unknown selectors', () => {
+    expect(eccStepDirectoryKey('05_placement_placeopt')).toBe('placement')
+    expect(eccStepDirectoryKey('06_cts_placeopt')).toBe('cts')
+    expect(eccStepDirectoryKey('07_routing_placeopt')).toBe('routing')
+    expect(eccStepDirectoryKey('08_filler_ecc')).toBe('filler')
+    expect(eccStepDirectoryKey('12_post_route_lec_kepler_formal')).toBe('postroutelec')
+    expect(eccStepDirectoryKey('place_dreamplace')).toBe('placement')
+    expect(eccStepDirectoryKey('routing_magic')).toBeNull()
+    expect(eccStepDirectoryKey('01_cts')).toBeNull()
+    expect(eccStepDirectoryKey('lec@synthesis')).toBeNull()
+    expect(eccStepDirectoryKey('ecc')).toBeNull()
+    // Global eccCliFlowStepId preserves unknown runtime-specific selectors verbatim.
+    expect(eccCliFlowStepId('routing_magic')).toBe('routing_magic')
+    expect(eccCliFlowStepId('01_cts')).toBe('01_cts')
   })
 
   it('separates historical cards from the executable steps', () => {

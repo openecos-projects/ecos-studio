@@ -119,4 +119,101 @@ describe('engineeringSnapshotMetricStep', () => {
       engineeringSnapshotMetricStep({ id: '__proto___metric', scope: 'workspace' }),
     ).toBeNull()
   })
+
+  it('attributes all 9 PlaceOpt metrics to placement, cts, or routing', () => {
+    // Explicit step-qualified PlaceOpt scopes
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_setup_wns_ns',
+        scope: 'placement_placeopt',
+      }),
+    ).toBe('Place')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_setup_tns_ns',
+        scope: 'cts_placeopt',
+      }),
+    ).toBe('CTS')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_hold_wns_ns',
+        scope: 'routing_placeopt',
+      }),
+    ).toBe('Route')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_pre_dr_setup_wns_ns',
+        scope: 'routing_placeopt_pre_dr',
+      }),
+    ).toBe('Route')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_pre_dr_hold_tns_ns',
+        scope: 'placeopt_pre_dr',
+      }),
+    ).toBe('Route')
+
+    // Real ECC legacy placeopt_optimization scope with feature source attribution
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_setup_wns_ns',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+        source: { kind: 'feature', path: 'feature/placement.step.json' },
+      }),
+    ).toBe('Place')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_hold_tns_ns',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+        source: { kind: 'feature', path: 'feature/cts.step.json' },
+      }),
+    ).toBe('CTS')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_gr_overflow',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+        source: { kind: 'feature', path: 'feature/routing.step.json' },
+      }),
+    ).toBe('Route')
+    // Non-PlaceOpt emitters (e.g. STA) and non-feature paths never steal ownership.
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_setup_wns_ns',
+        scope: 'placeopt_optimization',
+        source: { kind: 'feature', path: 'feature/sta.step.json' },
+      }),
+    ).toBe('Place')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_setup_tns_ns',
+        scope: 'placeopt_optimization',
+        source: { kind: 'feature', path: '06_cts_placeopt/analysis/telemetry.json' },
+      }),
+    ).toBe('Place')
+
+    // Prefix and analysis_group fallbacks without source
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_pre_dr_setup_tns_ns',
+        scope: 'workspace',
+        analysis_group: 'placeopt_optimization',
+      }),
+    ).toBe('Route')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_pre_dr_hold_wns_ns',
+        scope: 'workspace',
+      }),
+    ).toBe('Route')
+    expect(
+      engineeringSnapshotMetricStep({
+        id: 'placeopt_gr_overflow',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+      }),
+    ).toBe('Place')
+  })
 })

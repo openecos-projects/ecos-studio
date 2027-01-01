@@ -852,3 +852,75 @@ it('exposes missing GDS master names as a single hard blocker', () => {
   expect(w.text()).toContain('Not foundry tapeout GDS')
   expect(w.text()).toContain('SRAM_X × 2')
 })
+
+it('formats numbered PlaceOpt step directory labels cleanly and enables PlaceOpt CTS view', async () => {
+  const { physical, timing } = fixture()
+  physical.sourceStepId = '07_routing_placeopt'
+  physical.fillerSnapshot = { stepId: '08_filler_ecc', area: physical.area }
+  const phys = mount(AnalysisPhysicalTab, { props: { physical } })
+  expect(phys.text()).toContain('Routing')
+  expect(phys.text()).not.toContain('07_routing_placeopt')
+  phys.unmount()
+
+  timing.cts = {
+    available: true,
+    layoutAvailable: false,
+    bufferNum: null,
+    bufferArea: null,
+    maxLevel: null,
+    minBufferDepth: null,
+    maxBufferDepth: null,
+    totalClockWirelength: 1245.5,
+    maxClockWirelength: null,
+    worstSkewNs: null,
+    worstLatencyNs: null,
+    targetUnmetCount: null,
+    clockCellCount: 42,
+    clockCellArea: 185.5,
+    setupWnsNs: -0.05,
+    setupTnsNs: -0.18,
+    holdWnsNs: 0.04,
+    holdTnsNs: 0,
+    clocks: [],
+  }
+  const tim = mount(AnalysisTimingTab, { props: { timing } })
+  await click(tim, 'CTS clock tree')
+  expect(tim.text()).toContain('Clock cells / area')
+  expect(tim.text()).toContain('42')
+  expect(tim.text()).toContain('-0.05 ns')
+  expect(tim.text()).toContain('0.04 ns')
+  expect(tim.text()).not.toContain('Clock convergence')
+  // Metrics-only CTS keeps Open CTS disabled until geometry or DEF is available.
+  const disabledBtn = tim.findAll('button').find((b) => b.text().includes('Open CTS'))
+  expect(disabledBtn?.attributes('disabled')).toBeDefined()
+
+  await tim.setProps({
+    timing: { ...timing, cts: { ...timing.cts, layoutAvailable: true } },
+  })
+  await click(tim, 'CTS clock tree')
+  const openBtn = tim.findAll('button').find((b) => b.text().includes('Open CTS'))
+  expect(openBtn).toBeDefined()
+  expect(openBtn?.attributes('disabled')).toBeUndefined()
+  await openBtn!.trigger('click')
+  expect(tim.emitted('open-layout')).toEqual([['cts']])
+
+  // Mixed CTS artifacts (legacy buffer_num + PlaceOpt timing estimates) render both.
+  await tim.setProps({
+    timing: {
+      ...timing,
+      cts: {
+        ...timing.cts,
+        bufferNum: 17,
+        setupWnsNs: -0.25,
+        setupTnsNs: -2.5,
+        holdWnsNs: -0.125,
+        holdTnsNs: -1.25,
+      },
+    },
+  })
+  await click(tim, 'CTS clock tree')
+  expect(tim.text()).toContain('17')
+  expect(tim.text()).toContain('-0.25 ns')
+  expect(tim.text()).toContain('-0.125 ns')
+  tim.unmount()
+})

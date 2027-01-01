@@ -12,7 +12,7 @@ import type {
   ChipViewerStateEvent,
   ChipViewerTheme,
 } from '@ecos-studio/shared'
-import { eccFlowStepKey } from '@ecos-studio/shared'
+import { chipViewerStepsMatch } from './chipViewerEditDomain'
 import { ChipViewerIpcServer, type ViewerCallbacks } from './chipViewerIpcServer'
 import { ViewerSidecars } from './chipViewerSidecars'
 
@@ -30,7 +30,7 @@ export interface ViewerSession {
   launchStep: string
   needsSnapshotResolution?: boolean
   selection?: ChipViewerSelectionEvent
-  switchingStep?: { step: string; previousEpoch: number }
+  switchingStep?: { step: string; stepDirectory?: string; previousEpoch: number }
   desiredTheme: ChipViewerTheme
   sidecars: ViewerSidecars
   capabilities?: string[]
@@ -81,6 +81,7 @@ export class ChipViewerProcessRegistry {
     const state: ChipViewerStateEvent = {
       workspacePath,
       step: request.step,
+      stepDirectory: basename(result.workspaceStepDirectory),
       editDomain: request.editDomain,
       mode,
       open: false,
@@ -153,13 +154,18 @@ export class ChipViewerProcessRegistry {
               )
           if (
             (!manifest || validPath) &&
-            (eccFlowStepKey(state.step) !== eccFlowStepKey(reportedStep) ||
+            (!chipViewerStepsMatch(
+              state.step,
+              reportedStep,
+              session.result.workspaceStepDirectory,
+            ) ||
               (manifest && manifest !== session.result.geometryManifestPath))
           ) {
             this.publishClosed(state)
             state.step = reportedStep
             session.needsSnapshotResolution = !manifest
-            if (manifest && directory)
+            if (manifest && directory) {
+              state.stepDirectory = basename(directory)
               session.result = {
                 ...session.result,
                 geometryManifestPath: manifest,
@@ -169,6 +175,7 @@ export class ChipViewerProcessRegistry {
                     ? session.launchResult.macroStaging
                     : undefined,
               }
+            }
             session.selection = undefined
           }
         }
@@ -190,6 +197,7 @@ export class ChipViewerProcessRegistry {
         session.selection = {
           workspacePath,
           step: switching?.step ?? state.step,
+          stepDirectory: switching?.stepDirectory ?? state.stepDirectory,
           mode,
           bbox: event.bbox,
           shapeId: event.shape_id,
@@ -254,11 +262,23 @@ export class ChipViewerProcessRegistry {
     }
   }
 
-  hasProcess(workspacePath: string, step: string): boolean {
+  hasProcess(
+    workspacePath: string,
+    step: string,
+    expectedStepDirectory?: string,
+  ): boolean {
+    const expectedDir = expectedStepDirectory?.trim().toLowerCase()
     return [...this.sessions].some(
       (session) =>
         session.workspacePath === workspacePath &&
-        eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
+        chipViewerStepsMatch(
+          session.state.step,
+          step,
+          session.result.workspaceStepDirectory,
+        ) &&
+        (expectedDir === undefined ||
+          basename(session.result.workspaceStepDirectory).trim().toLowerCase() ===
+            expectedDir),
     )
   }
 
@@ -296,7 +316,11 @@ export class ChipViewerProcessRegistry {
       !session ||
       (!session.switchingStep &&
         !session.needsSnapshotResolution &&
-        eccFlowStepKey(session.state.step) === eccFlowStepKey(step) &&
+        chipViewerStepsMatch(
+          session.state.step,
+          step,
+          session.result.workspaceStepDirectory,
+        ) &&
         session.result.geometryManifestPath === session.launchResult.geometryManifestPath)
     )
   }
@@ -312,10 +336,19 @@ export class ChipViewerProcessRegistry {
     )
   }
 
-  status(workspacePath: string, step?: string) {
+  status(workspacePath: string, step?: string, expectedStepDirectory?: string) {
+    const expectedDir = expectedStepDirectory?.trim().toLowerCase()
     const sessions = this.forWorkspace(workspacePath).filter(
       (session) =>
-        step === undefined || eccFlowStepKey(session.state.step) === eccFlowStepKey(step),
+        (step === undefined ||
+          chipViewerStepsMatch(
+            session.state.step,
+            step,
+            session.result.workspaceStepDirectory,
+          )) &&
+        (expectedDir === undefined ||
+          basename(session.result.workspaceStepDirectory).trim().toLowerCase() ===
+            expectedDir),
     )
     const session =
       sessions.find((session) => session.state.open && session.state.dirty) ??
@@ -357,19 +390,45 @@ export class ChipViewerProcessRegistry {
     return [...this.sessions].filter((session) => session.workspacePath === workspacePath)
   }
 
-  find(workspacePath: string, mode: ChipViewerIpcMode, step?: string) {
-    return this.forWorkspace(workspacePath).find(
+  findAll(
+    workspacePath: string,
+    mode: ChipViewerIpcMode,
+    step?: string,
+    expectedStepDirectory?: string,
+  ): ViewerSession[] {
+    const expectedDir = expectedStepDirectory?.trim().toLowerCase()
+    return this.forWorkspace(workspacePath).filter(
       (session) =>
         session.state.mode === mode &&
         (mode !== 'edit' ||
           session.state.editDomain === 'pdn' ||
           session.state.editDomain === 'routing' ||
-          (eccFlowStepKey(session.launchStep) === eccFlowStepKey(session.state.step) &&
+          (chipViewerStepsMatch(
+            session.launchStep,
+            session.state.step,
+            session.launchResult.workspaceStepDirectory,
+          ) &&
             session.launchResult.geometryManifestPath ===
               session.result.geometryManifestPath)) &&
         (step === undefined ||
-          eccFlowStepKey(session.state.step) === eccFlowStepKey(step)),
+          chipViewerStepsMatch(
+            session.state.step,
+            step,
+            session.result.workspaceStepDirectory,
+          )) &&
+        (expectedDir === undefined ||
+          basename(session.result.workspaceStepDirectory).trim().toLowerCase() ===
+            expectedDir),
     )
+  }
+
+  find(
+    workspacePath: string,
+    mode: ChipViewerIpcMode,
+    step?: string,
+    expectedStepDirectory?: string,
+  ) {
+    return this.findAll(workspacePath, mode, step, expectedStepDirectory)[0]
   }
 
   async waitForConnection(session: ViewerSession): Promise<void> {
