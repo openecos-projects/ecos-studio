@@ -624,4 +624,94 @@ describe('useStepDashboardData', () => {
       )
     },
   )
+
+  it.each(['failed', 'blocked', 'cancelled'] as const)(
+    'uses current diagnostic artifacts and blocking checklist when a rerun ends %s',
+    async (state) => {
+      const previous = detailResult(9)
+      const current = detailResult(10)
+      if (previous.detail.status !== 'ready' || current.detail.status !== 'ready') {
+        throw new Error('expected fixture detail')
+      }
+      previous.detail.data.artifacts = [
+        {
+          artifactId: 'route-report-old',
+          availability: 'missing',
+          kind: 'report_text',
+          name: 'route.rpt',
+          stepId: 'Place',
+        },
+      ]
+      current.detail.data.step.state = state
+      current.detail.data.checklist.findings = [
+        {
+          id: 'place.failed',
+          step: 'Place',
+          category: 'quality',
+          state: 'fail',
+          blocked: true,
+          title: 'Place failed',
+          summary: 'Placement failed',
+        },
+      ]
+      current.detail.data.artifacts = [
+        {
+          artifactId: 'place-summary-current',
+          availability: 'available',
+          kind: 'qor_summary',
+          name: 'summary.json',
+          stepId: 'Place',
+        },
+        {
+          artifactId: 'route-report-current',
+          availability: 'available',
+          kind: 'report_text',
+          name: 'route.rpt',
+          stepId: 'Place',
+        },
+      ]
+      current.detail.data.staleEvidence = {
+        ...previous.detail.data,
+        workspaceRevision: 9,
+      }
+      testState.getStepDetail.mockResolvedValue(current)
+      testState.getArtifact.mockResolvedValue({
+        artifact: {
+          status: 'ready',
+          issues: [],
+          data: {
+            artifactId: 'place-summary-current',
+            summary: { step: 'Place' },
+          },
+        },
+        workspaceContextId: 'context-a',
+        workspaceRevision: 10,
+      })
+      testState.session!.projection.data.revision.data.workspaceRevision = 10
+
+      const dashboard = scope.run(() => useStepDashboardData())!
+      await vi.waitFor(() => expect(dashboard.loading.value).toBe(false))
+
+      expect(dashboard.data.value?.staleRevision).toBeNull()
+      expect(dashboard.data.value?.checklist).toMatchObject({
+        passed: 0,
+        total: 1,
+        blocked: 1,
+        passingPercent: 0,
+      })
+      expect(dashboard.data.value?.reports).toEqual([
+        expect.objectContaining({
+          artifactId: 'route-report-current',
+          label: 'route.rpt',
+        }),
+      ])
+      expect(testState.getArtifact.mock.calls.map(([request]) => request)).toEqual([
+        {
+          artifactId: 'place-summary-current',
+          workspaceContextId: 'context-a',
+          workspaceRevision: 10,
+        },
+      ])
+    },
+  )
 })

@@ -155,7 +155,7 @@ it('passes the exact managed lite profile to ECC instead of assuming standard', 
 })
 
 it('allows slow PDK verification and validates the timeout override', () => {
-  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '' })).toBe(120_000)
+  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '' })).toBe(600_000)
   expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '35000' })).toBe(35_000)
-  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '-1' })).toBe(120_000)
+  expect(pdkVerifyTimeout({ ECOS_PDK_VERIFY_TIMEOUT_MS: '-1' })).toBe(600_000)
 })

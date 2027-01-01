@@ -9,19 +9,18 @@ import {
  * (chipcompiler/tools/ecc/metrics.py), mirrored in the flow step registry:
  * the six pinned signoff/final scopes plus each step's lowercased name.
  */
-const METRIC_SCOPE_STEPS: Record<string, ProjectManifestFlowStep> = Object.fromEntries(
+const METRIC_SCOPE_STEPS: ReadonlyMap<string, ProjectManifestFlowStep> = new Map(
   flowStepRegistry.flatMap((step) =>
     step.metricScopes.map((scope) => [scope, step.id] as const),
   ),
 )
 
 /** Canonical metric ids are namespaced by their emitting step. */
-const METRIC_ID_PREFIX_STEPS: Record<string, ProjectManifestFlowStep> =
-  Object.fromEntries(
-    flowStepRegistry.flatMap((step) =>
-      step.metricIdPrefixes.map((prefix) => [prefix, step.id] as const),
-    ),
-  )
+const METRIC_ID_PREFIX_STEPS: ReadonlyMap<string, ProjectManifestFlowStep> = new Map(
+  flowStepRegistry.flatMap((step) =>
+    step.metricIdPrefixes.map((prefix) => [prefix, step.id] as const),
+  ),
+)
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -60,7 +59,7 @@ export function engineeringSnapshotMetricStep(
 ): ProjectManifestFlowStep | null {
   const scope = text(metric.scope)
   if (scope) {
-    const mapped = METRIC_SCOPE_STEPS[scope]
+    const mapped = METRIC_SCOPE_STEPS.get(scope)
     if (mapped) return mapped
     if (scope.endsWith('_execution')) {
       const step = parseProjectManifestFlowStep(scope.slice(0, -'_execution'.length))
@@ -69,7 +68,7 @@ export function engineeringSnapshotMetricStep(
     const step = parseProjectManifestFlowStep(scope)
     if (step) return step
   }
-  const prefixed = METRIC_ID_PREFIX_STEPS[text(metric.id).split('_', 1)[0] ?? '']
+  const prefixed = METRIC_ID_PREFIX_STEPS.get(text(metric.id).split('_', 1)[0] ?? '')
   if (prefixed) return prefixed
   const group = text(metric.analysis_group)
   if (group.endsWith('_metrics')) {

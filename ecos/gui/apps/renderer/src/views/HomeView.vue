@@ -2037,7 +2037,7 @@ function applySnapshot(snapshot: WorkspaceIterationSnapshot) {
 async function forkSnapshot(snapshot: WorkspaceIterationSnapshot) {
   if (busy.value || experimentPending.value) return
   const id = await experiments.forkSnapshot(snapshot).catch(report)
-  if (id) openProjectHub({ hubTab: 'details', workspaceId: id })
+  if (id) openProjectHub({ hubTab: 'overview', workspaceId: id })
 }
 </script>
 

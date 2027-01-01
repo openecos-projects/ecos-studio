@@ -4043,10 +4043,15 @@ function withBuiltinResources(
     ...(ecc ?? {
       name: 'ecc',
       display_name: 'ECOS Chip Compiler',
-      description: 'Backend RTL-to-GDS compiler',
+      description:
+        'Backend RTL-to-GDS compiler integrating Yosys, ECC-PlaceOpt, ECC-Tools, and KLayout',
       category: 'backend',
       homepage: '',
     }),
+    description: (
+      ecc?.description ||
+      'Backend RTL-to-GDS compiler integrating Yosys, ECC-PlaceOpt, ECC-Tools, and KLayout'
+    ).replace(/\bECC-DreamPlace\b/g, 'ECC-PlaceOpt'),
     versions: [
       matching
         ? { ...matching, version: normalizeEccVersion(matching.version) }

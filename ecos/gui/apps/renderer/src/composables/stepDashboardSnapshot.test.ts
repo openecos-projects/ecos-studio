@@ -279,4 +279,73 @@ describe('snapshotStepDashboardData', () => {
     source.step.state = 'succeeded'
     expect(snapshotStepDashboardData(source).staleRevision).toBeNull()
   })
+
+  it.each(['failed', 'blocked', 'cancelled'] as const)(
+    'preserves current blocking checklist and diagnostic artifacts when a rerun ends %s',
+    (state) => {
+      const source = detail('Route')
+      source.step.state = state
+      source.checklist = {
+        findings: [
+          {
+            id: 'route.failed',
+            step: 'Route',
+            category: 'quality',
+            state: 'fail',
+            blocked: true,
+            title: 'Route failed',
+            summary: 'Congestion overflow',
+          },
+        ],
+      }
+      source.artifacts = [
+        {
+          artifactId: 'route-report',
+          availability: 'available',
+          kind: 'report_text',
+          name: 'route.rpt',
+          stepId: 'Route',
+        },
+      ]
+      source.staleEvidence = {
+        ...detail('Route'),
+        checklist: {
+          findings: [
+            {
+              id: 'route.ok',
+              step: 'Route',
+              category: 'quality',
+              state: 'pass',
+              blocked: false,
+              title: 'Route ok',
+              summary: 'Stale passing route',
+            },
+          ],
+        },
+        artifacts: [
+          {
+            artifactId: 'route-report',
+            availability: 'missing',
+            kind: 'report_text',
+            name: 'route.rpt',
+            stepId: 'Route',
+          },
+        ],
+        workspaceRevision: 4,
+      }
+
+      const dashboard = snapshotStepDashboardData(source)
+
+      expect(dashboard.staleRevision).toBeNull()
+      expect(dashboard.checklist).toMatchObject({
+        passed: 0,
+        total: 1,
+        blocked: 1,
+        passingPercent: 0,
+      })
+      expect(dashboard.reports).toEqual([
+        expect.objectContaining({ artifactId: 'route-report', label: 'route.rpt' }),
+      ])
+    },
+  )
 })

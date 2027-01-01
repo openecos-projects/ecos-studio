@@ -56,6 +56,11 @@ export interface CliInstallState {
   source: CliInstallSource | null
   versionDir: string | null
   shimPath: string | null
+  /**
+   * True when a Studio-generated `ecos-ecc` shim exists on disk, even if it
+   * targets a previous runtime mode and therefore `shimPath` is null.
+   */
+  shimOwned?: boolean
   selfCheck: CliInstallSelfCheck | null
   /** Non-blocking notice (e.g. external runtime version drift). */
   warning: string | null

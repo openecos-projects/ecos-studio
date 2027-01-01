@@ -62,6 +62,19 @@ export default {
   cliInstallerCardInstallTheEcosEccHostCommandTo:
     'Install the ecos-ecc host command to run ECC from any external terminal.',
   cliInstallerCardReinstall: 'Reinstall',
+  cliInstallerCardInstallShim: 'Install Shim',
+  cliInstallerCardReinstallShim: 'Reinstall Shim',
+  cliInstallerCardRemoveShim: 'Remove Shim',
+  cliInstallerCardPdkVerifyFailedAmbiguous:
+    'PDK verification failed: Ambiguous PDK manifests. Check the PDK root and sha256/ for duplicate checksum manifests.',
+  cliInstallerCardPdkVerifyFailedGeneric:
+    'PDK verification failed. Check the PDK root and checksum manifest, then retry.',
+  cliInstallerCardPdkVerifyFailedTimeout:
+    'PDK verification failed: verification timed out ({ms} ms). Check the PDK root and checksum manifest, then retry.',
+  cliInstallerCardPdkVerifyFailedMissingPrefix: 'PDK verification failed: missing files:',
+  cliInstallerCardPdkVerifyFailedReasonPrefix: 'PDK verification failed:',
+  cliInstallerCardPdkVerifyFailedSuffix:
+    '. Check the PDK root and checksum manifest, then retry.',
   cliInstallerCardSelfCheckFailed: 'Self-check failed',
   cliInstallerCardShim: 'Shim',
   cliInstallerCardTheBundleIsInstalledButItsSelf:
@@ -948,7 +961,7 @@ export default {
   refresh: 'Refresh',
   resourceCount: '{count} Resources',
   downloadSource: 'Download Source',
-  mirrorAuto: 'Auto',
+  mirrorAuto: 'Auto (release.openecos.com / R2)',
   ecosLinuxRequired:
     'The Studio GUI and Chip Viewer run natively on this platform. Running ECC and Yosys locally with the ICS55 9T PDK requires Linux x86_64.',
   ecosRestored: 'The previous profile was restored.',
@@ -1013,7 +1026,7 @@ export default {
   ecosRetry: 'Retry available.',
   ecosPreserved: 'Previous profile preserved.',
   ecosDone: 'Completed',
-  mirrorCnb: 'CNB Mirror',
+  mirrorCnb: 'CN Mirror (CNB / R2)',
   allResources: 'All Resources',
   frontendFlow: 'Frontend Flow',
   edaTools: 'EDA Tools',

@@ -106,5 +106,17 @@ describe('engineeringSnapshotMetricStep', () => {
     expect(engineeringSnapshotMetricStep({ id: 'sta_setup_wns', scope: '  ' })).toBe(
       'STA',
     )
+    expect(
+      engineeringSnapshotMetricStep({ id: 'custom_metric', scope: 'constructor' }),
+    ).toBeNull()
+    expect(
+      engineeringSnapshotMetricStep({ id: 'custom_metric', scope: '__proto__' }),
+    ).toBeNull()
+    expect(
+      engineeringSnapshotMetricStep({ id: 'constructor_metric', scope: 'workspace' }),
+    ).toBeNull()
+    expect(
+      engineeringSnapshotMetricStep({ id: '__proto___metric', scope: 'workspace' }),
+    ).toBeNull()
   })
 })

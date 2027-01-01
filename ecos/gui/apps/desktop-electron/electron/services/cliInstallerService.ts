@@ -228,12 +228,14 @@ export class CliInstallerService {
   }
 
   async status(): Promise<CliInstallState> {
+    const shimOwned = this.platform === 'linux' && this.hasOwnedShim()
     const base = {
       expectedVersion: this.expectedVersion,
       installedVersion: null,
       source: null,
       versionDir: null,
       shimPath: null,
+      shimOwned,
       selfCheck: null,
       warning: null,
       error: null,
@@ -295,6 +297,7 @@ export class CliInstallerService {
         source: install.source,
         versionDir: this.currentLinkPath(),
         shimPath: null,
+        shimOwned,
         selfCheck: install.selfCheck,
         status: 'failed',
         warning: null,
@@ -309,6 +312,7 @@ export class CliInstallerService {
       source: install.source,
       versionDir: this.currentLinkPath(),
       shimPath,
+      shimOwned: true,
       selfCheck: install.selfCheck,
       status: install.selfCheck.ok ? 'ready' : 'self-check-failed',
       warning: null,
@@ -333,12 +337,14 @@ export class CliInstallerService {
       this.selfCheckTimeoutMs,
     )
     const shimPath = this.installedShimPath()
+    const shimOwned = shimPath !== null || this.hasOwnedShim()
     return {
       expectedVersion: this.expectedVersion,
       installedVersion,
       source: 'external',
       versionDir: externalBinDir,
       shimPath,
+      shimOwned,
       selfCheck,
       status: selfCheck.ok ? 'ready' : 'self-check-failed',
       warning:
@@ -744,6 +750,10 @@ export class CliInstallerService {
     } catch {
       return false
     }
+  }
+
+  private hasOwnedShim(): boolean {
+    return this.ownsShim(join(this.binDir, SHIM_NAME))
   }
 
   /** lstat-based existence: true for dangling symlinks too. */

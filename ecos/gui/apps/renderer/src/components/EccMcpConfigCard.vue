@@ -36,13 +36,15 @@
     />
     <p
       v-if="
-        (status?.detail &&
-          !['missing_cli', 'prerequisites_missing'].includes(status.availability)) ||
+        (detailText &&
+          !['missing_cli', 'prerequisites_missing'].includes(
+            status?.availability ?? '',
+          )) ||
         checkFailed
       "
       class="ecc-mcp-card__detail"
     >
-      {{ checkFailed ? ui('Could not check ECC MCP availability.') : status?.detail }}
+      {{ checkFailed ? ui('Could not check ECC MCP availability.') : detailText }}
     </p>
     <div class="ecc-mcp-card__actions">
       <button type="button" :disabled="checking" @click="refreshStatus">
@@ -160,6 +162,23 @@ const clients: { id: DesktopEccMcpClientId; label: string }[] = [
   { id: 'cursor', label: 'Cursor' },
 ]
 const status = ref<DesktopEccMcpStatus | null>(null)
+const detailText = computed(() => {
+  const detail = status.value?.detail
+  if (!detail) return null
+  const prefix = 'Optional frontend tools not installed ('
+  const suffix = '); backend RTL-to-GDS MCP and Copilot are ready.'
+  const start = detail.indexOf(prefix)
+  const end = start >= 0 ? detail.indexOf(suffix, start + prefix.length) : -1
+  if (start >= 0 && end >= 0) {
+    const tools = detail.slice(start + prefix.length, end)
+    const localizedNote = ui(
+      'Optional frontend tools not installed ({0}); backend RTL-to-GDS MCP and Copilot are ready.',
+      tools,
+    )
+    return `${detail.slice(0, start)}${localizedNote}${detail.slice(end + suffix.length)}`
+  }
+  return detail
+})
 const checking = ref(false)
 const checkFailed = ref(false)
 const open = ref(false)

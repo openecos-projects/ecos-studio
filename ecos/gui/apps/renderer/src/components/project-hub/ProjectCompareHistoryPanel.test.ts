@@ -137,3 +137,43 @@ it('lets the user clear an unavailable project baseline and recover without leav
   expect(read).toHaveBeenLastCalledWith({ workspacePath: '/project/trial', query: {} })
   expect(w.find('[role=alert]').exists()).toBe(false)
 })
+
+it('renders human-readable labels for PlaceOpt placement and CTS action metrics in EN and ZH', async () => {
+  const report = qualityTuningFixture('trial', 12, 'base')
+  report.comparison.baselineId = 'base'
+  report.comparison.match = 'verified'
+  const placeoptIds = [
+    'placement_added_instances',
+    'placement_changed_masters',
+    'placement_removed_instances',
+    'cts_added_instances',
+    'cts_changed_masters',
+    'cts_removed_instances',
+  ]
+  report.comparison.deltas = placeoptIds.map((metric) => ({
+    metric,
+    baseline: 10,
+    current: 12,
+    delta: 2,
+    trend: 'unchanged' as const,
+    currentCorner: null,
+    baselineCorner: null,
+    unit: 'count',
+  }))
+
+  const { wrapper: enWrapper } = render(vi.fn().mockResolvedValue({ ok: true, report }))
+  await flushPromises()
+  const enText = enWrapper.get('[aria-label="Measured changes"]').text()
+  for (const rawId of placeoptIds) expect(enText).not.toContain(rawId)
+  expect(enText).toContain('Placement added instances')
+  expect(enText).toContain('Placement cell replacements')
+  expect(enText).toContain('CTS added instances')
+  expect(enText).toContain('CTS removed instances')
+
+  setLocale('zh-CN')
+  await flushPromises()
+  const zhText = enWrapper.get('[aria-label="实测变化"]').text()
+  for (const rawId of placeoptIds) expect(zhText).not.toContain(rawId)
+  expect(zhText).toContain('布局新增实例数')
+  expect(zhText).toContain('CTS 新增实例数')
+})

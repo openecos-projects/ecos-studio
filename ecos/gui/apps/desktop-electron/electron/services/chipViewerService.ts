@@ -71,6 +71,7 @@ import {
 } from './chipViewer/chipViewerSnapshotInputs'
 import {
   findLatestMaterializableStep,
+  formatMaterializationError,
   materializeArgs,
   WorkspaceMaterializations,
 } from './chipViewer/chipViewerMaterialize'
@@ -718,6 +719,8 @@ export class ChipViewerService {
       const result: unknown = JSON.parse(stdout)
       if (!Array.isArray(result) || result.length !== 1 || !result[0]?.manifest)
         throw new Error(`Invalid ECC materialization result for ${step}`)
+    } catch (error) {
+      throw formatMaterializationError(error, step)
     } finally {
       clearTimeout(timeout)
       this.materializationControllers.delete(controller)

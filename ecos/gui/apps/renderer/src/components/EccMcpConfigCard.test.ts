@@ -284,6 +284,29 @@ describe('ECC MCP config card', () => {
     expect(stopEcosup).toHaveBeenCalledOnce()
     expect(stopResources).toHaveBeenCalledOnce()
   })
+
+  it('localizes the optional frontend tools readiness note in zh-CN', async () => {
+    const { useI18n } = await import('@/i18n')
+    const { setLocale } = useI18n()
+    setLocale('zh-CN')
+    try {
+      const wrapper = mountCard({
+        getStatus: async () => ({
+          ...ready,
+          frontendAvailable: false,
+          detail:
+            'Optional frontend tools not installed (ecc-fe, slang, verilator); backend RTL-to-GDS MCP and Copilot are ready.',
+        }),
+      })
+      await flushPromises()
+      expect(wrapper.text()).toContain(
+        '未安装可选前端工具（ecc-fe, slang, verilator）；后端 RTL-to-GDS MCP 与 Copilot 已就绪。',
+      )
+      wrapper.unmount()
+    } finally {
+      setLocale('en')
+    }
+  })
 })
 
 it('shares live setup progress, prevents concurrent installs and cancels by task ID', async () => {

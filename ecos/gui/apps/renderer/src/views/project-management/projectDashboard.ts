@@ -106,10 +106,11 @@ export function buildDashboardWorkspaceRows(
     const counts = countWorkspaceIssues(summary, steps)
     const trend = trendById.get(workspace.id)
     const signoff = trend?.signoffReadiness.status ?? 'unavailable'
-    const stepsDone = workspace.steps.filter((cell) =>
+    const applicableSteps = workspace.steps.filter((cell) => cell.status !== 'skipped')
+    const stepsDone = applicableSteps.filter((cell) =>
       COMPLETED_STEP_STATUSES.has(cell.status),
     ).length
-    const stepsTotal = workspace.steps.length
+    const stepsTotal = applicableSteps.length
     const analysisState = workspaceAnalysisState(summary, workspace.steps, counts)
 
     return {

@@ -146,3 +146,56 @@ export async function materializeArgs(
     '--json',
   ]
 }
+
+function readStructuredErrorDetail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text || (!text.startsWith('[') && !text.startsWith('{'))) return null
+  try {
+    const parsed: unknown = JSON.parse(text)
+    const entries = Array.isArray(parsed) ? parsed : [parsed]
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue
+      const record = entry as Record<string, unknown>
+      const reason = [
+        record.reason,
+        record.message,
+        record.error && typeof record.error === 'object'
+          ? (record.error as Record<string, unknown>).message
+          : record.error,
+      ].find(
+        (value): value is string => typeof value === 'string' && value.trim().length > 0,
+      )
+      if (!reason) continue
+      const remediation =
+        typeof record.remediation === 'string' ? record.remediation.trim() : ''
+      const cleanReason = reason.trim().replace(/\.+$/, '')
+      if (!remediation) return `${cleanReason}.`
+      const cleanRemediation =
+        remediation.charAt(0).toUpperCase() + remediation.slice(1).replace(/\.+$/, '')
+      return `${cleanReason}. ${cleanRemediation}.`
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/** Extract user-facing reason/remediation from ECC JSON without leaking the raw CLI command line. */
+export function formatMaterializationError(error: unknown, step: string): Error {
+  if (error instanceof Error && error.name === 'AbortError') return error
+  if (error && typeof error === 'object') {
+    const candidate = error as { stdout?: unknown; stderr?: unknown }
+    const detail =
+      readStructuredErrorDetail(candidate.stdout) ??
+      readStructuredErrorDetail(candidate.stderr)
+    if (detail) return new Error(detail)
+  }
+  if (error instanceof Error) {
+    if (/^Command failed:/i.test(error.message)) {
+      return new Error(`Failed to materialize geometry for step ${step}.`)
+    }
+    return error
+  }
+  return new Error(`Failed to materialize geometry for step ${step}.`)
+}

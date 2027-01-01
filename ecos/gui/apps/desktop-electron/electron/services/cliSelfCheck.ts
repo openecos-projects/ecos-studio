@@ -184,7 +184,7 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
 
 export function pdkFailureSummary(detail: string | null): string {
   const raw = detail?.replace(/^pdk failed:\s*/i, '').trim() ?? ''
-  const hint = '请检查 PDK 根目录和校验清单后重试。'
+  const hint = 'Check the PDK root and checksum manifest, then retry.'
   let reason = ''
   try {
     const payload: unknown = JSON.parse(raw)
@@ -194,7 +194,7 @@ export function pdkFailureSummary(detail: string | null): string {
       const missing = entry.missing_files ?? entry.missing
       if (Array.isArray(missing) && missing.length) {
         reason =
-          '缺少文件 ' +
+          'missing files: ' +
           missing
             .filter((path) => typeof path === 'string')
             .slice(0, 4)
@@ -217,12 +217,14 @@ export function pdkFailureSummary(detail: string | null): string {
     if (!raw.startsWith('[') && !raw.startsWith('{')) reason = raw
   }
   if (/Ambiguous PDK manifests/i.test(raw))
-    return 'PDK 校验失败：Ambiguous PDK manifests。请检查 PDK 根目录与 sha256/ 下是否存在重复的校验清单。'
+    return 'PDK verification failed: Ambiguous PDK manifests. Check the PDK root and sha256/ for duplicate checksum manifests.'
   const line = reason
     .trim()
     .split(/[\r\n]/, 1)[0]
     .slice(0, 160)
-  return line ? 'PDK 校验失败：' + line + '。' + hint : 'PDK 校验失败。' + hint
+  return line
+    ? `PDK verification failed: ${line}. ${hint}`
+    : `PDK verification failed. ${hint}`
 }
 
 /**
@@ -265,7 +267,7 @@ function probe(
       const started = Date.now()
       child.on('close', (code: number | null) => {
         if (code === null && args[0] === 'pdk' && Date.now() - started >= timeoutMs) {
-          finish({ ok: false, detail: '校验超时 (' + timeoutMs + ' ms)' })
+          finish({ ok: false, detail: `verification timed out (${timeoutMs} ms)` })
           return
         }
         const trimmed = (code === 0 ? output : output + diagnostics).trim()
