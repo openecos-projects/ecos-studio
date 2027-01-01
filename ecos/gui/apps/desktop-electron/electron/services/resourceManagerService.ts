@@ -1280,7 +1280,7 @@ export class ResourceManagerService {
     if (resourceId.startsWith('tool:')) {
       const toolName = resourceId.slice('tool:'.length)
       const tool = registry?.tools.find((candidate) => candidate.name === toolName)
-      const version = selectRegistryVersion(tool?.versions, requestedVersion)
+      const version = selectRegistryVersion(tool?.versions, requestedVersion, toolName)
       return version?.requires ?? []
     }
     if (resourceId.startsWith('pdk:')) {
@@ -1389,7 +1389,7 @@ export class ResourceManagerService {
     const tool = state.registry?.tools.find((candidate) => candidate.name === name)
     if (!tool) throw new Error(`Tool '${name}' not found in registry`)
     const versionEntry = version
-      ? tool.versions.find((candidate) => candidate.version === version)
+      ? findToolVersion(name, tool.versions, version)
       : tool.versions[0]
     if (!versionEntry) {
       throw new Error(
@@ -1487,9 +1487,7 @@ export class ResourceManagerService {
         const state = await this.fetchRegistry(false, signal)
         const tool = state.registry?.tools.find((candidate) => candidate.name === name)
         if (!tool) throw new Error(`Tool '${name}' not found in registry`)
-        const versionEntry = tool.versions.find(
-          (candidate) => candidate.version === request.version,
-        )
+        const versionEntry = findToolVersion(name, tool.versions, request.version)
         if (!versionEntry) {
           throw new Error(
             `Version ${request.version} of tool '${name}' not found in registry`,
@@ -1898,7 +1896,7 @@ export class ResourceManagerService {
       const tool = state.registry?.tools.find((candidate) => candidate.name === name)
       if (!tool) throw new Error(`Tool '${name}' not found in registry`)
       const versionEntry = requestedVersion
-        ? tool.versions.find((candidate) => candidate.version === requestedVersion)
+        ? findToolVersion(name, tool.versions, requestedVersion)
         : tool.versions[0]
       if (!versionEntry) throw new Error(`Version not found for ${name}`)
       const { platform, asset } = selectPlatformAsset(versionEntry)
@@ -3181,6 +3179,7 @@ export class ResourceManagerService {
         update =
           local.managed && !catalogOnly
             ? toolHasUpdate(
+                tool.name,
                 local,
                 versions[0],
                 asset,
@@ -3854,11 +3853,15 @@ function selectPlatformAsset(
 function selectRegistryVersion<T extends { version: string }>(
   versions: T[] | undefined,
   requestedVersion?: string,
+  toolName?: string,
 ): T | undefined {
   if (!versions || versions.length === 0) return undefined
   if (!requestedVersion) return versions[0]
   return (
-    versions.find((candidate) => candidate.version === requestedVersion) ?? versions[0]
+    (toolName
+      ? findToolVersion(toolName, versions, requestedVersion)
+      : versions.find((candidate) => candidate.version === requestedVersion)) ??
+    versions[0]
   )
 }
 
@@ -3937,10 +3940,10 @@ function resourceMatchesRegistryLock(
   if (!isInstalledResource(manifest, resourceId, toolHealth)) return false
   const entry = manifest.installed[resourceId]
   if (!entry) return false
-  return (
-    entry.version === lock.version &&
-    sourceDigests(lock.asset).includes(entry.sha256.toLowerCase())
-  )
+  const versionMatches = resourceId.startsWith('tool:')
+    ? toolVersionMatches(resourceId.slice('tool:'.length), entry.version, lock.version)
+    : entry.version === lock.version
+  return versionMatches && sourceDigests(lock.asset).includes(entry.sha256.toLowerCase())
 }
 
 function registryLockForResource(
@@ -3982,6 +3985,26 @@ function isInstalledResource(
   return false
 }
 
+function toolVersionMatches(name: string, candidate: string, requested: string): boolean {
+  return name === 'ecc'
+    ? normalizeEccVersion(candidate) === normalizeEccVersion(requested)
+    : candidate === requested
+}
+
+function findToolVersion<T extends { version: string }>(
+  name: string,
+  versions: T[] | undefined,
+  requestedVersion: string,
+): T | undefined {
+  if (!versions || versions.length === 0) return undefined
+  const exact = versions.find((candidate) => candidate.version === requestedVersion)
+  if (exact || name !== 'ecc') return exact
+  const normalized = normalizeEccVersion(requestedVersion)
+  return versions.find(
+    (candidate) => normalizeEccVersion(candidate.version) === normalized,
+  )
+}
+
 function resourceNameFromAnyId(resourceId: string): string {
   return resourceId.replace(/^(tool|pdk):/, '')
 }
@@ -4015,9 +4038,7 @@ function withBuiltinResources(
   const tools = includeCrossingTools(registry.tools, currentPlatform()).slice()
   const index = tools.findIndex((tool) => tool.name === 'ecc')
   const ecc = tools[index]
-  const matching = ecc?.versions.find(
-    (entry) => normalizeEccVersion(entry.version) === EXPECTED_ECC_BUNDLE_VERSION,
-  )
+  const matching = findToolVersion('ecc', ecc?.versions, EXPECTED_ECC_BUNDLE_VERSION)
   const pinned = {
     ...(ecc ?? {
       name: 'ecc',
@@ -4027,7 +4048,9 @@ function withBuiltinResources(
       homepage: '',
     }),
     versions: [
-      matching ?? { version: EXPECTED_ECC_BUNDLE_VERSION, platforms: {}, requires: [] },
+      matching
+        ? { ...matching, version: normalizeEccVersion(matching.version) }
+        : { version: EXPECTED_ECC_BUNDLE_VERSION, platforms: {}, requires: [] },
     ],
   }
   if (ecc) tools[index] = pinned
@@ -4624,7 +4647,7 @@ function collectUpdateCheckCandidates(
       !isToolEntry(entry) ||
       !entry.managed ||
       !readSha256(entry.sha256) ||
-      latest.version !== entry.version
+      !toolVersionMatches(tool.name, entry.version, latest.version)
     ) {
       continue
     }
@@ -4729,13 +4752,16 @@ export function assetShaDrift(
 }
 
 function toolHasUpdate(
+  toolName: string,
   entry: ToolInventoryEntry,
   latestVersion: string | undefined,
   latestAsset: PlatformAsset | null,
   updateCheck: CachedResourceUpdateCheckItem | null,
 ): { kind: ResourceUpdateKind } | null {
   if (!latestVersion) return null
-  if (latestVersion !== entry.version) return { kind: 'version' }
+  if (!toolVersionMatches(toolName, entry.version, latestVersion)) {
+    return { kind: 'version' }
+  }
   const updateSource = getAssetUpdateSource(latestAsset)
   if (updateSource) {
     if (latestVersion === 'latest' && updateCheck?.status === 'checked') {

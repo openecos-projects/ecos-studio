@@ -826,6 +826,207 @@ describe('ResourceManagerService', () => {
     })
   })
 
+  it('resolves equivalent PEP 440 and semver ECC post-release spellings in both directions', async () => {
+    for (const [registryVersion, requestedVersion] of [
+      ['0.2.0a2.post1', '0.2.0-alpha.2.post1'],
+      ['0.2.0-alpha.2.post1', '0.2.0a2.post1'],
+    ] as const) {
+      const root = await createTempDir('ecc-post-release-')
+      const tool = {
+        name: 'ecc',
+        versions: [
+          {
+            version: registryVersion,
+            platforms: {
+              'all-platform': {
+                url: 'https://example.org/' + registryVersion,
+                sha256: 'b'.repeat(64),
+                size: 2048,
+              },
+            },
+          },
+        ],
+      }
+      const service = new ResourceManagerService({
+        ...testResourceDirs(root),
+        registryUrl: 'https://custom.example.org/registry.json',
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({ schema_version: 2, tools: [tool], pdks: [], mpcs: [] }),
+          ),
+      })
+      await expect(
+        service.resolveRegistryToolAsset('tool:ecc', requestedVersion),
+      ).resolves.toMatchObject({
+        version: registryVersion,
+        sha256: 'b'.repeat(64),
+        size: 2048,
+      })
+    }
+
+    const defaultRoot = await createTempDir('ecc-default-pep440-')
+    const pep440Expected = EXPECTED_ECC_BUNDLE_VERSION.replace(
+      /-(alpha|beta|rc)\.(\d+)/,
+      (_, label: string, num: string) => (label === 'rc' ? 'rc' : label[0]!) + num,
+    )
+    const defaultService = new ResourceManagerService({
+      ...testResourceDirs(defaultRoot),
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            schema_version: 2,
+            tools: [
+              {
+                name: 'ecc',
+                versions: [
+                  {
+                    version: pep440Expected,
+                    platforms: {
+                      'all-platform': {
+                        url: 'https://example.org/' + pep440Expected,
+                        sha256: 'c'.repeat(64),
+                        size: 4096,
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+            pdks: [],
+            mpcs: [],
+          }),
+        ),
+    })
+    expect(await defaultService.getResource('tool:ecc')).toMatchObject({
+      available_versions: [EXPECTED_ECC_BUNDLE_VERSION],
+      size: 4096,
+      actions: ['install'],
+    })
+    await expect(
+      defaultService.resolveRegistryToolAsset('tool:ecc', EXPECTED_ECC_BUNDLE_VERSION),
+    ).resolves.toMatchObject({
+      version: EXPECTED_ECC_BUNDLE_VERSION,
+      sha256: 'c'.repeat(64),
+      size: 4096,
+    })
+
+    // Existing PEP 440 installation with the same SHA256 must not trigger a false update.
+    const installedDir = join(defaultRoot, 'data', 'tools', 'ecc', pep440Expected)
+    const installedBin = join(installedDir, 'ecc')
+    const fakeEccScript = '#!/bin/sh\nexit 0\n'
+    await mkdir(installedDir, { recursive: true })
+    await writeFile(installedBin, fakeEccScript, { mode: 0o755 })
+    await mkdir(join(defaultRoot, 'state', 'resources'), { recursive: true })
+    await writeFile(
+      join(defaultRoot, 'state', 'resources', 'manifest.json'),
+      JSON.stringify({
+        schema_version: 2,
+        installed: {
+          'tool:ecc': {
+            type: 'tool',
+            name: 'ecc',
+            version: pep440Expected,
+            managed: true,
+            active: true,
+            path: installedDir,
+            executable: 'ecc',
+            detected_executables: ['ecc'],
+            installed_at: '2026-12-31T00:00:00.000Z',
+            sha256: 'c'.repeat(64),
+            ecc9tSha256: createHash('sha256').update(fakeEccScript).digest('hex'),
+          },
+        },
+      }),
+    )
+    const installedService = new ResourceManagerService({
+      ...testResourceDirs(defaultRoot),
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            schema_version: 2,
+            tools: [
+              {
+                name: 'ecc',
+                versions: [
+                  {
+                    version: pep440Expected,
+                    platforms: {
+                      'all-platform': {
+                        url: 'https://example.org/' + pep440Expected,
+                        sha256: 'c'.repeat(64),
+                        size: 4096,
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+            pdks: [],
+            mpcs: [],
+          }),
+        ),
+    })
+    const installedEcc = await installedService.getResource('tool:ecc')
+    expect(installedEcc).toMatchObject({
+      status: 'installed',
+      actions: ['uninstall'],
+      available_versions: [EXPECTED_ECC_BUNDLE_VERSION],
+    })
+    expect(installedEcc.update_kind).toBeUndefined()
+
+    // Dependency resolution must match the normalized ECC version, not fall back to versions[0].
+    const depRoot = await createTempDir('ecc-deps-pep440-')
+    const depRegistry = {
+      schema_version: 2,
+      tools: [
+        {
+          name: 'ecc',
+          versions: [
+            {
+              version: '0.2.0-alpha.3',
+              requires: ['tool:dep-alpha3'],
+              platforms: {
+                'all-platform': {
+                  url: 'https://example.org/a3',
+                  sha256: 'd'.repeat(64),
+                  size: 100,
+                },
+              },
+            },
+            {
+              version: '0.2.0a2.post1',
+              requires: ['tool:dep-post1'],
+              platforms: {
+                'all-platform': {
+                  url: 'https://example.org/a2p1',
+                  sha256: 'e'.repeat(64),
+                  size: 200,
+                },
+              },
+            },
+          ],
+        },
+      ],
+      pdks: [],
+      mpcs: [],
+    }
+    const depService = new ResourceManagerService({
+      ...testResourceDirs(depRoot),
+      registryUrl: 'https://custom.example.org/registry.json',
+      fetchImpl: async () => new Response(JSON.stringify(depRegistry)),
+    })
+    const requires = (
+      depService as unknown as {
+        registryRequiresForResource: (
+          registry: unknown,
+          resourceId: string,
+          requestedVersion?: string,
+        ) => string[]
+      }
+    ).registryRequiresForResource(depRegistry, 'tool:ecc', '0.2.0-alpha.2.post1')
+    expect(requires).toEqual(['tool:dep-post1'])
+  })
+
   it('includes the built-in mpc-frame archive resource with the default registry', async () => {
     const root = await createTempDir('ecos-resources-')
     const service = new ResourceManagerService({

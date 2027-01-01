@@ -177,7 +177,7 @@ export function parseVersionFromSelfCheckDetail(detail: string | null): string |
   const match = detail
     .trim()
     .match(
-      /^ecc(?:,? version)?[ \t]+v?(\d+\.\d+\.\d+(?:(?:a|b|rc)\d+|[-.][0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/i,
+      /^ecc(?:,? version)?[ \t]+v?(\d+\.\d+\.\d+(?:(?:(?:a|b|rc)\d+)?(?:\.post\d+)?|-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/i,
     )
   return match?.[1] ?? null
 }
