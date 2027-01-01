@@ -70,17 +70,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798687213,
-        "narHash": "sha256-6qAb3SMka5LfB/LdyPmH+PiUF4RqhkBtQSOgwWF1pY0=",
+        "lastModified": 1798764176,
+        "narHash": "sha256-7nnWgN4O/7/2T+jhPxCU24UChaSbUy9ywULRvHDgf68=",
         "owner": "openecos-projects",
         "repo": "ecos-agent",
-        "rev": "ecb0abd861160b9c952198cc9c971c614ece0221",
+        "rev": "45c8f1adebef3a12fd8cb1847ece59a909651b62",
         "type": "github"
       },
       "original": {
         "owner": "openecos-projects",
         "repo": "ecos-agent",
-        "rev": "ecb0abd861160b9c952198cc9c971c614ece0221",
+        "rev": "45c8f1adebef3a12fd8cb1847ece59a909651b62",
         "type": "github"
       }
     },

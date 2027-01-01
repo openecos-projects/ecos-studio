@@ -7,7 +7,7 @@
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
     ecos-agent = {
-      url = "github:openecos-projects/ecos-agent/ecb0abd861160b9c952198cc9c971c614ece0221";
+      url = "github:openecos-projects/ecos-agent/45c8f1adebef3a12fd8cb1847ece59a909651b62";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     ecc.url = "git+https://github.com/openecos-projects/ecc.git";
