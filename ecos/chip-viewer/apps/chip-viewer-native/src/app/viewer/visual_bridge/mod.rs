@@ -7,7 +7,7 @@ use crate::visual_ipc::protocol::{
     FocusTargetKind, VisualIpcCommand, VisualIpcError, VisualIpcResponse,
 };
 use crate::visual_ipc::{self, QueuedCommand, VisualIpcPaths};
-use chipgeom_format::Rect32;
+use chip_model::{Rect32, ShapeId};
 use eframe::egui;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -40,10 +40,10 @@ struct InFlightVisualCommand {
 }
 
 enum VisualWork {
-    PendingOverlay(overlay::OverlayRequest),
-    PendingClockTreeFocus(focus::FocusRequest),
-    PendingFocus(focus::FocusRequest),
-    PendingCapture(capture::CaptureRequest),
+    Overlay(overlay::OverlayRequest),
+    ClockTreeFocus(focus::FocusRequest),
+    Focus(focus::FocusRequest),
+    Capture(capture::CaptureRequest),
 }
 
 impl VisualIpcBridge {
@@ -70,11 +70,11 @@ impl VisualIpcBridge {
         // Check pending screenshots on every frame because egui events are transient.
         if let Some(mut command) = self.in_flight.take() {
             let reply = match &mut command.work {
-                VisualWork::PendingOverlay(request) => request.poll(viewer),
-                VisualWork::PendingClockTreeFocus(request) | VisualWork::PendingFocus(request) => {
+                VisualWork::Overlay(request) => request.poll(viewer),
+                VisualWork::ClockTreeFocus(request) | VisualWork::Focus(request) => {
                     request.poll(viewer, ctx)
                 }
-                VisualWork::PendingCapture(request) => {
+                VisualWork::Capture(request) => {
                     request.poll(viewer, ctx, self.last_canvas_rect, self.pixels_per_point)
                 }
             };
@@ -119,7 +119,7 @@ impl VisualIpcBridge {
                         kind,
                         layer,
                         focus_peak,
-                    } => VisualWork::PendingOverlay(overlay::OverlayRequest {
+                    } => VisualWork::Overlay(overlay::OverlayRequest {
                         kind,
                         layer,
                         focus_peak,
@@ -136,9 +136,9 @@ impl VisualIpcBridge {
                             zoom_padding,
                         };
                         if kind == FocusTargetKind::ClockTree {
-                            VisualWork::PendingClockTreeFocus(focus)
+                            VisualWork::ClockTreeFocus(focus)
                         } else {
-                            VisualWork::PendingFocus(focus)
+                            VisualWork::Focus(focus)
                         }
                     }
                     VisualIpcCommand::CaptureViewport {
@@ -154,7 +154,7 @@ impl VisualIpcBridge {
                             height,
                             canvas_only.unwrap_or(false),
                         ) {
-                            Ok(request) => VisualWork::PendingCapture(request),
+                            Ok(request) => VisualWork::Capture(request),
                             Err(error) => {
                                 self.response =
                                     Some(VisualIpcResponse::from_result(request.id, Err(error)));
@@ -194,6 +194,21 @@ impl LoadedViewer {
         }
     }
 
+    // Projected ECCDB entities can exceed JavaScript's exact integer range.
+    // Keep those handles usable as decimal focus_target inputs.
+    fn visual_shape_id(&self) -> Value {
+        let id: Option<ShapeId> = self
+            .native_canvas
+            .as_ref()
+            .and_then(|canvas| canvas.selected_detail())
+            .map(|detail| detail.entity_id)
+            .or(self.selected);
+        match id {
+            Some(id) if id > crate::app::MAX_JAVASCRIPT_SAFE_INTEGER => json!(id.to_string()),
+            _ => json!(id),
+        }
+    }
+
     fn visual_ipc_state(&self) -> Value {
         let analysis_tab = match self.analysis_tab {
             AnalysisTab::Antenna => "antenna",
@@ -202,11 +217,10 @@ impl LoadedViewer {
             AnalysisTab::Lvs => "lvs",
             AnalysisTab::Map => "map",
             AnalysisTab::Timing => "timing",
-            AnalysisTab::Report => "report",
         };
         json!({
             "analysis_tab": analysis_tab,
-            "selected_shape_id": self.selected,
+            "selected_shape_id": self.visual_shape_id(),
             "active_overlay": self.active_heatmap.as_ref().map(|heatmap| &heatmap.title),
             "map_loading": self.map_loading.is_some(),
         })
@@ -220,21 +234,22 @@ mod tests {
     use crate::visual_ipc::test_support::TestDir;
     use std::fs;
 
-    pub(super) fn empty_viewer(root: &std::path::Path) -> LoadedViewer {
-        crate::app::tests::write_empty_snapshot(root, false);
-        let db = chip_view_db::ChipViewDb::open(root.join("geometry.manifest")).unwrap();
-        viewer_with_db(db)
-    }
-
-    pub(super) fn viewer_with_db(db: chip_view_db::ChipViewDb) -> LoadedViewer {
+    pub(super) fn native_viewer(def: &str) -> LoadedViewer {
+        use crate::app::{EditOptions, NativeCanvasSource, PreparedViewer};
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/chip-view-backend/tests/fixtures");
+        let prepared = PreparedViewer::from_native(
+            NativeCanvasSource::LefDef {
+                def: fixtures.join(def),
+                lefs: vec![fixtures.join("placed_pin.lef")],
+            },
+            None,
+        )
+        .unwrap();
         LoadedViewer::new(
             chip_display::ColorTheme::Vivid,
-            db,
-            false,
-            false,
-            None,
-            None,
-            None,
+            prepared,
+            EditOptions::default(),
             AnalysisPaths::default(),
             wgpu::TextureFormat::Bgra8Unorm,
             crate::RenderMode::EguiOnly,
@@ -244,7 +259,7 @@ mod tests {
     #[test]
     fn headless_ipc_drains_commands_and_reports_state() {
         let root = TestDir::new();
-        let mut viewer = empty_viewer(&root.0);
+        let mut viewer = native_viewer("placed_pin.def");
         let command_dir = root.0.join("commands");
         let result_dir = root.0.join("results");
         fs::create_dir(&command_dir).unwrap();

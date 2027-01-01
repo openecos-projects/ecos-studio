@@ -8,10 +8,6 @@ pub(super) struct StepView {
     pub(super) physical_layers: BTreeSet<LayerId>,
 }
 
-pub(super) fn is_cts(step: &str) -> bool {
-    normalize_step(step) == "cts"
-}
-
 fn normalize_step(step: &str) -> String {
     let step = step.to_ascii_lowercase();
     let step = step
@@ -27,42 +23,17 @@ fn normalize_step(step: &str) -> String {
 fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     use DrawingCategory::*;
     Some(match step {
-        "prefloorplan" | "floorplan" => &[
-            Boundaries,
-            Placement,
-            IoPins,
-            InstanceMacro,
-            InstanceIo,
-            Halo,
-            Regions,
-        ],
-        "macroplacement" => &[
-            Boundaries,
-            InstanceMacro,
-            InstanceIo,
-            Halo,
-            Regions,
-            Obstructions,
-        ],
-        "postfloorplan" => &[
-            Boundaries,
-            InstanceMacro,
-            InstanceIo,
-            IoPins,
-            PdnPower,
-            PdnGround,
-        ],
+        "prefloorplan" | "floorplan" => {
+            &[Boundaries, Placement, IoPins, InstanceMacro, Halo, Regions]
+        }
+        "macroplacement" => &[Boundaries, InstanceMacro, Halo, Regions, Obstructions],
+        "postfloorplan" => &[Boundaries, InstanceMacro, IoPins, PdnPower, PdnGround],
         "preplace" | "place" | "placement" | "diffopt" | "diffsizing" | "legalization"
         | "timingoptimization" => &[
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
+            InstanceStdCell,
             Halo,
             Obstructions,
             IoPins,
@@ -71,12 +42,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "cts" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
+            InstanceStdCell,
             NetClock,
             Placement,
             Obstructions,
@@ -85,13 +51,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
             Boundaries,
             Placement,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
         ],
         "drc" => &[Boundaries, NetSignal, NetClock, Vias],
@@ -99,13 +59,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         | "harden" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
             IoPins,
             NetSignal,
@@ -115,13 +69,7 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
         "poweranalysis" | "emir" => &[
             Boundaries,
             InstanceMacro,
-            InstanceIo,
-            InstanceClock,
-            InstanceBuffer,
-            InstanceSequential,
-            InstanceLogic,
-            InstanceTapTie,
-            InstanceDecap,
+            InstanceStdCell,
             InstanceFiller,
             IoPins,
             PdnPower,
@@ -132,62 +80,32 @@ fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     })
 }
 
+fn step_object_visibility(selected: &[DrawingCategory]) -> ObjectVisibility {
+    let mut objects = ObjectVisibility::default();
+    objects.set_all_visible(false);
+    for &category in selected {
+        objects.set_category_visible(category, true);
+    }
+    objects
+}
+
 impl StepView {
-    pub(super) fn prepare(
-        db: &ChipViewDb,
+    pub(super) fn prepare_native(
         step: &str,
-        special_paths: Arc<SpecialInstancePaths>,
+        category_masks: BTreeMap<LayerId, u32>,
     ) -> Option<Self> {
         let step = normalize_step(step);
         let selected = categories(&step)?;
-        let mut objects = ObjectVisibility::default();
-        objects.set_all_visible(false);
-        for &category in selected {
-            objects.set_category_visible(category, true);
-        }
-        // Layout objects (rows, cell outlines, etc.) live on the implicit
-        // layout layer. Enable physical layers only for matching geometry.
-        let mut physical_layers = BTreeSet::new();
-        let include_details = !special_paths.is_empty()
-            && (objects.is_category_visible(DrawingCategory::InstanceMacro)
-                || objects.is_category_visible(DrawingCategory::InstanceIo));
-        let mut candidates = [false; 256];
-        for (raw, candidate) in candidates.iter_mut().enumerate() {
-            if let Some(owner) = OwnerType::from_raw(raw as u8) {
-                *candidate = owner_uses_layer_visibility(Some(owner))
-                    && (selected
-                        .iter()
-                        .any(|category| category.includes_owner_type(owner))
-                        || (include_details
-                            && matches!(owner, OwnerType::Obs | OwnerType::InstancePinPortShape)));
-            }
-        }
-        if candidates.iter().any(|&candidate| candidate) {
-            let mut cache = OwnerCategoryCache::new(db_clock_drivers(db), special_paths);
-            let mut consider = |layer, owner: &OwnerRef| {
-                if layer != LAYOUT_GEOMETRY_LAYER
-                    && !physical_layers.contains(&layer)
-                    && candidates[usize::from(owner.owner_type)]
-                    && cache
-                        .get(0, db, owner)
-                        .is_some_and(|c| objects.is_category_visible(c))
-                {
-                    physical_layers.insert(layer);
-                }
-            };
-            for shape in db.snapshot().shapes() {
-                if let Some(owner) = db.snapshot().owners().get(shape.owner_index as usize) {
-                    consider(shape.layer_id, owner);
-                }
-            }
-            for p in db.instanced_refs().filter_map(|r| db.resolve_primitive(r)) {
-                consider(p.layer_id, &p.owner_ref);
-            }
-        }
+        let mask = selected
+            .iter()
+            .fold(0, |mask, category| mask | (1 << *category as u8));
         Some(Self {
-            show_clock_tree: is_cts(&step),
-            objects,
-            physical_layers,
+            show_clock_tree: step == "cts",
+            objects: step_object_visibility(selected),
+            physical_layers: category_masks
+                .into_iter()
+                .filter_map(|(layer, categories)| (categories & mask != 0).then_some(layer))
+                .collect(),
         })
     }
 }
@@ -205,13 +123,7 @@ mod tests {
                 &[
                     Boundaries,
                     InstanceMacro,
-                    InstanceIo,
-                    InstanceClock,
-                    InstanceBuffer,
-                    InstanceSequential,
-                    InstanceLogic,
-                    InstanceTapTie,
-                    InstanceDecap,
+                    InstanceStdCell,
                     InstanceFiller,
                     IoPins,
                     PdnPower,

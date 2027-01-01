@@ -1,13 +1,12 @@
 use super::{bbox_coordinates, Reply, VisualIpcError};
 use crate::app::{
-    contextual_map_focus_bbox, focus_target_for_shape_ids, union_rect, AnalysisTab,
-    FocusTransition, LoadedViewer, PendingFocus,
+    contextual_map_focus_bbox, focus_target_for_shape_ids, AnalysisTab, FocusTransition,
+    LoadedViewer, PendingFocus,
 };
 use crate::visual_ipc::protocol::FocusTargetKind;
-use chipgeom_format::{OwnerType, Rect32, ShapeId};
+use chip_model::{Rect32, ShapeId};
 use eframe::egui;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 pub(super) struct FocusRequest {
     pub(super) kind: FocusTargetKind,
@@ -194,7 +193,7 @@ impl LoadedViewer {
         let Some(timing) = &mut self.timing else {
             return focus_miss("timing_data_unavailable");
         };
-        let Some(bbox) = timing.select_ipc_path(query, &self.db) else {
+        let Some(bbox) = timing.select_ipc_path(query) else {
             return focus_miss("target_not_found");
         };
         self.select_ipc_tab(AnalysisTab::Timing);
@@ -203,48 +202,36 @@ impl LoadedViewer {
 
     fn focus_ipc_geometry(&mut self, kind: FocusTargetKind, query: &str) -> Value {
         use FocusTargetKind::*;
-        let mut pin_bounds = BTreeMap::new();
+        let Some(canvas) = self.native_canvas.as_ref() else {
+            return focus_miss("target_not_found");
+        };
+        let session = canvas.session();
         let ids = match kind {
             Net => self.net_layout_shapes(query),
-            Instance => self
-                .db
-                .query_owner_name_for_owner_types(query, &[OwnerType::InstanceBBox])
+            Instance => session
+                .placement_instance(query)
+                .ok()
+                .flatten()
+                .map(|instance| instance.id)
                 .into_iter()
                 .collect(),
-            Pin => {
-                // Template pin rectangles share the placement ID, but not its extent.
-                if let Some((instance, pin)) = query.rsplit_once(['/', ':']) {
-                    for part in self.db.query_endpoint_pin_primitives(instance, pin) {
-                        pin_bounds
-                            .entry(part.shape_id)
-                            .and_modify(|bbox| *bbox = union_rect(*bbox, part.bbox))
-                            .or_insert(part.bbox);
-                    }
-                }
-                if pin_bounds.is_empty() {
-                    self.db.query_pin_name(query).into_iter().collect()
-                } else {
-                    pin_bounds.keys().copied().collect()
-                }
-            }
+            Pin => canvas.pin_layout_shapes(query),
             Shape => query.parse::<ShapeId>().into_iter().collect(),
             Bbox | Drc | Antenna | Timing | Lvs | ClockTree => {
                 unreachable!("expected a geometry target")
             }
         };
-        let Some(focus) = focus_target_for_shape_ids(&ids, |id| {
-            pin_bounds
-                .get(&id)
-                .copied()
-                .or_else(|| self.db.resolve_shape_id(id).map(|shape| shape.bbox))
-        }) else {
+        let Some(mut focus) = focus_target_for_shape_ids(&ids, |id| self.entity_bounds(id)) else {
             return focus_miss("target_not_found");
         };
-        self.select_shape(focus.select_shape_id);
+        if let Some(canvas) = &mut self.native_canvas {
+            canvas.select_entity(focus.select_shape_id.take(), None);
+        }
+        self.selected = None;
         self.pending_focus = Some(focus);
         self.search_highlighted = ids;
         self.rebuild_highlights();
-        json!({"focused":true,"bbox":bbox_coordinates(focus.bbox),"shape_id":focus.select_shape_id})
+        json!({"focused":true,"bbox":bbox_coordinates(focus.bbox),"shape_id":self.visual_shape_id()})
     }
 
     fn focus_ipc_bbox(&mut self, bbox: Rect32) -> Value {
@@ -321,75 +308,16 @@ mod tests {
     use crate::app::lvs::LvsAnalysis;
     use crate::clock_tree::ClockTreePanel;
     use crate::visual_ipc::test_support::TestDir;
-    use chipgeom_format::{
-        ClockNodeKind, ClockNodeRecord, ClockRecord, CLOCK_NODE_POSITION_VALID, CLOCK_NODE_ROOT,
+    use chip_model::{
+        ClockNodeKind, ClockNodeRecord, ClockRecord, ClockTreeSnapshot, CLOCK_NODE_POSITION_VALID,
+        CLOCK_NODE_ROOT,
     };
-    use chipgeom_reader::ClockTreeSnapshot;
     use std::fs;
-
-    #[test]
-    fn focus_target_resolves_v2_geometry_and_clears_the_previous_pick() {
-        use chip_view_db::PrimitiveRef;
-        use FocusTargetKind::*;
-
-        crate::v2_fixture::pair(|_, db| {
-            let mut viewer = super::super::tests::viewer_with_db(db);
-            let ctx = egui::Context::default();
-            for (kind, target, id, bbox) in [
-                (Net, "data", 2, [100, 100, 850, 700]),
-                (Instance, "U1", 4, [100, 100, 700, 700]),
-                (Pin, "U1/A", 4, [250, 300, 500, 450]),
-                (Pin, "U1:A", 4, [250, 300, 500, 450]),
-                (Shape, "3", 3, [420, 330, 580, 470]),
-            ] {
-                viewer.selected = Some(4);
-                viewer.selected_primitive = Some(PrimitiveRef::InstanceDetail {
-                    inst_idx: 0,
-                    local_rect_idx: 1,
-                });
-                viewer.pick_pixel = Some([350, 325]);
-                let request = FocusRequest {
-                    kind,
-                    target: target.into(),
-                    zoom_padding: None,
-                };
-                let reply = request.poll(&mut viewer, &ctx).unwrap().unwrap();
-                assert_eq!(
-                    reply,
-                    json!({"focused":true,"kind":kind,"target":target,"shape_id":id,"bbox":bbox})
-                );
-                assert_eq!(
-                    bbox_coordinates(viewer.pending_focus.take().unwrap().bbox),
-                    bbox
-                );
-                assert_eq!(viewer.selected, Some(id));
-                assert_eq!(viewer.selected_primitive, None);
-                assert_eq!(viewer.pick_pixel, None);
-                if kind == Pin {
-                    assert_eq!(viewer.search_highlighted, [id].into());
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn focus_target_unions_both_rectangles_of_a_rotated_v2_pin() {
-        crate::v2_fixture::calibration::standard_cell_pair(|_, db| {
-            let mut viewer = super::super::tests::viewer_with_db(db);
-            let reply = viewer.focus_ipc_geometry(FocusTargetKind::Pin, "W/A");
-            // W rotates the split horizontal pin into a vertical strip on the right.
-            assert_eq!(
-                reply,
-                json!({"focused":true,"shape_id":6,"bbox":[316,92,324,132]})
-            );
-            assert_eq!(viewer.search_highlighted, [6].into());
-        });
-    }
 
     #[test]
     fn lvs_focuses_all_index_net_and_type_and_handles_missing_reports() {
         let root = TestDir::new();
-        let mut viewer = super::super::tests::empty_viewer(&root.0);
+        let mut viewer = super::super::tests::native_viewer("placed_pin.def");
         let report = root.0.join("lvs.json");
         assert_eq!(
             viewer.focus_ipc_lvs("all"),
@@ -455,8 +383,7 @@ mod tests {
 
     #[test]
     fn clock_tree_resolves_root_clock_node_and_missing_targets() {
-        let root = TestDir::new();
-        let mut viewer = super::super::tests::empty_viewer(&root.0);
+        let mut viewer = super::super::tests::native_viewer("placed_pin.def");
         let ctx = egui::Context::default();
         assert_eq!(
             viewer.focus_ipc_clock_tree("root", &ctx).unwrap()["reason"],
@@ -527,6 +454,34 @@ mod tests {
     }
 
     #[test]
+    fn native_geometry_focus_selects_entities_and_round_trips_projected_ids() {
+        use FocusTargetKind::*;
+        let mut viewer = super::super::tests::native_viewer("placed_pin.def");
+        let instance = viewer.focus_ipc_geometry(Instance, "U_N");
+        assert_eq!(instance["bbox"], json!([1000, 1000, 3000, 2000]));
+        let id = instance["shape_id"].as_str().unwrap();
+        assert_eq!(viewer.visual_ipc_state()["selected_shape_id"], id);
+        assert_eq!(viewer.focus_ipc_geometry(Shape, id), instance);
+        let pin = viewer.focus_ipc_geometry(Pin, "U_N/A");
+        assert_eq!(pin["focused"], true);
+        assert_eq!(viewer.focus_ipc_geometry(Pin, "U_N:A"), pin);
+        assert_eq!(viewer.focus_ipc_geometry(Pin, "A")["focused"], true);
+        assert_eq!(viewer.search_highlighted.len(), 8);
+        for (kind, query) in [(Pin, "missing/A"), (Instance, "missing"), (Shape, "bad")] {
+            assert_eq!(
+                viewer.focus_ipc_geometry(kind, query),
+                focus_miss("target_not_found")
+            );
+        }
+
+        let mut viewer = super::super::tests::native_viewer("bus_search.def");
+        let port = viewer.focus_ipc_geometry(Pin, "INPUT[0]");
+        assert_eq!(port["bbox"], json!([450, 950, 550, 1050]));
+        assert_eq!(viewer.focus_ipc_geometry(Net, "BUS[0]")["focused"], true);
+        assert!(viewer.search_highlighted.len() > 1);
+    }
+
+    #[test]
     fn bbox_targets_accept_ordered_coordinates_and_expand_with_padding() {
         let expected = Rect32 {
             lx: -5,
@@ -541,6 +496,13 @@ mod tests {
         ] {
             assert_eq!(parse_bbox(input), Some(expected));
         }
+        let extreme = pad_bbox(expected, f32::MAX);
+        let (zoom, pan) = crate::app::focus_view_on_bbox(
+            expected,
+            extreme,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)),
+        );
+        assert!(zoom.is_finite() && pan.is_finite());
         assert_eq!(parse_bbox("15 10 -5 50"), None);
         assert_eq!(
             pad_bbox(expected, 0.25),

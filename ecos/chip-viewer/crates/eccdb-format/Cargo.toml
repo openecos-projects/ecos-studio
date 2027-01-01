@@ -1,0 +1,10 @@
+[package]
+name = "eccdb-format"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.87"
+license = "MulanPSL-2.0"
+
+[dependencies]
+bytemuck.workspace = true
+serde.workspace = true

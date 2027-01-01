@@ -8,7 +8,7 @@ use crate::app::{
 use crate::map_data::{GeometryMapKind, MapCatalog, MapItem};
 use crate::map_source::{MapKey, MapSource};
 use crate::visual_ipc::protocol::OverlayKind;
-use chipgeom_format::Rect32;
+use chip_model::Rect32;
 use std::path::PathBuf;
 
 pub(super) struct OverlayRequest {
@@ -146,6 +146,7 @@ fn select_overlay(
                     MapSource::Geometry(_, GeometryMapKind::Power) => {
                         return kind == OverlayKind::Power
                     }
+                    MapSource::GeometryRecords { .. } => return false,
                     MapSource::Csv(_) | MapSource::Geometry(_, GeometryMapKind::Grid) => {}
                 }
                 match kind {
@@ -192,7 +193,6 @@ fn overlay_not_found(
 mod tests {
     use super::*;
     use crate::map_data::{HeatmapData, MapCategory};
-    use crate::visual_ipc::test_support::TestDir;
     use std::sync::Arc;
 
     const PEAK_BBOX: Rect32 = Rect32 {
@@ -320,8 +320,7 @@ mod tests {
 
     #[test]
     fn focuses_peak_bbox_and_clears_the_active_overlay() {
-        let root = TestDir::new();
-        let mut viewer = super::super::tests::empty_viewer(&root.0);
+        let mut viewer = super::super::tests::native_viewer("placed_pin.def");
         let key = MapKey::Geometry("density.gdisplay".into());
         viewer.selected_map_item = Some(key.clone());
         viewer.active_heatmap = Some(ActiveHeatmap::new(

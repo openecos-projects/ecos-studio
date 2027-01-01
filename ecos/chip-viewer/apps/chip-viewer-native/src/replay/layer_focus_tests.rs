@@ -114,13 +114,11 @@ fn an_already_active_overlay_does_not_restore_opaque_layers_at_result_hold() {
 #[test]
 fn routing_labels_use_the_recorded_layer_band_regardless_of_kind_case() {
     let layer = (7, LayerRole::from_layer_name("MET2"), 0);
-    let metadata = Metadata {
-        layers: [("MET2".to_owned(), layer)].into(),
-        stack: chip_display::heuristic_layer_stack([layer]),
-        origin: [0, 0],
-        divisor: 1.0,
-        units: None,
-    };
+    let metadata = Metadata::from_layers(
+        [("MET2".to_owned(), layer)].into(),
+        chip_view_backend::replay_lod::replay_world_projection(&[0, 0, 1000, 1000]).unwrap(),
+        None,
+    );
     let band = metadata.stack.band(7).unwrap();
     let expected = Some([band.z0 + 300.0, band.z1 + 300.0]);
     for kind in ["Wire", "Via", "Guide", "route_patch", "PDN", "RoUtE"] {
@@ -158,23 +156,3 @@ fn power_creation_focuses_the_current_band_without_moving_geometry() {
 }
 
 use bytemuck::Zeroable;
-
-#[test]
-fn special_cells_keep_full_layers_until_opted_out() {
-    let mut i = GpuShapeInstance3d::zeroed();
-    i.flags = crate::canvas_gpu3d::FLAG_REPLAY_FULL_LAYERS;
-    i._pad[1] = 1;
-    i.z0 = 1200.;
-    i.z1 = 1250.;
-    for style in [
-        for_phase("floorplan", "stripes", Some([400., 800.])),
-        for_phase("route", "detailed_route", Some([400., 800.])),
-        for_result_overlay(Some("ir"), false, false),
-    ] {
-        let transition = Transition::between(Style::default(), style, 1.);
-        assert_eq!(transition.coverage(&i), 1.0);
-        assert!(
-            (transition.coverage_with_policy(&i, false) - style.coverage(1, 1225.)).abs() < 1e-6
-        );
-    }
-}

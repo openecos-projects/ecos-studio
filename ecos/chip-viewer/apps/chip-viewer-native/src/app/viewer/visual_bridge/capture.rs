@@ -1,5 +1,5 @@
 use super::{Reply, VisualIpcError};
-use crate::app::{LoadedViewer, ViewMode};
+use crate::app::{LoadedViewer, NativeCanvasScene, ViewMode};
 use crate::visual_ipc::atomic_write;
 use eframe::egui;
 use image::{codecs::png::PngEncoder, imageops::FilterType, ImageEncoder, RgbaImage};
@@ -76,6 +76,10 @@ impl CaptureRequest {
                 let unsettled = viewer.pending_focus.is_some()
                     || viewer.focus_animation.is_some()
                     || viewer.map_loading.is_some()
+                    || viewer
+                        .native_canvas
+                        .as_ref()
+                        .is_some_and(NativeCanvasScene::has_pending_exact)
                     || (viewer.view_mode == ViewMode::ThreeD
                         && viewer.camera_ctrl_3d.current != viewer.camera_ctrl_3d.target);
                 if !unsettled || started.elapsed() >= SETTLE_TIMEOUT {
@@ -504,7 +508,7 @@ mod tests {
     #[test]
     fn requests_a_screenshot_after_settling_and_encodes_the_matching_event() {
         let root = TestDir::new();
-        let mut viewer = super::super::tests::empty_viewer(&root.0);
+        let mut viewer = super::super::tests::native_viewer("placed_pin.def");
         let mut capture =
             CaptureRequest::new(Some(&root.0), "frame.png", None, None, false).unwrap();
         let ctx = egui::Context::default();

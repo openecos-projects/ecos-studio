@@ -1,83 +1,67 @@
-mod docks;
-pub(super) mod ipc_bridge;
-mod layers;
-mod objects;
-mod session_actions;
-mod step_switcher;
-use docks::dock_heading;
-pub(crate) use docks::split_panes;
-pub(super) use objects::ObjectSolo;
-pub(super) use step_switcher::StepCatalog;
-mod command_bar;
-pub(super) mod edit_transport;
-mod gpu_highlights;
-pub(super) mod macro_browser;
-mod macro_edits;
-mod macro_guides;
-pub(super) mod macro_history;
-pub(super) mod macro_review;
-mod match_browser;
-mod minimap;
-pub(super) use minimap::Minimap;
-mod navigation;
-mod net_selection;
-mod preferences;
-mod rulers;
-mod screenshot;
-mod slice_picking;
-mod violation_browser;
-mod violation_rules;
-
-pub(super) use layers::{LayerPanel, Solo};
-pub(super) use match_browser::{MatchBrowser, Step};
-pub(super) use navigation::{Navigation, SidePanels};
-pub(super) use net_selection::NetSelection;
-pub(super) use rulers::RulerTool;
-pub(super) use screenshot::Screenshot;
-pub(super) use violation_browser::ViolationBrowsers;
-
-mod direction_cube;
-mod picking;
-#[cfg(test)]
-mod render_tests;
-mod wire_edit;
-
-pub(super) use wire_edit::WireTools;
-
 use super::*;
+use crate::macro_staging::{placement_rect, MacroPlacementView, NativeMacroPlacement};
+
+mod ipc_edits;
+mod native_placement;
+mod native_scene_3d;
+pub(super) mod route_edit;
+
+#[cfg(test)]
+mod route_edit_tests;
+#[cfg(test)]
+mod snapshot_analysis_tests;
+
+struct CanvasPointer {
+    pointer_over_layout: bool,
+    pointer_over_heatmap: bool,
+    drag_started_in_canvas: bool,
+}
 
 impl LoadedViewer {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Keep the existing viewer construction API shared by startup and reload"
-    )]
+    fn visible_category_mask(&self) -> [bool; 32] {
+        let mut visible = [false; 32];
+        for category in DrawingCategory::ALL {
+            visible[category as usize] = self.object_visibility.is_category_visible(category);
+        }
+        visible[31] = true;
+        visible
+    }
+
     pub(super) fn new(
         color_theme: chip_display::ColorTheme,
-        db: impl Into<PreparedViewer>,
-        edit_enabled: bool,
-        initial_session_dirty: bool,
-        edit_command_dir: Option<PathBuf>,
-        edit_result_dir: Option<PathBuf>,
-        macro_staging_path: Option<PathBuf>,
-        mut analysis_paths: analysis_loader::AnalysisPaths,
+        prepared: PreparedViewer,
+        EditOptions {
+            edit_enabled,
+            initial_session_dirty,
+            edit_command_dir,
+            edit_result_dir,
+            macro_staging_path,
+        }: EditOptions,
+        analysis_paths: analysis_loader::AnalysisPaths,
         target_format: wgpu::TextureFormat,
         render_mode: crate::RenderMode,
     ) -> Self {
         let PreparedViewer {
-            special_paths,
-            step_catalog,
+            native_macro_staging,
+            native_canvas,
             step_view,
-            db,
+            source_path,
             stats,
             grid_bounds,
             snapshot_signature,
             layer_catalog,
-        } = db.into();
-        let coordinate_unit = effective_coordinate_unit(
-            CoordinateUnit::Micron,
-            db.snapshot().manifest().dbu_per_micron,
-        );
-        let gpu_tile_worker = GpuTileWorker::new(Arc::clone(&db), Arc::clone(&special_paths));
+        } = prepared;
+        let timing_feature_manifest = native_canvas.as_ref().and_then(|canvas| {
+            matches!(canvas.source(), super::NativeCanvasSource::Manifest { .. })
+                .then(|| canvas.source().primary_path().clone())
+        });
+
+        let route_edit = if edit_enabled && edit_command_dir.is_some() && edit_result_dir.is_some()
+        {
+            route_edit::NativeRouteEdit::for_step(analysis_paths.step.as_deref())
+        } else {
+            Default::default()
+        };
         let all_visible = env_flag_requested(std::env::var(PERF_ALL_VISIBLE_ENV).ok().as_deref());
         let initial_zoom = std::env::var(PERF_INITIAL_ZOOM_ENV)
             .ok()
@@ -88,60 +72,36 @@ impl LoadedViewer {
         let mut layers =
             layer_ui_states_from_summaries(layer_catalog, &BTreeMap::new(), color_theme);
         let mut object_visibility = ObjectVisibility::default();
-        let mut clock_tree = crate::clock_tree::ClockTreePanel::new(std::sync::Arc::clone(&db));
-        let cts = clock_tree.is_some()
-            && (step_view.as_ref().is_some_and(|s| s.show_clock_tree)
-                || analysis_paths
-                    .step
-                    .as_deref()
-                    .is_some_and(step_view::is_cts));
-        if let Some(tree) = clock_tree.as_mut().filter(|_| cts) {
-            tree.open_graph();
-        }
+        let mut clock_tree = super::clock_tree::clock_tree_for_scene(native_canvas.as_ref());
         if let Some(step_view) = step_view {
+            if step_view.show_clock_tree {
+                if let Some(tree) = &mut clock_tree {
+                    tree.open_graph();
+                }
+            }
             object_visibility = step_view.objects;
             for layer in &mut layers {
                 layer.visible = step_view.physical_layers.contains(&layer.layer_id);
             }
-        } else if !edit_enabled || all_visible {
+        } else if !edit_enabled || all_visible || route_edit.workspace {
             set_layer_visibility(&mut layers, true);
             object_visibility.set_all_visible(true);
-        } else {
-            for category in [
-                DrawingCategory::NetSignal,
-                DrawingCategory::NetClock,
-                DrawingCategory::NetOther,
-                DrawingCategory::PdnPower,
-                DrawingCategory::PdnGround,
-            ] {
-                object_visibility.set_category_visible(category, false);
-            }
         }
-        let (analysis_loader, analysis_load_error) = analysis_paths.start_for(&db);
+        let (analysis_loader, analysis_load_error) =
+            analysis_paths.start_for_scene(native_canvas.as_ref());
+        let map_source_geometry_epoch = native_canvas
+            .as_ref()
+            .map(|canvas| canvas.session().geometry_epoch());
         let analysis_tab = if clock_tree.is_some() {
             AnalysisTab::ClockTree
         } else {
             AnalysisTab::Map
         };
-        let macro_staging = macro_staging_path.as_deref().and_then(|path| {
-            MacroStagingState::load(path, &db).or_else(|| {
-                log::warn!(
-                    "macro staging manifest could not be loaded: {}",
-                    path.display()
-                );
-                None
-            })
-        });
-        let manifest_macro_mode = macro_staging.is_some();
-        let launch_macro_staging =
-            macro_staging_path.map(|staging| (db.snapshot().manifest().path.clone(), staging));
-        let macro_staging = macro_staging.or_else(|| {
-            if edit_enabled {
-                MacroStagingState::snapshot_inventory(&db)
-            } else {
-                None
-            }
-        });
+        let macro_staging = if edit_enabled && !route_edit.workspace {
+            native_macro_staging
+        } else {
+            None
+        };
         let gpu_canvas = match render_mode {
             crate::RenderMode::Gpu => Some(crate::canvas_gpu::GpuCanvasState::new_with_wgpu(
                 true,
@@ -156,58 +116,38 @@ impl LoadedViewer {
         };
         let drawing_category_counts = Arc::new(OnceLock::new());
         let unrouted_net_guides = Arc::new(OnceLock::new());
-        let index_db = Arc::clone(&db);
-        thread::spawn(move || index_db.prewarm_render_indexes());
+
         start_drawing_category_data(
-            Arc::clone(&db),
-            Arc::clone(&special_paths),
             Arc::clone(&drawing_category_counts),
             Arc::clone(&unrouted_net_guides),
+            native_canvas
+                .as_ref()
+                .map(|canvas| Arc::clone(canvas.session())),
         );
-        let config = preferences::directory();
-        let navigation = Navigation::load(config.as_deref(), &db);
         Self {
-            step_catalog,
-            keep_camera_on_step_switch: true,
-            switching_analysis: false,
-            special_paths,
-            clock_drivers: db_clock_drivers(&db),
-            snapshot_epoch: 1,
-            explicit_timing_feature: None,
             color_theme,
             start_time: Instant::now(),
-            db,
+
+            source_path,
+            native_canvas,
             stats,
             grid_bounds,
             drawing_category_counts,
             unrouted_net_guides,
+
             layers,
-            hide_empty_layers: false,
             edit_enabled,
-            edit_domain: if edit_enabled {
-                crate::EditDomain::Macro
-            } else {
-                crate::EditDomain::None
-            },
-            readonly_while_running: false,
-            wires: Default::default(),
-            wire_tools: Default::default(),
-            wire_diagnostics: Vec::new(),
-            visual_ipc: None,
             edit_command_dir,
             edit_result_dir,
-            manifest_macro_mode,
-            launch_macro_staging,
             macro_staging,
-            macro_history: Default::default(),
-            macro_review: Default::default(),
-            pending_macro_history: None,
+            macro_staging_path,
             macro_toolbox_preferences:
                 crate::macro_toolbar::MacroToolboxPreferences::load_persisted(),
             query_input_mode: QueryInputMode::Search,
-            focus_query_input: false,
             search_text: String::new(),
             search_mode: SearchMode::All,
+            last_search_text_has_focus: false,
+            last_search_text_gained_focus: false,
             search_highlighted: BTreeSet::new(),
             search_worker: search_worker::SearchWorker::new(),
             search_truncated: false,
@@ -217,40 +157,32 @@ impl LoadedViewer {
             highlighted: BTreeSet::new(),
             clock_tree_overlay: clock_tree::ClockTreeOverlay::default(),
             selected: None,
-            selected_primitive: None,
-            pick_pixel: None,
             pending_focus: None,
             macro_interaction: None,
-            draft: None,
-            macro_browser: Default::default(),
-            edit_transport: Default::default(),
-            pending_edit: None,
+            route_edit,
             pending_session_action: None,
+            workspace_sync_id: None,
+            confirm_workspace_sync: false,
+            native_save_snapshot: None,
+            pending_native_save: None,
             pending_reload: None,
+            reload_error: None,
             session_action_progress: None,
             last_edit_result: None,
             session_dirty: initial_session_dirty,
             close_confirmation_visible: false,
             close_after_session_action: false,
-            resume_flow_after_session_action: false,
-            pending_resume_flow: false,
-            close_after_resume_flow: false,
             close_without_session_action: false,
             snapshot_signature,
             next_snapshot_refresh_check: Instant::now() + SNAPSHOT_REFRESH_CHECK_INTERVAL,
-            render_cache: RenderPlanCache::default(),
-            cpu_scene_cache: cpu_scene::CpuSceneCache::default(),
-            pattern_textures: OnceLock::new(),
+
             glow_rendering: false,
             glow_renderer: None,
             previous_native_cpu_ms: 0.0,
             previous_ui_update_ms: 0.0,
-            view_tile_cache: ViewTilePlaneCache::default(),
+
             view_tiles_latch: gpu_overview::ViewTileOverviewLatch::default(),
             next_command_counter: 1,
-            step_report: None,
-            map_grid: true,
-            map_filter: String::new(),
             drc_overlay: None,
             selected_drc: None,
             antenna_overlay: None,
@@ -260,21 +192,24 @@ impl LoadedViewer {
             show_all_lvs: false,
             timing: None,
             timing_loading: None,
+            timing_feature_dir: None,
+            timing_feature_manifest,
             clock_tree,
             map_catalog: None,
+            map_source_geometry_epoch,
             map_catalog_error: None,
             analysis_tab,
             expanded_map_categories: BTreeSet::new(),
             selected_map_item: None,
             previous_map_item: None,
             active_heatmap: None,
-            heatmap_composition: Default::default(),
+
             analysis_loader,
             analysis_paths,
             map_loading: None,
             map_requests: None,
             analysis_load_error,
-            analysis_tab_user_selected: cts,
+            analysis_tab_user_selected: false,
             map_item_error: None,
             selected_map_bbox: None,
             focus_animation: None,
@@ -282,76 +217,54 @@ impl LoadedViewer {
             pan: egui::Vec2::ZERO,
             pan_drag: PanDragState::default(),
             wheel_camera: wheel_camera::WheelCamera::default(),
-            ruler_tool: RulerTool::default(),
-            navigation,
-            minimap: Minimap::default(),
-            screenshot: Screenshot::default(),
-            layer_panel: LayerPanel::load(config.as_deref()),
-            match_browser: MatchBrowser::default(),
-            violations: ViolationBrowsers::default(),
-            net_selection: NetSelection::default(),
+            ruler_tool: OrthogonalRuler::default(),
             object_visibility,
-            object_solo: None,
-            visibility_2d: None,
-            coordinate_unit,
-            show_debug_hud: false,
+            coordinate_unit: CoordinateUnit::Dbu,
             view_mode: ViewMode::TwoD,
-            camera_ctrl_3d: crate::nav3d::CameraController3d::default().with_underneath_orbit(),
+            camera_ctrl_3d: crate::nav3d::CameraController3d::default(),
             show_3d_grid: true,
             shading_style_3d: crate::canvas_gpu3d::ShadingStyle::Normal,
             lighting_preset_3d: chip_display::LightingPreset::Studio,
-            slice_3d: Default::default(),
+            z_cut_ratio_3d: 0.0,
             layer_stack: LayerStack::default(),
             view3d_fitted: false,
             view3d_bootstrapped: false,
-            left_dock_tab: cts.then_some(LeftDockTab::Clock),
-            reveal_left_dock: cts,
-            requested_dock_width: None,
-            open_diagnostics: false,
-            layers_collapsed: false,
-            objects_collapsed: false,
-            cursor_readout: String::new(),
-            wire_scene_revision: 0,
+            sidebar_info_panel: None,
+            visual_ipc: None,
+            studio_updating: false,
+            studio_reloading: false,
+            snapshot_epoch: 1,
             geometry_epoch: 1,
-            visibility_rules_cache: VisibilityRulesCache::default(),
+
             gpu_canvas,
-            gpu_tile_instances: std::collections::HashMap::new(),
-            gpu_tile_worker,
-            gpu_3d_worker: gpu3d_worker::Gpu3dWorker::new(),
+
+            gpu_3d_instances_cache: None,
             perf_3d: Perf3dState::default(),
-            gpu_frame_counter: 0,
+
             label_collector: ShapeLabelCollector::default(),
-            gpu_labels: None,
             status_line_buffer: String::with_capacity(128),
             shortcuts_overlay_visible: false,
+            loading_3d_start: None,
         }
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
-        if let Some(error) = self.db.snapshot().deferred_metadata_error() {
-            ui.colored_label(ecos_warning(), error);
-            ui.separator();
-        }
-        self.right_dock(ui);
+        self.sidebar_contents(ui);
     }
 
     pub(super) fn has_analysis_panel(&self) -> bool {
-        self.step_report.is_some()
-            || self.drc_overlay.is_some()
+        self.drc_overlay.is_some()
             || self.antenna_overlay.is_some()
             || self.lvs_analysis.is_some()
             || self.map_catalog.is_some()
             || self.map_catalog_error.is_some()
-            || self
-                .analysis_loader
-                .as_ref()
-                .is_some_and(|l| !l.report_only)
+            || self.analysis_loader.is_some()
             || self.analysis_load_error.is_some()
+            || self.clock_tree.is_some()
+            || self.timing.is_some()
     }
 
     pub(super) fn analysis_sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().interact_size.y = 20.0;
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
         if let Some(error) = &self.analysis_load_error {
             ui.colored_label(ecos_warning(), error);
             ui.separator();
@@ -367,55 +280,44 @@ impl LoadedViewer {
         let has_antenna = self.antenna_overlay.is_some();
         let has_lvs = self.lvs_analysis.is_some();
         let has_maps = self.map_catalog.is_some() || self.map_catalog_error.is_some();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-            for (tab, name, available, count) in [
-                (
-                    AnalysisTab::Drc,
-                    "DRC",
-                    has_drc,
-                    self.drc_overlay.as_ref().map(DrcOverlay::total_count),
-                ),
-                (
-                    AnalysisTab::Antenna,
-                    "ANTENNA",
-                    has_antenna,
-                    self.antenna_overlay
-                        .as_ref()
-                        .map(AntennaOverlay::total_count),
-                ),
-                (
-                    AnalysisTab::Lvs,
-                    "LVS",
-                    has_lvs,
-                    self.lvs_analysis
-                        .as_ref()
-                        .map(lvs::LvsAnalysis::anomaly_count),
-                ),
-                (
-                    AnalysisTab::Map,
-                    "MAP",
-                    has_maps,
-                    self.map_catalog.as_ref().map(MapCatalog::item_count),
-                ),
-                (
-                    AnalysisTab::Report,
-                    "REPORT",
-                    self.step_report.is_some(),
-                    None,
-                ),
-            ] {
-                if !available {
-                    continue;
-                }
-                let label = count.map_or_else(
-                    || name.to_string(),
-                    |n| format!("{name} ({})", layers::compact_count(n)),
-                );
-                if analysis_tab_button(ui, &label, self.analysis_tab == tab) {
-                    self.analysis_tab = tab;
-                    self.analysis_tab_user_selected = true;
-                }
+        let has_clock_tree = self.clock_tree.is_some();
+        let has_timing = self.timing.is_some();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if has_timing
+                && analysis_tab_button(ui, "TIMING", self.analysis_tab == AnalysisTab::Timing)
+            {
+                self.analysis_tab = AnalysisTab::Timing;
+                self.analysis_tab_user_selected = true;
+            }
+            if has_drc && analysis_tab_button(ui, "DRC", self.analysis_tab == AnalysisTab::Drc) {
+                self.analysis_tab = AnalysisTab::Drc;
+                self.analysis_tab_user_selected = true;
+            }
+            if has_antenna
+                && analysis_tab_button(ui, "ANTENNA", self.analysis_tab == AnalysisTab::Antenna)
+            {
+                self.analysis_tab = AnalysisTab::Antenna;
+                self.analysis_tab_user_selected = true;
+            }
+            if has_lvs && analysis_tab_button(ui, "LVS", self.analysis_tab == AnalysisTab::Lvs) {
+                self.analysis_tab = AnalysisTab::Lvs;
+                self.analysis_tab_user_selected = true;
+            }
+            if has_maps && analysis_tab_button(ui, "MAP", self.analysis_tab == AnalysisTab::Map) {
+                self.analysis_tab = AnalysisTab::Map;
+                self.analysis_tab_user_selected = true;
+            }
+            if has_clock_tree
+                && analysis_tab_button(
+                    ui,
+                    "CLOCK TREE",
+                    self.analysis_tab == AnalysisTab::ClockTree,
+                )
+            {
+                self.analysis_tab = AnalysisTab::ClockTree;
+                self.analysis_tab_user_selected = true;
             }
         });
         ui.add_space(4.0);
@@ -425,27 +327,203 @@ impl LoadedViewer {
         let show_antenna = self.analysis_tab == AnalysisTab::Antenna && has_antenna;
         let show_lvs = self.analysis_tab == AnalysisTab::Lvs && has_lvs;
         let show_map = self.analysis_tab == AnalysisTab::Map && has_maps;
-        if self.analysis_tab == AnalysisTab::Report {
-            if let Some(report) = &mut self.step_report {
-                report.show(ui);
-            }
+        let show_clock_tree = self.analysis_tab == AnalysisTab::ClockTree && has_clock_tree;
+        let show_timing = self.analysis_tab == AnalysisTab::Timing && has_timing;
+
+        if show_timing {
+            self.timing_sidebar(ui);
         } else if show_drc {
-            self.violation_browser_ui(ui, AnalysisTab::Drc);
+            self.drc_sidebar(ui);
         } else if show_antenna {
-            self.violation_browser_ui(ui, AnalysisTab::Antenna);
+            self.antenna_sidebar(ui);
         } else if show_lvs {
             self.lvs_sidebar(ui);
         } else if show_map {
             self.map_sidebar(ui);
+        } else if show_clock_tree {
+            self.clock_tree_controls(ui);
         } else if has_drc {
-            self.violation_browser_ui(ui, AnalysisTab::Drc);
+            self.drc_sidebar(ui);
         } else if has_antenna {
-            self.violation_browser_ui(ui, AnalysisTab::Antenna);
+            self.antenna_sidebar(ui);
         } else if has_lvs {
             self.lvs_sidebar(ui);
         } else if has_maps {
             self.map_sidebar(ui);
+        } else if has_clock_tree {
+            self.clock_tree_controls(ui);
+        } else if has_timing {
+            self.timing_sidebar(ui);
         }
+    }
+
+    fn drc_sidebar(&mut self, ui: &mut egui::Ui) {
+        let hidden_layers = self.hidden_finding_layers();
+        let visible_count = self
+            .drc_overlay
+            .as_ref()
+            .map_or(0, |overlay| overlay.visible_count(&hidden_layers));
+        let Some(overlay) = &mut self.drc_overlay else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            section_heading(ui, "VIOLATIONS");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{visible_count}/{}", overlay.total_count()))
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            });
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button("All").clicked() {
+                overlay.set_all_visible(true);
+            }
+            if ui.small_button("None").clicked() {
+                overlay.set_all_visible(false);
+                self.selected_drc = None;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} / {} types",
+                    overlay.selected_type_count(),
+                    overlay.type_states.len()
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            );
+        });
+
+        if let Some(err) = &overlay.load_error {
+            ui.add_space(6.0);
+            ui.colored_label(ecos_warning(), err);
+        }
+
+        ui.add_space(6.0);
+        if overlay.violations.is_empty() && overlay.total_count() > 0 {
+            ui.label(
+                egui::RichText::new("This report contains counts without locations.")
+                    .small()
+                    .color(ecos_text_secondary()),
+            );
+        }
+        if overlay.type_states.is_empty() {
+            if overlay.load_error.is_none() {
+                ui.label(
+                    egui::RichText::new("No DRC violations")
+                        .color(ecos_text_secondary())
+                        .size(13.0),
+                );
+            }
+            if let Some(path) = overlay.data_path.as_deref() {
+                ui.label(
+                    egui::RichText::new(path.display().to_string())
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+            if let Some(path) = overlay.statis_path.as_deref() {
+                ui.label(
+                    egui::RichText::new(path.display().to_string())
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("chip_viewer_drc_type_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for state in &mut overlay.type_states {
+                    drc_type_card(ui, state);
+                    ui.add_space(8.0);
+                }
+            });
+    }
+
+    fn antenna_sidebar(&mut self, ui: &mut egui::Ui) {
+        let hidden_layers = self.hidden_finding_layers();
+        let visible_count = self
+            .antenna_overlay
+            .as_ref()
+            .map_or(0, |overlay| overlay.visible_count(&hidden_layers));
+        let Some(overlay) = &mut self.antenna_overlay else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            section_heading(ui, "VIOLATIONS");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{visible_count}/{}", overlay.total_count()))
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            });
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button("All").clicked() {
+                overlay.set_all_visible(true);
+            }
+            if ui.small_button("None").clicked() {
+                overlay.set_all_visible(false);
+                self.selected_antenna = None;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} / {} types",
+                    overlay.selected_type_count(),
+                    overlay.type_states.len()
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            );
+        });
+
+        if let Some(err) = &overlay.load_error {
+            ui.add_space(6.0);
+            ui.colored_label(ecos_warning(), err);
+        }
+
+        ui.add_space(6.0);
+        if overlay.type_states.is_empty() {
+            if overlay.load_error.is_none() {
+                ui.label(
+                    egui::RichText::new("No Antenna violations")
+                        .color(ecos_text_secondary())
+                        .size(13.0),
+                );
+            }
+            if let Some(path) = overlay.data_path.as_deref() {
+                ui.label(
+                    egui::RichText::new(path.display().to_string())
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+            if let Some(path) = overlay.statis_path.as_deref() {
+                ui.label(
+                    egui::RichText::new(path.display().to_string())
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("chip_viewer_antenna_type_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for state in &mut overlay.type_states {
+                    antenna_type_card(ui, state);
+                    ui.add_space(8.0);
+                }
+            });
     }
 
     fn map_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -495,75 +573,50 @@ impl LoadedViewer {
             ui.colored_label(ecos_warning(), warning);
         }
 
-        let mut clear = false;
-        if let Some(heatmap) = &mut self.active_heatmap {
+        if let Some(heatmap) = self.active_heatmap.as_mut() {
+            ui.add_space(4.0);
             ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    section_heading(ui, "HEATMAP OVERLAY");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        clear = ui
-                            .small_button("×")
-                            .on_hover_text("Clear heatmap")
-                            .clicked();
-                        ui.toggle_value(&mut self.map_grid, "Grid")
-                            .on_hover_text("Show floating preview");
-                    });
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.small("Colormap");
-                    let mut mode = heatmap.colormap_mode;
-                    egui::ComboBox::from_id_salt("map-color")
-                        .width(65.0)
-                        .selected_text(mode.label())
-                        .show_ui(ui, |ui| {
-                            for value in [
-                                ColormapMode::Turbo,
-                                ColormapMode::Viridis,
-                                ColormapMode::Plasma,
-                                ColormapMode::Inferno,
-                            ] {
-                                ui.selectable_value(&mut mode, value, value.label());
-                            }
-                        });
-                    heatmap.set_colormap_mode(mode);
-                    ui.small("Opacity");
-                    ui.spacing_mut().slider_width = 52.0;
-                    ui.add(egui::Slider::new(&mut heatmap.opacity, 0.05..=1.0).show_value(false));
-                });
-                ui.small(format!(
-                    "{:.4e} – {:.4e}",
-                    heatmap.data.min(),
-                    heatmap.data.max()
-                ));
+                ui.label(
+                    egui::RichText::new("HEATMAP OVERLAY")
+                        .small()
+                        .strong()
+                        .color(ecos_accent()),
+                );
                 if heatmap.data.is_ir_drop() {
-                    ui.small("Static IR · maximum sample per cell · mV")
-                        .on_hover_text("Empty cells have no samples");
+                    ui.small("Static IR · maximum sample per cell · mV");
+                    ui.small("Empty cells have no samples");
                 }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Colormap:");
+                    let mut current_mode = heatmap.colormap_mode;
+                    for mode in [
+                        ColormapMode::Turbo,
+                        ColormapMode::Viridis,
+                        ColormapMode::Plasma,
+                        ColormapMode::Inferno,
+                    ] {
+                        if ui
+                            .selectable_label(current_mode == mode, mode.label())
+                            .clicked()
+                        {
+                            current_mode = mode;
+                        }
+                    }
+                    heatmap.set_colormap_mode(current_mode);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Opacity:");
+                    ui.add(egui::Slider::new(&mut heatmap.opacity, 0.05..=1.0).show_value(true));
+                });
             });
         }
-        if clear {
-            self.active_heatmap = None;
-            self.selected_map_item = None;
-            self.selected_map_bbox = None;
-        }
-        if catalog.item_count() > 6 {
-            filter_input(ui, &mut self.map_filter, "Filter maps...");
-        }
-        let filter = self.map_filter.trim().to_lowercase();
+
         ui.add_space(4.0);
         egui::ScrollArea::vertical()
             .id_salt("chip_viewer_map_catalog_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for mut category in categories {
-                    if !filter.is_empty() && !category.label.to_lowercase().contains(&filter) {
-                        category
-                            .items
-                            .retain(|i| i.label.to_lowercase().contains(&filter));
-                    }
-                    if category.items.is_empty() {
-                        continue;
-                    }
+                for category in categories {
                     let default_open = self.expanded_map_categories.contains(&category.id);
                     egui::CollapsingHeader::new(format!(
                         "{}  {}",
@@ -571,7 +624,6 @@ impl LoadedViewer {
                         category.items.len()
                     ))
                     .id_salt(("chip_viewer_map_category", &category.id))
-                    .open((!filter.is_empty()).then_some(true))
                     .default_open(default_open)
                     .show(ui, |ui| {
                         for item in &category.items {
@@ -579,40 +631,32 @@ impl LoadedViewer {
                                 || !matches!(item.source, crate::map_source::MapSource::Csv(_));
                             let selected =
                                 self.selected_map_item.as_ref() == Some(&item.source.key());
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), 25.0),
-                                egui::Layout::left_to_right(egui::Align::Center)
-                                    .with_main_align(egui::Align::Min),
-                                |ui| {
-                                    let button_width = ui.available_width().max(80.0);
-                                    let response = ui.add_enabled(
-                                        available,
-                                        egui::Button::new(
-                                            egui::RichText::new(&item.label)
-                                                .size(12.5)
-                                                .color(ecos_text_primary()),
-                                        )
-                                        .selected(selected)
-                                        .truncate()
-                                        .min_size(egui::vec2(button_width, 25.0)),
-                                    );
-                                    let response = if available {
-                                        response.on_hover_text(format!(
-                                            "{}\n{}",
-                                            item.label,
-                                            item.source.path().display()
-                                        ))
-                                    } else {
-                                        response.on_disabled_hover_text("layout.csv is missing")
-                                    };
-                                    if response.clicked() {
-                                        self.activate_map_item(
-                                            item,
-                                            category.layout_path.as_deref(),
-                                        );
-                                    }
-                                },
-                            );
+                            ui.horizontal(|ui| {
+                                let button_width = ui.available_width().max(80.0);
+                                let response = ui.add_enabled(
+                                    available,
+                                    egui::Button::new(
+                                        egui::RichText::new(&item.label)
+                                            .size(12.5)
+                                            .color(ecos_text_primary()),
+                                    )
+                                    .selected(selected)
+                                    .truncate()
+                                    .min_size(egui::vec2(button_width, 40.0)),
+                                );
+                                let response = if available {
+                                    response.on_hover_text(format!(
+                                        "Open {}",
+                                        item.source.path().display()
+                                    ))
+                                } else {
+                                    response.on_disabled_hover_text("layout.csv is missing")
+                                };
+                                if response.clicked() {
+                                    self.activate_map_item(item, category.layout_path.as_deref());
+                                }
+                            });
+                            ui.add_space(4.0);
                         }
                     });
                     ui.add_space(4.0);
@@ -636,9 +680,13 @@ impl LoadedViewer {
         self.map_item_error = None;
         self.selected_map_bbox = None;
 
-        let requests = self
-            .map_requests
-            .get_or_insert_with(display_data::map_worker);
+        let requests = self.map_requests.get_or_insert_with(|| {
+            display_data::map_worker(
+                self.native_canvas
+                    .as_ref()
+                    .map(|canvas| Arc::clone(canvas.session())),
+            )
+        });
         let (sender, receiver) = mpsc::channel();
         if requests
             .send((item.clone(), layout_path.map(Path::to_path_buf), sender))
@@ -658,55 +706,394 @@ impl LoadedViewer {
         self.activate_map_item(&prev_item, prev_layout.as_deref());
     }
 
-    fn apply_palette(&mut self, theme: chip_display::ColorTheme) {
-        self.color_theme = theme;
-        let visibility = self
-            .layers
-            .iter()
-            .map(|l| (l.layer_id, l.visible))
-            .collect();
-        self.layers = layer_ui_states(&self.db, &visibility, self.color_theme);
-        self.view_tile_cache.clear();
-        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+    fn sidebar_contents(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("viewer_sidebar")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.sidebar_sections(ui));
     }
-    fn sidebar_physical_layers_section(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if dock_heading(ui, "PHYSICAL LAYERS", self.layers_collapsed).clicked() {
-                self.layers_collapsed = !self.layers_collapsed;
+
+    fn sidebar_sections(&mut self, ui: &mut egui::Ui) {
+        let section_heights = sidebar_section_heights(ui.available_height());
+        let available_width = ui.available_width();
+
+        ui.add_space(4.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(available_width, section_heights.view),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| self.sidebar_view_section(ui),
+        );
+        ui.separator();
+        ui.allocate_ui_with_layout(
+            egui::vec2(available_width, section_heights.physical_layers),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| self.sidebar_physical_layers_section(ui, section_heights.physical_layers),
+        );
+        ui.separator();
+        ui.allocate_ui_with_layout(
+            egui::vec2(available_width, section_heights.drawing_data),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| self.sidebar_drawing_data_section(ui, section_heights.drawing_data),
+        );
+        ui.separator();
+        ui.allocate_ui_with_layout(
+            egui::vec2(available_width, section_heights.interaction),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| self.sidebar_interaction_section(ui, section_heights.interaction),
+        );
+    }
+
+    fn sidebar_view_section(&mut self, ui: &mut egui::Ui) {
+        if self.confirm_workspace_sync {
+            let modal =
+                egui::Modal::new(egui::Id::new("confirm_workspace_sync")).show(ui.ctx(), |ui| {
+                    ui.heading("Synchronize workspace");
+                    ui.label(if self.session_dirty {
+                        "Load the latest published layout and discard these unsaved changes?"
+                    } else {
+                        "Load the latest published layout?"
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_workspace_sync = false;
+                        }
+                        if ui.button("Sync workspace").clicked() {
+                            self.confirm_workspace_sync = false;
+                            self.request_session_action(SessionActionKind::Sync, false);
+                        }
+                    });
+                });
+            if modal.should_close() {
+                self.confirm_workspace_sync = false;
             }
-            ui.small(format!(
-                "{}/{}",
-                visible_layer_count(&self.layers),
-                self.layers.len()
-            ));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.checkbox(&mut self.hide_empty_layers, "Hide empty");
-            });
-        });
-        if self.layers_collapsed {
-            return;
         }
         ui.horizontal(|ui| {
+            section_heading(ui, "VIEW");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut theme = self.color_theme;
-                egui::ComboBox::from_id_salt("single_app_color_theme")
-                    .width(80.0)
-                    .selected_text(theme.label())
-                    .show_ui(ui, |ui| {
-                        for t in chip_display::ColorTheme::ALL {
-                            ui.selectable_value(&mut theme, *t, t.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text("Layer color palette");
-                self.layer_panel.filter_ui(ui);
-                if theme != self.color_theme {
-                    self.apply_palette(theme);
+                if self.edit_enabled {
+                    let can_manage_session = !self.layout_operation_pending();
+                    let save = ui
+                        .add_enabled(
+                            can_manage_session && self.session_dirty,
+                            egui::Button::new(egui::RichText::new("💾").size(16.0))
+                                .min_size(egui::vec2(28.0, 26.0))
+                                .selected(self.session_dirty),
+                        )
+                        .on_hover_text("Save uncommitted layout edits");
+                    if save.clicked() {
+                        self.request_session_action(SessionActionKind::Save, false);
+                    }
+                    let discard = ui
+                        .add_enabled(
+                            can_manage_session && self.session_dirty,
+                            egui::Button::new(egui::RichText::new("↶").size(18.0))
+                                .min_size(egui::vec2(28.0, 26.0)),
+                        )
+                        .on_hover_text("Discard uncommitted layout edits");
+                    if discard.clicked() {
+                        self.request_session_action(SessionActionKind::Discard, false);
+                    }
+                    route_edit::trace_session_controls(save.rect, discard.rect);
+                    if self.can_sync_workspace()
+                        && ui
+                            .add_enabled(
+                                can_manage_session && self.pending_reload.is_none(),
+                                egui::Button::new("Sync"),
+                            )
+                            .on_hover_text("Load the latest published workspace layout")
+                            .clicked()
+                    {
+                        self.confirm_workspace_sync = true;
+                    }
+                    ui.separator();
                 }
-            })
+                for panel in [SidebarInfoPanel::Diagnostics, SidebarInfoPanel::Selection] {
+                    let active = self.sidebar_info_panel == Some(panel);
+                    if ui
+                        .add_sized(
+                            egui::vec2(28.0, 26.0),
+                            egui::Button::new(egui::RichText::new(panel.icon()).size(17.0))
+                                .selected(active),
+                        )
+                        .on_hover_text(panel.label())
+                        .clicked()
+                    {
+                        self.sidebar_info_panel = if active { None } else { Some(panel) };
+                    }
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            for (mode, label) in [(ViewMode::TwoD, "2D"), (ViewMode::ThreeD, "3D")] {
+                let enabled = mode == ViewMode::TwoD || self.is_gpu_active();
+                ui.add_enabled_ui(enabled, |ui| {
+                    if ui
+                        .selectable_label(self.view_mode == mode, label)
+                        .on_hover_text(if !enabled && mode == ViewMode::ThreeD {
+                            "3D view requires hardware acceleration (running in CPU fallback)"
+                        } else if mode == ViewMode::ThreeD {
+                            "Orbit the extruded metal stack"
+                        } else {
+                            "Plan-view layout canvas"
+                        })
+                        .clicked()
+                        && self.view_mode != mode
+                    {
+                        if mode == ViewMode::ThreeD {
+                            self.switch_to_3d_mode();
+                        } else {
+                            self.switch_to_2d_mode();
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            if ui.button("⛶").on_hover_text("Fit layout to view").clicked() {
+                self.focus_animation = None;
+                self.pan_drag.reset();
+                if self.view_mode == ViewMode::ThreeD {
+                    self.view3d_fitted = false;
+                } else {
+                    self.zoom = 1.0;
+                    self.pan = egui::Vec2::ZERO;
+                }
+            }
+            let can_reload = !self.layout_operation_pending() && !self.session_dirty;
+            if ui
+                .add_enabled(can_reload, egui::Button::new("↻"))
+                .on_hover_text("Reload geometry snapshot")
+                .clicked()
+            {
+                match self.reload_snapshot(ReloadCompletion::notify(
+                    "geometry snapshot reloaded",
+                    "failed to reload geometry",
+                )) {
+                    Ok(()) => {
+                        self.last_edit_result = Some("reloading geometry snapshot...".to_string());
+                    }
+                    Err(err) => {
+                        self.last_edit_result = Some(format!("failed to reload geometry: {err}"));
+                    }
+                }
+            }
+            let ruler_response = ui
+                .add_sized(
+                    egui::vec2(30.0, 26.0),
+                    egui::Button::new("").selected(self.ruler_tool.enabled),
+                )
+                .on_hover_text("Measure");
+            paint_ruler_tool_icon(ui.painter(), ruler_response.rect, ecos_text_primary());
+            if ruler_response.clicked() {
+                self.ruler_tool.toggle();
+                self.pan_drag.reset();
+            }
+            ui.separator();
+            let dbu_per_micron = self.canvas_dbu_per_micron();
+            for unit in [CoordinateUnit::Dbu, CoordinateUnit::Micron] {
+                ui.add_enabled_ui(unit.is_available(dbu_per_micron), |ui| {
+                    ui.selectable_value(&mut self.coordinate_unit, unit, unit.label());
+                });
+            }
+            ui.separator();
+            if ui
+                .add_sized(
+                    egui::vec2(28.0, 26.0),
+                    egui::Button::new(
+                        egui::RichText::new("?")
+                            .strong()
+                            .size(13.0)
+                            .color(ecos_accent()),
+                    )
+                    .selected(self.shortcuts_overlay_visible),
+                )
+                .on_hover_text("Keyboard Shortcuts (?)")
+                .clicked()
+            {
+                self.shortcuts_overlay_visible = !self.shortcuts_overlay_visible;
+            }
+            if let Some(scene) = self.native_canvas.as_mut() {
+                if ui
+                    .add_enabled(
+                        self.view_mode == ViewMode::TwoD,
+                        egui::Button::new("Box select").selected(scene.marquee_enabled()),
+                    )
+                    .on_hover_text("Drag an area. Shift adds, Ctrl/Cmd toggles.")
+                    .clicked()
+                {
+                    scene.toggle_marquee();
+                    self.ruler_tool.enabled = false;
+                    self.pan_drag.reset();
+                }
+            }
         });
 
-        ui.add_space(2.0);
+        if self.view_mode == ViewMode::ThreeD {
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("Iso")
+                    .on_hover_text("Isometric camera (Key: 2 / I)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_iso();
+                }
+                if ui
+                    .small_button("Top")
+                    .on_hover_text("Look down from +Z (Key: 1 / T)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_top();
+                }
+                if ui
+                    .small_button("Front")
+                    .on_hover_text("Look across the stack (Key: 3)")
+                    .clicked()
+                {
+                    self.camera_ctrl_3d.set_front();
+                }
+                ui.separator();
+                if ui
+                    .selectable_label(self.show_3d_grid, "Grid")
+                    .on_hover_text("Toggle floor grid (Key: G)")
+                    .clicked()
+                {
+                    self.show_3d_grid = !self.show_3d_grid;
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Shading:")
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+                let mut shading = self.shading_style_3d;
+                egui::ComboBox::from_id_salt("shading_style_combo")
+                    .selected_text(shading.label())
+                    .show_ui(ui, |ui| {
+                        for s in crate::canvas_gpu3d::ShadingStyle::ALL {
+                            ui.selectable_value(&mut shading, *s, s.label());
+                        }
+                    });
+                if shading != self.shading_style_3d {
+                    self.shading_style_3d = shading;
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Lighting:")
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+                let mut lighting = self.lighting_preset_3d;
+                egui::ComboBox::from_id_salt("lighting_preset_combo")
+                    .selected_text(lighting.label())
+                    .show_ui(ui, |ui| {
+                        for l in chip_display::LightingPreset::ALL {
+                            ui.selectable_value(&mut lighting, *l, l.label());
+                        }
+                    });
+                if lighting != self.lighting_preset_3d {
+                    self.lighting_preset_3d = lighting;
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Theme:")
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+                let mut theme = self.color_theme;
+                egui::ComboBox::from_id_salt("single_app_color_theme")
+                    .selected_text(theme.label())
+                    .show_ui(ui, |ui| {
+                        for t in [
+                            chip_display::ColorTheme::Foundry,
+                            chip_display::ColorTheme::Classic,
+                            chip_display::ColorTheme::Vivid,
+                            chip_display::ColorTheme::DieShot,
+                            chip_display::ColorTheme::Playful,
+                            chip_display::ColorTheme::Cyber,
+                        ] {
+                            ui.selectable_value(&mut theme, t, t.label());
+                        }
+                    });
+                if theme != self.color_theme {
+                    self.color_theme = theme;
+                    self.refresh_layer_styles();
+                }
+            });
+
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Presets:").small().color(ecos_text_secondary()));
+                if ui.small_button("Engineering").on_hover_text("Foundry Palette + PBR Normal + Studio Lighting").clicked() {
+                    self.color_theme = chip_display::ColorTheme::Foundry;
+                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Normal;
+                    self.lighting_preset_3d = chip_display::LightingPreset::Studio;
+                    self.refresh_layer_styles();
+                    ui.ctx().request_repaint();
+                }
+                if ui.small_button("EDA Classic").on_hover_text("Classic Rainbow + PBR Normal + Laboratory Neutral Light").clicked() {
+                    self.color_theme = chip_display::ColorTheme::Classic;
+                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Normal;
+                    self.lighting_preset_3d = chip_display::LightingPreset::Laboratory;
+                    self.refresh_layer_styles();
+                    ui.ctx().request_repaint();
+                }
+                if ui.small_button("Die Shot").on_hover_text("DieShot Realistic Metals + Optical Thin-Film Iridescence + Studio Lighting").clicked() {
+                    self.color_theme = chip_display::ColorTheme::DieShot;
+                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Iridescent;
+                    self.lighting_preset_3d = chip_display::LightingPreset::Studio;
+                    self.refresh_layer_styles();
+                    ui.ctx().request_repaint();
+                }
+                if ui.small_button("Diorama").on_hover_text("Playful Palette + Cartoon Cel-Shading + Softbox Lighting").clicked() {
+                    self.color_theme = chip_display::ColorTheme::Playful;
+                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Cartoon;
+                    self.lighting_preset_3d = chip_display::LightingPreset::Softbox;
+                    self.refresh_layer_styles();
+                    ui.ctx().request_repaint();
+                }
+                if ui.small_button("Cyber").on_hover_text("Cyber Palette + Tech Wireframe + Blueprint Light").clicked() {
+                    self.color_theme = chip_display::ColorTheme::Cyber;
+                    self.shading_style_3d = crate::canvas_gpu3d::ShadingStyle::Tech;
+                    self.lighting_preset_3d = chip_display::LightingPreset::Blueprint;
+                    self.refresh_layer_styles();
+                    ui.ctx().request_repaint();
+                }
+            });
+
+            ui.add_space(2.0);
+            crate::controls3d::scale(ui, &mut self.camera_ctrl_3d.target.z_scale);
+            ui.add_space(2.0);
+            crate::controls3d::z_cut(ui, &mut self.z_cut_ratio_3d);
+        }
+    }
+
+    fn refresh_layer_styles(&mut self) {
+        for (index, layer) in self.layers.iter_mut().enumerate() {
+            layer.style = LayerStyle::default_for_metadata_with_type(
+                layer.layer_id,
+                &layer.name,
+                &layer.layer_type,
+                index,
+                self.color_theme,
+            );
+        }
+
+        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+    }
+
+    fn sidebar_physical_layers_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
+        section_heading(ui, "PHYSICAL LAYERS");
         if self.layers.is_empty() {
             ui.label(
                 egui::RichText::new("IDB layer metadata is unavailable for this snapshot.")
@@ -715,52 +1102,399 @@ impl LoadedViewer {
             );
             return;
         }
-        self.physical_layer_rows(ui);
+        ui.horizontal(|ui| {
+            if ui.small_button("All").clicked() {
+                set_layer_visibility(&mut self.layers, true);
+                self.gpu_3d_instances_cache = None;
+            }
+            if ui.small_button("None").clicked() {
+                set_layer_visibility(&mut self.layers, false);
+                self.gpu_3d_instances_cache = None;
+            }
+            if ui.small_button("Invert").clicked() {
+                invert_layer_visibility(&mut self.layers);
+                self.gpu_3d_instances_cache = None;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}/{}",
+                    visible_layer_count(&self.layers),
+                    self.layers.len()
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            );
+        });
+        let via_shape_count = self.drawing_category_shape_count(DrawingCategory::Vias);
+        if via_shape_count > 0 && !self.has_via_physical_layer() {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Vias {via_shape_count} are controlled above; this snapshot has no VIA cut layer."
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            );
+        }
+        let mut layer_visibility_changed = false;
+        let scroll_height = (max_height - 54.0).max(72.0);
+        egui::ScrollArea::vertical()
+            .max_height(scroll_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for layer in &mut self.layers {
+                    ui.horizontal(|ui| {
+                        layer_visibility_changed |= ui.checkbox(&mut layer.visible, "").changed();
+                        let swatch = color32(layer.style.rgba);
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                        ui.painter().rect_filled(rect, 2.0, swatch);
+                        ui.label(&layer.name).on_hover_text(layer_hover_text(layer));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(layer.shape_count.to_string())
+                                    .small()
+                                    .color(ecos_text_secondary()),
+                            );
+                        });
+                    });
+                }
+            });
+        if layer_visibility_changed {
+            self.gpu_3d_instances_cache = None;
+        }
     }
 
-    fn query_panel(&mut self, ui: &mut egui::Ui) {
+    fn sidebar_drawing_data_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
+        section_heading(ui, "DRAWING DATA");
+        let mut object_visibility_changed = false;
         ui.horizontal(|ui| {
-            self.query_mode_picker(ui);
-            if self.query_send_button(ui).clicked() {
-                self.submit_query();
+            if ui.small_button("All").clicked() {
+                self.object_visibility.set_all_visible(true);
+                object_visibility_changed = true;
             }
+            if ui.small_button("None").clicked() {
+                self.object_visibility.set_all_visible(false);
+                object_visibility_changed = true;
+            }
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} / {} shapes",
+                    self.visible_object_shape_count(),
+                    self.drawing_data_total_count()
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            );
         });
-        match self.query_input_mode {
-            QueryInputMode::Search => self.search_input_ui(ui, 24.0),
-            QueryInputMode::ShapeId => {
-                self.shape_id_input_ui(ui, 24.0);
-                return;
-            }
-        }
-        if self.last_query_status.is_some()
-            || self.search_worker.is_pending()
-            || !self.search_text.is_empty()
-        {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(status) = &self.last_query_status {
-                    ui.small(status);
-                } else if self.search_worker.is_pending() {
-                    ui.small("Searching…");
-                } else if !self.search_text.is_empty() {
-                    ui.small(format!(
-                        "{}{} matches",
-                        self.search_highlighted.len(),
-                        if self.search_truncated { "+" } else { "" }
-                    ));
-                }
-                if !self.search_text.is_empty() {
-                    if ui.small_button("Locate").clicked() {
-                        self.focus_search_highlights();
-                    }
-                    if ui.small_button("Clear").clicked() {
-                        self.search_text.clear();
-                        self.schedule_search();
+        let scroll_height = (max_height - 48.0).max(72.0);
+        egui::ScrollArea::vertical()
+            .id_salt("chip_viewer_drawing_data_scroll")
+            .max_height(scroll_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                object_visibility_changed |= self.sidebar_instances_tree(ui);
+                object_visibility_changed |= self.sidebar_nets_tree(ui);
+                object_visibility_changed |= self.sidebar_pdn_tree(ui);
+                for category in DrawingCategory::SIDEBAR_FLAT {
+                    let shape_count = self.drawing_category_shape_count(category);
+                    let mut visible = self.object_visibility.is_category_visible(category);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut visible, category.label())
+                            .on_hover_text(category.tooltip());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(shape_count.to_string())
+                                    .small()
+                                    .color(ecos_text_secondary()),
+                            );
+                        });
+                    });
+                    if visible != self.object_visibility.is_category_visible(category) {
+                        self.object_visibility
+                            .set_category_visible(category, visible);
+                        object_visibility_changed = true;
                     }
                 }
             });
+        if object_visibility_changed {
+            self.gpu_3d_instances_cache = None;
         }
-        self.query_matches_ui(ui);
     }
+
+    /// Tri-state "Instances" node with macro / standard-cell / filler
+    /// children; single click toggles every class, double click expands or
+    /// collapses the children. Returns true when any visibility flag changed.
+    fn sidebar_instances_tree(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::instance_visibility::{InstanceClass, SidebarGroupAction, SidebarGroupChild};
+
+        let mut changed = false;
+        let children = [
+            (
+                "Macro",
+                InstanceClass::Macro.tooltip(),
+                self.drawing_category_shape_count(DrawingCategory::InstanceMacro),
+                self.object_visibility.instances.macro_,
+            ),
+            (
+                "Halo",
+                DrawingCategory::Halo.tooltip(),
+                self.drawing_category_shape_count(DrawingCategory::Halo),
+                self.object_visibility.halo,
+            ),
+            (
+                "StdCell",
+                InstanceClass::StdCell.tooltip(),
+                self.drawing_category_shape_count(DrawingCategory::InstanceStdCell),
+                self.object_visibility.instances.stdcell,
+            ),
+            (
+                "Filler",
+                InstanceClass::Filler.tooltip(),
+                self.drawing_category_shape_count(DrawingCategory::InstanceFiller),
+                self.object_visibility.instances.filler,
+            ),
+        ]
+        .into_iter()
+        .map(|(label, tooltip, count, visible)| SidebarGroupChild {
+            label,
+            tooltip,
+            count,
+            visible,
+        })
+        .collect::<Vec<_>>();
+        if let Some(action) = crate::instance_visibility::sidebar_tristate_tree(
+            ui,
+            "drawing_data_instances_tree",
+            "Instances",
+            "Toggle all instance classes in the layout canvas. Double-click to expand or collapse the classes.",
+            &children,
+        ) {
+            match action {
+                SidebarGroupAction::SetAll(visible) => {
+                    self.object_visibility.instances.set_all(visible);
+                    self.object_visibility.halo = visible;
+                }
+                SidebarGroupAction::SetChild { index, visible } => match index {
+                    0 => self
+                        .object_visibility
+                        .instances
+                        .set_visible(InstanceClass::Macro, visible),
+                    1 => self.object_visibility.halo = visible,
+                    2 => self
+                        .object_visibility
+                        .instances
+                        .set_visible(InstanceClass::StdCell, visible),
+                    _ => self
+                        .object_visibility
+                        .instances
+                        .set_visible(InstanceClass::Filler, visible),
+                },
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Tri-state "Nets" node with signal / clock / other children; single
+    /// click toggles every kind, double click expands or collapses the
+    /// children. Returns true when any visibility flag changed.
+    fn sidebar_nets_tree(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
+
+        let mut changed = false;
+        let children = [
+            (
+                DrawingCategory::NetSignal,
+                "Signal",
+                self.object_visibility.net_signal,
+            ),
+            (
+                DrawingCategory::NetClock,
+                "Clock",
+                self.object_visibility.net_clock,
+            ),
+            (
+                DrawingCategory::NetOther,
+                "Other",
+                self.object_visibility.net_other,
+            ),
+        ]
+        .into_iter()
+        .map(|(category, label, visible)| SidebarGroupChild {
+            label,
+            tooltip: category.tooltip(),
+            count: self.drawing_category_shape_count(category),
+            visible,
+        })
+        .collect::<Vec<_>>();
+        match crate::instance_visibility::sidebar_tristate_tree(
+            ui,
+            "drawing_data_nets_tree",
+            "Nets",
+            "Toggle all net kinds in the layout canvas. Double-click to expand or collapse the kinds.",
+            &children,
+        ) {
+            Some(SidebarGroupAction::SetAll(visible)) => {
+                self.object_visibility.net_signal = visible;
+                self.object_visibility.net_clock = visible;
+                self.object_visibility.net_other = visible;
+                changed = true;
+            }
+            Some(SidebarGroupAction::SetChild { index, visible }) => {
+                match index {
+                    0 => self.object_visibility.net_signal = visible,
+                    1 => self.object_visibility.net_clock = visible,
+                    _ => self.object_visibility.net_other = visible,
+                }
+                changed = true;
+            }
+            None => {}
+        }
+        changed
+    }
+
+    /// Tri-state "PDN" node with power / ground children; single click
+    /// toggles both, double click expands or collapses the children.
+    /// Returns true when any visibility flag changed.
+    fn sidebar_pdn_tree(&mut self, ui: &mut egui::Ui) -> bool {
+        use crate::instance_visibility::{SidebarGroupAction, SidebarGroupChild};
+
+        let mut changed = false;
+        let children = [
+            (
+                DrawingCategory::PdnPower,
+                "Power",
+                self.object_visibility.pdn_power,
+            ),
+            (
+                DrawingCategory::PdnGround,
+                "Ground",
+                self.object_visibility.pdn_ground,
+            ),
+        ]
+        .into_iter()
+        .map(|(category, label, visible)| SidebarGroupChild {
+            label,
+            tooltip: category.tooltip(),
+            count: self.drawing_category_shape_count(category),
+            visible,
+        })
+        .collect::<Vec<_>>();
+        match crate::instance_visibility::sidebar_tristate_tree(
+            ui,
+            "drawing_data_pdn_tree",
+            "PDN",
+            "Toggle power and ground special nets in the layout canvas. Double-click to expand or collapse the classes.",
+            &children,
+        ) {
+            Some(SidebarGroupAction::SetAll(visible)) => {
+                self.object_visibility.pdn_power = visible;
+                self.object_visibility.pdn_ground = visible;
+                changed = true;
+            }
+            Some(SidebarGroupAction::SetChild { index, visible }) => {
+                if index == 0 {
+                    self.object_visibility.pdn_power = visible;
+                } else {
+                    self.object_visibility.pdn_ground = visible;
+                }
+                changed = true;
+            }
+            None => {}
+        }
+        changed
+    }
+
+    fn sidebar_interaction_section(&mut self, ui: &mut egui::Ui, max_height: f32) {
+        section_heading(ui, "QUERY");
+        self.query_input_ui(ui, (max_height - 22.0).max(112.0));
+        if self.edit_enabled {
+            if let Some(pending) = &self.pending_session_action {
+                ui.label(
+                    egui::RichText::new(format!("{} pending", pending.action.label()))
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            } else if let Some(result) = &self.last_edit_result {
+                ui.label(
+                    egui::RichText::new(result)
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            } else if self.session_dirty {
+                ui.label(
+                    egui::RichText::new("Unsaved changes")
+                        .small()
+                        .color(ecos_warning()),
+                );
+            }
+        }
+    }
+
+    fn query_input_ui(&mut self, ui: &mut egui::Ui, height: f32) {
+        const QUERY_FRAME_VERTICAL_MARGIN: f32 = 24.0;
+        let content_height = (height - QUERY_FRAME_VERTICAL_MARGIN).max(88.0);
+        egui::Frame::NONE
+            .fill(ecos_canvas())
+            .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+            .corner_radius(14)
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_min_height(content_height);
+                ui.set_max_height(content_height);
+                ui.vertical(|ui| {
+                    let input_height = (content_height - 46.0).max(42.0);
+                    match self.query_input_mode {
+                        QueryInputMode::Search => self.search_input_ui(ui, input_height),
+                        QueryInputMode::ShapeId => self.shape_id_input_ui(ui, input_height),
+                    }
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        ui.horizontal(|ui| {
+                            if self.query_input_mode == QueryInputMode::Search {
+                                if let Some(status) = &self.last_query_status {
+                                    ui.label(
+                                        egui::RichText::new(status).small().color(ecos_warning()),
+                                    );
+                                } else if self.search_worker.is_pending() {
+                                    ui.label(
+                                        egui::RichText::new("Searching…")
+                                            .small()
+                                            .color(ecos_text_secondary()),
+                                    );
+                                } else if !self.search_text.trim().is_empty() {
+                                    let count = self.search_highlighted.len();
+                                    let (label, color) = if self.search_truncated {
+                                        (format!("{count}+ matches"), ecos_warning())
+                                    } else {
+                                        (format!("{count} matches"), ecos_text_secondary())
+                                    };
+                                    ui.label(egui::RichText::new(label).small().color(color));
+                                    if ui.small_button("Locate").clicked() {
+                                        self.focus_search_highlights();
+                                    }
+                                }
+                                if !self.search_text.is_empty()
+                                    && ui.small_button("Clear").clicked()
+                                {
+                                    self.search_text.clear();
+                                    self.schedule_search();
+                                }
+                            }
+                            self.query_mode_picker(ui);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.query_send_button(ui).clicked() {
+                                        self.submit_query();
+                                    }
+                                },
+                            );
+                        });
+                    });
+                });
+            });
+    }
+
     fn query_mode_picker(&mut self, ui: &mut egui::Ui) {
         egui::ComboBox::from_id_salt("chip_viewer_query_input_mode")
             .selected_text(match self.query_input_mode {
@@ -824,12 +1558,14 @@ impl LoadedViewer {
     fn search_input_ui(&mut self, ui: &mut egui::Ui, input_height: f32) {
         let response = ui.add_sized(
             egui::vec2(ui.available_width(), input_height),
-            egui::TextEdit::singleline(&mut self.search_text)
-                .hint_text("Name, net, instance, pin, bus, or group"),
+            egui::TextEdit::multiline(&mut self.search_text)
+                .hint_text("Regex: name, net, instance, pin, bus, group")
+                .desired_rows(2)
+                .frame(false),
         );
-        if std::mem::take(&mut self.focus_query_input) {
-            response.request_focus();
-            response.scroll_to_me(None);
+        if std::env::var_os("ECOS_NATIVE_CANVAS_TRACE").is_some() {
+            self.last_search_text_has_focus = response.has_focus();
+            self.last_search_text_gained_focus = response.gained_focus();
         }
         if response.changed() {
             self.search_text = single_line_query_text(&self.search_text);
@@ -844,7 +1580,10 @@ impl LoadedViewer {
     fn shape_id_input_ui(&mut self, ui: &mut egui::Ui, input_height: f32) {
         let response = ui.add_sized(
             egui::vec2(ui.available_width(), input_height),
-            egui::TextEdit::singleline(&mut self.shape_id_text).hint_text("Input shape id"),
+            egui::TextEdit::multiline(&mut self.shape_id_text)
+                .hint_text("Input shape id")
+                .desired_rows(2)
+                .frame(false),
         );
         if response.changed() {
             self.shape_id_text = single_line_query_text(&self.shape_id_text);
@@ -864,112 +1603,202 @@ impl LoadedViewer {
 
     fn selection_panel(&mut self, ui: &mut egui::Ui) {
         section_heading(ui, "SELECTION");
-        self.active_trace(ui);
-        let Some(shape_id) = self.selected else {
-            info_panel_label(ui, "No shape selected");
-            return;
-        };
-        let detail = self.selection_info();
-        let Some(shape) = detail
+        self.route_edit_panel(ui);
+        if let Some(status) = self
+            .native_canvas
             .as_ref()
-            .map(|d| &d.shape)
-            .or_else(|| self.db.find_shape(shape_id))
-        else {
-            info_panel_label(ui, "Selected shape is no longer available");
-            return;
-        };
-        let owner = detail.as_ref().map(|d| &d.owner);
-        let owner_name = detail.as_ref().and_then(|d| d.owner_name.as_deref());
-        let owner_local_name = detail.as_ref().and_then(|d| d.owner_local_name.as_deref());
-        self.selection_coordinates(ui, shape);
-        if let Some(mask) = self.selected_via_mask() {
-            info_panel_label(ui, format!("Mask {mask}"));
-        }
-        if owner.is_some_and(|owner| {
-            matches!(
-                OwnerType::from_raw(owner.owner_type),
-                Some(OwnerType::SpecialWireSegment | OwnerType::NetWireSegment | OwnerType::Via)
-            )
-        }) {
-            let status = chipgeom_format::RouteStatus::from_flags(shape.flags);
-            if status == chipgeom_format::RouteStatus::Fixed {
-                ui.strong("Route status  FIXED");
-            } else {
-                info_panel_label(ui, format!("Route status  {status:?}"));
-            }
-            let kind = chipgeom_format::SpecialShapeKind::from_flags(shape.flags);
-            info_panel_label(ui, format!("Special shape  {kind:?}"));
-            if chipgeom_format::is_manual_edit(shape.flags) {
-                ui.colored_label(ecos_accent(), "Manual edit");
-            }
-        }
-        if let Some(owner) = owner.filter(|owner| owner.owner_type == OwnerType::InstanceBBox as u8)
+            .and_then(NativeCanvasScene::marquee_status)
         {
-            let kind =
-                crate::cell_style::classify_db_instance(&self.db, owner, Some(&self.clock_drivers));
-            ui.horizontal(|ui| {
-                crate::instance_visibility::color_swatch(ui, kind.swatch_color());
-                info_panel_label(ui, format!("Cell Type: {}", kind.label()));
-            });
-        }
-        for line in selection_detail_lines(shape, owner, owner_name, owner_local_name) {
-            info_panel_label(ui, line);
-        }
-        for line in edit_capability_lines(shape, owner, self.edit_enabled) {
-            info_panel_label(ui, line);
-        }
-        if let Some(net) = owner_name.filter(|_| {
-            owner.is_some_and(|o| {
-                matches!(
-                    OwnerType::from_raw(o.owner_type),
-                    Some(
-                        OwnerType::NetWireSegment | OwnerType::SpecialWireSegment | OwnerType::Via
-                    )
-                )
-            })
-        }) {
-            let nets = BTreeSet::from([net.to_owned()]);
-            self.selection_net_controls(ui, nets);
+            info_panel_label(ui, status);
             return;
         }
-        let endpoints = selection_connectivity_endpoints(&self.db, owner, owner_name);
-        for line in selection_connectivity_lines(&endpoints) {
-            info_panel_label(ui, line);
+        if let Some((canvas, detail)) = self
+            .native_canvas
+            .as_ref()
+            .and_then(|canvas| Some((canvas, canvas.selected_detail()?)))
+        {
+            for line in [
+                format!("shape: {}", detail.entity_id),
+                format!("kind: {}", detail.kind_label),
+                "state: alive".to_owned(),
+                format!("geometry epoch: {}", detail.geometry_epoch),
+                format!("category: {}", detail.drawing_category),
+                format!("layer: {}", detail.layer),
+                format!(
+                    "bbox: {} {} {} {}",
+                    detail.ll_x, detail.ll_y, detail.ur_x, detail.ur_y
+                ),
+                if detail.owner_type.is_empty() {
+                    "owner: unavailable".to_owned()
+                } else {
+                    format!("owner: {} {}", detail.owner_type, detail.owner)
+                },
+                format!("flags: 0x{:08x}", detail.flags),
+            ] {
+                info_panel_label(ui, line);
+            }
+            for (label, id) in [("net", detail.net), ("wire", detail.wire)] {
+                if id != u64::MAX {
+                    info_panel_label(ui, format!("{label}: {id}"));
+                }
+            }
+            if detail.source_path != u32::MAX {
+                info_panel_label(ui, format!("source path: {}", detail.source_path));
+            }
+            if !detail.owner_name.is_empty() {
+                info_panel_label(ui, format!("name: {}", detail.owner_name));
+            }
+            if !detail.owner_local_name.is_empty() && detail.owner_local_name != detail.owner_name {
+                info_panel_label(ui, format!("local name: {}", detail.owner_local_name));
+            }
+            for alias in &detail.owner_aliases {
+                info_panel_label(ui, format!("alias: {alias}"));
+            }
+            for (key, id) in [
+                ("terminal", detail.owner_terminal),
+                ("port", detail.owner_port),
+            ] {
+                if id != u64::MAX {
+                    info_panel_label(ui, format!("{key}: {id}"));
+                }
+            }
+            if detail.has_owner_flags {
+                info_panel_label(ui, format!("owner flags: 0x{:08x}", detail.owner_flags));
+            }
+            if !detail.master_name.is_empty() {
+                info_panel_label(ui, format!("master: {}", detail.master_name));
+            }
+            if !detail.site_name.is_empty() {
+                info_panel_label(ui, format!("site: {}", detail.site_name));
+            }
+            let route = &detail.route;
+            if !route.status.is_empty() {
+                info_panel_label(ui, format!("route status: {}", route.status));
+                if !route.shield_net.is_empty() {
+                    info_panel_label(ui, format!("shield net: {}", route.shield_net));
+                }
+                for (key, value) in [
+                    (
+                        "route width",
+                        route.has_width.then(|| route.width.to_string()),
+                    ),
+                    ("route mask", route.has_mask.then(|| route.mask.to_string())),
+                    (
+                        "route style",
+                        route.has_style.then(|| route.style.to_string()),
+                    ),
+                ] {
+                    if let Some(value) = value {
+                        info_panel_label(ui, format!("{key}: {value}"));
+                    }
+                }
+                for (key, value) in [
+                    ("route shape", route.shape.as_str()),
+                    ("taper rule", route.taper_rule.as_str()),
+                ] {
+                    if !value.is_empty() {
+                        info_panel_label(ui, format!("{key}: {value}"));
+                    }
+                }
+                if route.taper {
+                    info_panel_label(ui, "TAPER");
+                }
+            }
+            for line in native_via_detail_lines(detail) {
+                info_panel_label(ui, line);
+            }
+            let mut clicked_net = None;
+            match canvas.selected_connectivity() {
+                Some(Ok(connections)) if connections.total > 0 => {
+                    info_panel_label(ui, format!("connectivity endpoints: {}", connections.total));
+                    for endpoint in &connections.endpoints {
+                        let target = if endpoint.instance_name.is_empty() {
+                            format!("I/O {}", endpoint.pin_name)
+                        } else {
+                            format!(
+                                "{}/{} ({})",
+                                endpoint.instance_name, endpoint.pin_name, endpoint.master_name
+                            )
+                        };
+                        if ui
+                            .selectable_label(
+                                canvas.highlighted_connected_net() == Some(endpoint.net_id),
+                                format!("endpoint: {target}  net: {}", endpoint.net_name),
+                            )
+                            .on_hover_text("Toggle highlighting for this net")
+                            .clicked()
+                        {
+                            clicked_net = Some(endpoint.net_id);
+                        }
+                    }
+                    let omitted = connections.total - connections.endpoints.len() as u64;
+                    if omitted > 0 {
+                        info_panel_label(ui, format!("endpoints omitted: {omitted}"));
+                    }
+                }
+                Some(Err(error)) => {
+                    info_panel_label(ui, format!("connectivity unavailable: {error}"))
+                }
+                _ => {}
+            }
+            if let Some((canvas, net)) = self.native_canvas.as_mut().zip(clicked_net) {
+                canvas.toggle_connected_net(net);
+                ui.ctx().request_repaint();
+            }
         }
-        let nets = endpoints
-            .iter()
-            .map(|endpoint| &endpoint.net_name)
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .collect();
-        self.selection_net_controls(ui, nets);
     }
 
     fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.show_debug_hud, "Show canvas debug HUD");
         section_heading(ui, "DIAGNOSTICS");
-        for line in design_metadata_lines(self.db.snapshot().manifest()) {
-            info_panel_label(ui, line);
-        }
-        for line in semantic_metadata_lines(
-            self.db.site_metadata().len(),
-            self.db.master_metadata().len(),
-            self.db.via_metadata().len(),
-            self.db.grid_metadata().len(),
-            self.db.snapshot().connectivity_count(),
-            self.db.snapshot().net_count(),
-            self.db.snapshot().bus_count(),
-            self.db.snapshot().group_count(),
-        ) {
-            info_panel_label(ui, line);
-        }
-        for line in diagnostics_lines(
-            &self.db.memory_stats(),
-            &self.db.delta_stats(),
-            self.db.view_tile_count(),
-            self.render_cache.stats(),
-            self.view_tile_cache.stats(),
-        ) {
+        let lines = if let Some(canvas) = &self.native_canvas {
+            let summary = canvas.design_summary();
+            let diagnostics = canvas.session().design_diagnostics();
+            let mut lines = Vec::new();
+            if let Ok(metadata) = &diagnostics {
+                if !metadata.design_name.is_empty() {
+                    lines.push(format!("design: {}", metadata.design_name));
+                }
+                let version = (!metadata.def_version.is_empty())
+                    .then_some(metadata.def_version.as_str())
+                    .or_else(|| canvas.source().companion_def_version());
+                if let Some(version) = version {
+                    lines.push(format!("DEF version: {version}"));
+                }
+                if metadata.manufacturing_grid_dbu > 0 {
+                    lines.push(format!(
+                        "manufacture grid: {}",
+                        metadata.manufacturing_grid_dbu
+                    ));
+                }
+            }
+            lines.extend([
+                format!("dbu per micron: {}", summary.dbu_per_micron),
+                format!("sites: {}", summary.site_count),
+                format!("masters: {}", summary.master_count),
+                format!("via definitions: {}", summary.via_count),
+                format!("design via definitions: {}", summary.design_via_count),
+                format!(
+                    "grid definitions: {}",
+                    summary.track_grid_count + summary.gcell_grid_count
+                ),
+                format!("instances: {}", summary.instance_count),
+                format!("net definitions: {}", summary.net_count),
+            ]);
+            match diagnostics {
+                Ok(metadata) => lines.extend([
+                    format!(
+                        "connectivity endpoints: {}",
+                        metadata.connectivity_endpoint_count
+                    ),
+                    format!("groups: {}", metadata.group_count),
+                ]),
+                Err(error) => lines.push(format!("design diagnostics unavailable: {error}")),
+            }
+            lines
+        } else {
+            Vec::new()
+        };
+        for line in lines {
             info_panel_label(ui, line);
         }
     }
@@ -977,61 +1806,43 @@ impl LoadedViewer {
     fn ruler_edge_snap(
         &self,
         pointer: Point32,
-        world: Rect32,
-        canvas: egui::Rect,
-        layer_ids: &[LayerId],
+        view: native_canvas::CanvasView<'_>,
         use_view_tiles: bool,
     ) -> Option<Point32> {
-        if !self.ruler_tool.enabled {
+        let CanvasTransform {
+            world,
+            canvas,
+            zoom,
+            ..
+        } = view.transform;
+        if !self.ruler_tool.active {
             return None;
         }
-        let radius = ruler_edge_snap_radius_dbu(world, canvas, self.zoom);
-        let mut rects = Vec::new();
-        if !use_view_tiles {
-            let bounds = Rect32 {
-                lx: pointer.x.saturating_sub(radius),
-                ly: pointer.y.saturating_sub(radius),
-                hx: pointer.x.saturating_add(radius),
-                hy: pointer.y.saturating_add(radius),
-            };
-            for shape in layer_ids
-                .iter()
-                .flat_map(|&layer| self.db.physical_layer_primitives(layer, bounds))
-            {
-                if !shape.drawable(&self.db, &self.special_paths)
-                    || !self.shape_is_visible(shape)
-                    || !self.shape_is_drawn_at_current_zoom(shape)
-                {
-                    continue;
-                }
-                if let ShapeGeometry::Rect(rect) = shape.geometry {
-                    rects.push(rect);
-                }
-            }
+        let anchor = self.ruler_tool.points.last().copied()?;
+        let radius = ruler_edge_snap_radius_dbu(world, canvas, zoom);
+        if let Some(native) = &self.native_canvas {
+            return native.snap_ruler(
+                anchor,
+                pointer,
+                radius,
+                view,
+                !use_view_tiles,
+                self.selected_map_bbox,
+            );
         }
+        let mut rects = Vec::new();
+
         if let Some(rect) = self.selected_map_bbox {
             rects.push(rect);
         }
-        if let Some(staging) = &self.macro_staging {
-            rects.extend(staging.placed_edits.values().filter_map(|edit| {
-                self.db
-                    .resolve_shape_id(edit.shape_id)
-                    .filter(|shape| self.shape_is_visible(*shape))
-                    .map(|_| edit.rect)
-            }));
-        }
-        nearest_ruler_edge_snap(
-            self.ruler_tool
-                .anchor()
-                .filter(|_| self.ruler_tool.mode == rulers::RulerMode::Orthogonal),
-            pointer,
-            &rects,
-            radius,
-        )
+        nearest_orthogonal_edge_snap(anchor, pointer, &rects, radius)
     }
 
     fn paint_heatmap_overlay(&self, painter: &egui::Painter, canvas: egui::Rect, world: Rect32) {
-        let Some(heatmap) = self.active_world_heatmap() else {
+        if self.analysis_tab != AnalysisTab::Map {
+            return;
+        }
+        let Some(heatmap) = self.active_heatmap.as_ref() else {
             return;
         };
         if !self.is_gpu_active() {
@@ -1043,18 +1854,28 @@ impl LoadedViewer {
         if instances.is_empty() {
             return;
         }
+        let scale = world_to_screen_scale(world, canvas, self.zoom);
         let uniform = crate::canvas_gpu::CanvasUniform {
-            min_shape_screen_size: 0.0,
+            world_center_dbu: [
+                (world.lx + world.hx) as f32 * 0.5,
+                (world.ly + world.hy) as f32 * 0.5,
+            ],
+            canvas_center_px: [
+                canvas.width() * 0.5 + self.pan.x,
+                canvas.height() * 0.5 + self.pan.y,
+            ],
+            scale_px_per_dbu: scale,
+            pixels_per_point: painter.ctx().pixels_per_point(),
+            pattern_min_size_px: crate::canvas_gpu::PATTERN_MIN_SIZE_PX,
+            min_shape_screen_size: crate::canvas_gpu::MIN_SHAPE_SCREEN_SIZE,
+            screen_size_px: [canvas.width(), canvas.height()],
+            is_interacting: 0.0,
             global_alpha: heatmap.opacity,
-            ..self.gpu_canvas_uniform(
-                world,
-                canvas,
-                painter.ctx().pixels_per_point(),
-                false,
-                [0; 4],
-            )
-        }
-        .with_dim_factor(1.0);
+            visibility_mask: u32::MAX,
+            show_context: 1,
+            pattern_frame_fade_size_px: crate::canvas_gpu::PATTERN_FRAME_FADE_SIZE_PX,
+            reserved: 0,
+        };
 
         let target_format = self
             .gpu_canvas
@@ -1071,39 +1892,70 @@ impl LoadedViewer {
         painter.add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
     }
 
+    pub(super) fn canvas_dbu_per_micron(&self) -> Option<u32> {
+        if let Some(native_canvas) = self.native_canvas.as_ref() {
+            return native_canvas.dbu_per_micron();
+        }
+
+        {
+            None
+        }
+    }
+
     pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
-        self.cursor_readout.clear();
         let canvas_start = Instant::now();
-        let mut query_duration = Duration::ZERO;
-        let mut filter_duration = Duration::ZERO;
-        let mut paint_duration = Duration::ZERO;
-        let mut estimated_primitives = 0usize;
+
+        let query_duration = Duration::ZERO;
+
+        let filter_duration = Duration::ZERO;
+
+        let paint_duration = Duration::ZERO;
+
+        let estimated_primitives = 0usize;
         let mut visible_drc_count = 0usize;
         let mut visible_antenna_count = 0usize;
-        let mut cpu_scene = None;
-        let mut cpu_scene_pending = false;
-        let mut cpu_scene_visible = false;
-        let mut composition = None;
-        let mut gpu_scene_pending = false;
+
         let available = ui.available_size();
         let (response, frame_painter) =
             ui.allocate_painter(available, egui::Sense::click_and_drag());
         let frame = response.rect;
-        let bg_color = self.canvas_background(ui.ctx());
-        if !self.glow_rendering
-            || !self
-                .cpu_scene_cache
-                .paint_background(&frame_painter, frame, bg_color)
-        {
-            frame_painter.rect_filled(frame, 0.0, bg_color);
-        }
+        let bg_rgba = self.color_theme.background_rgba();
+        let bg_color = egui::Color32::from_rgba_premultiplied(
+            (bg_rgba[0] * 255.0).round() as u8,
+            (bg_rgba[1] * 255.0).round() as u8,
+            (bg_rgba[2] * 255.0).round() as u8,
+            255,
+        );
+        frame_painter.rect_filled(frame, 0.0, bg_color);
         let canvas = layout_canvas_rect(frame);
         if let Some(bridge) = &mut self.visual_ipc {
             bridge.record_canvas(canvas, ui.ctx().pixels_per_point());
         }
         let ruler_painter = frame_painter.clone();
         let painter = frame_painter.with_clip_rect(canvas);
-        let Some(world) = self.stats.bbox else {
+        let heatmap_popup_rect = self.map_heatmap_popup_rect(canvas);
+        let pointer_over_heatmap = heatmap_popup_rect.is_some_and(|rect| {
+            ui.ctx()
+                .input(|input| input.pointer.hover_pos())
+                .is_some_and(|pos| rect.contains(pos))
+        });
+        let pointer_in_canvas = ui
+            .ctx()
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|pos| canvas.contains(pos));
+        let pointer_over_layout = pointer_in_canvas && !pointer_over_heatmap;
+        let drag_started_in_canvas = ui
+            .ctx()
+            .input(|input| input.pointer.press_origin())
+            .is_some_and(|pos| canvas.contains(pos));
+
+        let native_bounds = self
+            .native_canvas
+            .as_ref()
+            .filter(|_| self.view_mode == ViewMode::TwoD)
+            .map(NativeCanvasScene::bounds);
+        let dbu_per_micron = self.canvas_dbu_per_micron();
+        let Some(world) = native_bounds.or(self.stats.bbox) else {
             painter.text(
                 canvas.center(),
                 egui::Align2::CENTER_CENTER,
@@ -1121,47 +1973,34 @@ impl LoadedViewer {
             .map(|staging| staging.expanded_world(world))
             .unwrap_or(world);
 
-        let heatmap_popup_rect = self.map_heatmap_popup_rect(canvas);
-        let minimap_rect = self.minimap_rect(canvas, heatmap_popup_rect, world);
-        let minimap_blocked = self.minimap.capture(ui, minimap_rect);
-        let pointer = ui.input(|i| i.pointer.hover_pos());
-        let pointer_over_heatmap =
-            heatmap_popup_rect.is_some_and(|rect| pointer.is_some_and(|p| rect.contains(p)));
-        let pointer_blocked = minimap_blocked || pointer_over_heatmap;
-        let pointer_over_layout = !pointer_blocked && pointer.is_some_and(|p| canvas.contains(p));
-        let drag_started_in_canvas = !minimap_blocked
-            && ui
-                .input(|i| i.pointer.press_origin())
-                .is_some_and(|p| canvas.contains(p));
-        if canvas.is_positive() {
-            self.navigation_frame(ui, world, canvas);
-        }
-        let camera_before_keys = (self.zoom, self.pan);
-        self.wire_shortcuts(ui);
         self.handle_canvas_keyboard_shortcuts(ui, world, canvas);
-        if self.view_mode == ViewMode::TwoD
-            && canvas.is_positive()
-            && camera_before_keys != (self.zoom, self.pan)
-        {
-            self.record_camera(world, canvas);
+        if let Some(scene) = self.native_canvas.as_mut() {
+            scene.poll_marquee();
         }
 
         if self.view_mode == ViewMode::ThreeD {
-            self.sync_wire_suppression();
             self.canvas_3d(
                 ui,
                 &response,
                 canvas,
                 &painter,
-                pointer_over_layout,
-                pointer_over_heatmap,
-                drag_started_in_canvas,
+                CanvasPointer {
+                    pointer_over_layout,
+                    pointer_over_heatmap,
+                    drag_started_in_canvas,
+                },
                 world,
             );
             return;
         }
 
-        if response.hovered() && !pointer_blocked {
+        if response.hovered()
+            && !pointer_over_heatmap
+            && !matches!(
+                self.pan_drag.mode(),
+                Some(CanvasDragMode::MacroMove | CanvasDragMode::RouteMove { .. })
+            )
+        {
             let raw_scroll_delta_y = ui.ctx().input(|input| input.raw_scroll_delta.y);
             let zoom_delta = ui.ctx().input(|input| input.zoom_delta());
             let zoom_factor = if raw_scroll_delta_y.abs() > 0.0 {
@@ -1184,14 +2023,11 @@ impl LoadedViewer {
                     .wheel_camera
                     .update(canvas, self.zoom, self.pan, cursor, logarithm);
                 self.pan_drag.reset();
-                self.record_wheel(ui, world, canvas);
                 ui.ctx().request_repaint();
             }
         }
 
         self.focus_pending_shape(ui.ctx(), world, canvas);
-
-        self.gpu_frame_counter = self.gpu_frame_counter.wrapping_add(1);
 
         let collect_stats = env_flag_requested(std::env::var(RENDER_STATS_ENV).ok().as_deref())
             || std::env::var_os(RENDER_STATS_LOG_ENV).is_some();
@@ -1203,12 +2039,7 @@ impl LoadedViewer {
             .map(|layer| (layer.layer_id, layer.style))
             .collect();
         let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
-        let box_dragging = self.box_zoom(ui, &response, world, canvas, pointer_blocked);
-        let wire_primary_tool = self.edit_domain.is_wire()
-            && self.wire_can_mutate()
-            && self.wire_tools.tool != wire_edit::WireTool::Select
-            && response.drag_started_by(egui::PointerButton::Primary);
-        if response.drag_started() && drag_started_in_canvas && !pointer_blocked && !box_dragging {
+        if response.drag_started() && drag_started_in_canvas && !pointer_over_heatmap {
             self.focus_animation = None;
             self.pan_drag.reset();
             let mode = if response.drag_started_by(egui::PointerButton::Middle)
@@ -1217,7 +2048,7 @@ impl LoadedViewer {
             {
                 Some(CanvasDragMode::Pan)
             } else if response.drag_started_by(egui::PointerButton::Primary) {
-                if self.ruler_tool.enabled || wire_primary_tool {
+                if self.ruler_tool.enabled {
                     None
                 } else {
                     let edit_start_pos = ui
@@ -1225,69 +2056,82 @@ impl LoadedViewer {
                         .input(|input| input.pointer.press_origin())
                         .or_else(|| response.interact_pointer_pos());
                     let modifiers = ui.ctx().input(|input| input.modifiers);
-                    let macro_mode = edit_start_pos.and_then(|pos| {
-                        let point = screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
-                        self.begin_macro_canvas_interaction(
-                            point,
-                            modifiers.shift,
-                            modifiers.command || modifiers.ctrl,
-                            edit_pick_tolerance_dbu(world, canvas, self.zoom),
-                        )
-                    });
-                    macro_mode.or_else(|| {
-                        let edit_started = self.edit_enabled
-                            && !self.readonly_while_running
-                            && self.pending_reload.is_none()
-                            && edit_start_pos.is_some_and(|pos| {
-                                self.begin_edit_drag_at_pointer(pos, world, canvas)
-                            });
-                        Some(if edit_started {
-                            CanvasDragMode::Edit
-                        } else {
-                            CanvasDragMode::Pan
+                    let native_mode = self
+                        .native_canvas
+                        .as_mut()
+                        .filter(|canvas| canvas.marquee_enabled())
+                        .zip(edit_start_pos)
+                        .map(|(scene, pos)| {
+                            let point =
+                                screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
+                            scene.begin_marquee(
+                                point,
+                                SelectionMode::for_marquee(
+                                    modifiers.shift,
+                                    modifiers.command || modifiers.ctrl,
+                                ),
+                            );
+                            CanvasDragMode::NativeMarquee
+                        });
+                    native_mode
+                        .or_else(|| {
+                            edit_start_pos.and_then(|pos| {
+                                let point =
+                                    screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
+                                if modifiers == egui::Modifiers::NONE {
+                                    if let Some(mode) = self.begin_route_drag(
+                                        point,
+                                        edit_pick_tolerance_dbu(world, canvas, self.zoom),
+                                        &query_layer_ids,
+                                    ) {
+                                        return Some(mode);
+                                    }
+                                }
+                                self.begin_macro_canvas_interaction(
+                                    point,
+                                    modifiers.shift,
+                                    modifiers.command || modifiers.ctrl,
+                                    edit_pick_tolerance_dbu(world, canvas, self.zoom),
+                                )
+                            })
                         })
-                    })
+                        .or(Some(CanvasDragMode::Pan))
                 }
             } else {
                 None
             };
-            if let Some(mode) = mode {
-                if mode == CanvasDragMode::Pan {
-                    self.begin_pan_history(world, canvas);
-                }
-                self.pan_drag.start(mode);
+            if let (Some(mode), Some(origin)) = (mode, ui.input(|i| i.pointer.press_origin())) {
+                self.pan_drag.start_at(mode, origin);
             }
         }
-        if response.dragged()
-            && !minimap_blocked
-            && (!pointer_blocked
-                || matches!(
-                    self.pan_drag.mode(),
-                    Some(CanvasDragMode::MacroMove | CanvasDragMode::Edit)
-                ))
-            && self.pan_drag.mode().is_some()
-        {
+        if (response.dragged() || response.drag_stopped()) && !pointer_over_heatmap {
+            if let Some(total) = response
+                .interact_pointer_pos()
+                .and_then(|pos| self.pan_drag.displacement(pos))
+            {
+                let (dx, dy) = screen_to_world_delta(total, world, canvas, self.zoom);
+                match self.pan_drag.mode() {
+                    Some(CanvasDragMode::MacroMove) => self.update_macro_group_drag(dx, dy),
+                    Some(CanvasDragMode::RouteMove { source, revision }) if pointer_over_layout => {
+                        self.update_route_drag(
+                            source,
+                            revision,
+                            [dx, dy],
+                            response.drag_stopped_by(egui::PointerButton::Primary),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if response.dragged() && !pointer_over_heatmap && self.pan_drag.mode().is_some() {
             let frame_delta = response.drag_delta();
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) if self.draft.is_some() => {
-                    let total_delta = self.pan_drag.accumulate(frame_delta);
-                    self.update_edit_drag(total_delta, world, canvas);
-                    ui.ctx().request_repaint();
-                }
                 Some(CanvasDragMode::Pan) => {
                     self.pan = self.pan_drag.apply_pan_frame(self.pan, frame_delta);
                     ui.ctx().request_repaint();
                 }
-                Some(CanvasDragMode::MacroMove) => {
-                    let total_delta = self.pan_drag.accumulate(frame_delta);
-                    let (dx, dy) = screen_to_world_delta(total_delta, world, canvas, self.zoom);
-                    let alt = ui.input(|i| i.modifiers.alt);
-                    let tolerance = 8.0
-                        / f64::from(
-                            world_to_screen_scale(world, canvas, self.zoom)
-                                * ui.ctx().pixels_per_point(),
-                        );
-                    self.update_macro_group_drag(dx, dy, alt, tolerance);
+                Some(CanvasDragMode::MacroMove | CanvasDragMode::RouteMove { .. }) => {
                     ui.ctx().request_repaint();
                 }
                 Some(CanvasDragMode::MacroMarquee) => {
@@ -1297,15 +2141,47 @@ impl LoadedViewer {
                     }
                     ui.ctx().request_repaint();
                 }
+                Some(CanvasDragMode::NativeMarquee) => {
+                    if let Some((scene, pos)) = self
+                        .native_canvas
+                        .as_mut()
+                        .zip(response.interact_pointer_pos())
+                    {
+                        scene.update_marquee(screen_to_world_point(
+                            pos, world, canvas, self.zoom, self.pan,
+                        ));
+                    }
+                    ui.ctx().request_repaint();
+                }
                 _ => {}
             }
         }
         if response.drag_stopped() {
-            self.commit_pan_history(world, canvas);
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) if self.draft.is_some() => self.commit_draft(),
-                Some(CanvasDragMode::MacroMove) => self.commit_macro_group_drag(),
+                Some(CanvasDragMode::MacroMove)
+                    if response.drag_stopped_by(egui::PointerButton::Primary)
+                        && !pointer_over_heatmap =>
+                {
+                    self.commit_macro_group_drag()
+                }
+                Some(CanvasDragMode::MacroMove) => self.macro_interaction = None,
+                Some(CanvasDragMode::RouteMove { .. }) => self.clear_route_preview(),
                 Some(CanvasDragMode::MacroMarquee) => self.commit_macro_marquee(),
+                Some(CanvasDragMode::NativeMarquee) => {
+                    let visibility = self.visible_category_mask();
+                    if let Some(scene) = self.native_canvas.as_mut() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            scene.update_marquee(screen_to_world_point(
+                                pos, world, canvas, self.zoom, self.pan,
+                            ));
+                        }
+                        if scene.commit_marquee(&query_layer_ids, &visibility, ui.ctx()) {
+                            self.selected = None;
+                            self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                }
                 _ => {}
             }
             self.pan_drag.reset();
@@ -1319,10 +2195,8 @@ impl LoadedViewer {
                     .ctx()
                     .input(|i| i.raw_scroll_delta.y.abs() > f32::EPSILON))
             || self.focus_animation.is_some())
-            && !pointer_blocked;
-        let is_pan_interacting = self.pan_drag.mode() == Some(CanvasDragMode::Pan)
-            && (response.dragged() || response.drag_started())
-            && !pointer_blocked;
+            && !pointer_over_heatmap;
+
         let camera_activity = if is_interacting {
             gpu_overview::CameraActivity::Interacting
         } else {
@@ -1330,24 +2204,18 @@ impl LoadedViewer {
         };
         let viewport = screen_to_world_rect(canvas, world, canvas, self.zoom, self.pan);
         let pixels_per_point = ui.ctx().pixels_per_point();
-        if !box_dragging && !minimap_blocked {
-            self.wire_pointer(
-                ui,
-                &response,
-                world,
-                canvas,
-                &query_layer_ids,
-                pointer_over_layout,
-            );
-        }
-        self.sync_wire_suppression();
         let use_view_tiles =
             self.should_use_view_tiles(viewport, world, canvas, pixels_per_point, camera_activity);
+        let native_categories = self.visible_category_mask();
+        let dense_native_view = self.native_canvas.as_ref().is_some_and(|scene| {
+            scene.dense_viewport(viewport, &visible_layers, &native_categories)
+        });
+        let native_hover_ready = self.native_canvas.as_ref().is_none_or(|scene| {
+            scene.viewport_supports_hover(viewport, &visible_layers, &native_categories)
+        });
         // This also participates in SceneKey compatibility, so it must not
         // change when the camera switches between overview and exact paths.
-        let cache_cpu_overlays = !self.is_gpu_active()
-            && self.net_selection.flyline_overrides().is_empty()
-            && self.active_world_heatmap().is_none();
+
         let hover_world_point = ui
             .ctx()
             .input(|input| input.pointer.hover_pos())
@@ -1355,28 +2223,47 @@ impl LoadedViewer {
             .map(|pos| screen_to_world_point(pos, world, canvas, self.zoom, self.pan));
         let interaction_point = response
             .interact_pointer_pos()
-            .filter(|pos| canvas.contains(*pos) && !pointer_blocked)
+            .filter(|pos| canvas.contains(*pos) && !pointer_over_heatmap)
             .map(|pos| screen_to_world_point(pos, world, canvas, self.zoom, self.pan));
+        let transform = CanvasTransform {
+            world,
+            canvas,
+            zoom: self.zoom,
+            pan: self.pan,
+        };
+        let view = native_canvas::CanvasView {
+            transform,
+            viewport,
+            visible_layers: &visible_layers,
+            visible_categories: &native_categories,
+        };
         let ruler_pointer = interaction_point.or(hover_world_point);
         let ruler_snap = ruler_pointer.and_then(|pointer| {
-            self.ruler_edge_snap(pointer, world, canvas, &query_layer_ids, use_view_tiles)
+            self.ruler_edge_snap(
+                pointer,
+                view,
+                use_view_tiles || dense_native_view || !native_hover_ready,
+            )
         });
-        if self.ruler_tool.enabled
-            && pointer_over_layout
-            && response.clicked_by(egui::PointerButton::Secondary)
-        {
-            self.ruler_tool.finish();
+        let ruler_start_requested = ui.ctx().input(|input| {
+            ruler_start_requested(input, self.ruler_tool.enabled, pointer_over_layout)
+        });
+        if ruler_start_requested {
+            if self.ruler_tool.active {
+                self.ruler_tool.finish();
+            } else if let Some(point) = interaction_point {
+                self.ruler_tool.start(point);
+            }
         }
+        // egui can count rapid clicks on two different objects as a double click.
+        // Only reserve that gesture when there is an analysis overlay to pick.
         let analysis_double_clicked = !self.ruler_tool.enabled
-            && matches!(self.analysis_tab, AnalysisTab::Antenna | AnalysisTab::Drc)
-            && !self.edit_domain.is_wire()
-            && response.double_clicked_by(egui::PointerButton::Primary);
-        let cycle = pointer_over_layout
-            && !ui.ctx().wants_keyboard_input()
-            && !self.ruler_tool.enabled
-            && self.macro_staging.is_none()
-            && !self.edit_domain.is_wire()
-            && ui.input(|i| i.key_pressed(egui::Key::Tab));
+            && response.double_clicked_by(egui::PointerButton::Primary)
+            && match self.analysis_tab {
+                AnalysisTab::Antenna => self.antenna_overlay.is_some(),
+                AnalysisTab::Drc => self.drc_overlay.is_some(),
+                _ => false,
+            };
         if analysis_double_clicked && pointer_over_layout {
             if self.analysis_tab == AnalysisTab::Antenna {
                 self.selected_antenna = response
@@ -1390,8 +2277,7 @@ impl LoadedViewer {
                 self.selected_antenna = None;
             }
         }
-        if (response.clicked_by(egui::PointerButton::Primary) || cycle)
-            && (!self.edit_domain.is_wire() || self.ruler_tool.enabled)
+        if response.clicked_by(egui::PointerButton::Primary)
             && !analysis_double_clicked
             && pointer_over_layout
         {
@@ -1411,476 +2297,200 @@ impl LoadedViewer {
                     )
                 });
                 if !handled {
-                    if let Some(pos) = response.interact_pointer_pos() {
-                        self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point);
-                    } else {
-                        self.select_shape(None);
+                    let visible_categories = self.visible_category_mask();
+                    if let Some(native_canvas) = &mut self.native_canvas {
+                        if let Some(point) = interaction_point {
+                            native_canvas.select_at(
+                                point,
+                                edit_pick_tolerance_dbu(world, canvas, self.zoom),
+                                &query_layer_ids,
+                                &visible_categories,
+                            );
+                            if native_canvas.selected_detail().is_some() {
+                                self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+                            }
+                            self.selected = None;
+                        }
                     }
                 }
-            } else if let Some(pos) = response
-                .interact_pointer_pos()
-                .or_else(|| response.hover_pos())
-            {
-                self.pick_shape_at(pos, world, canvas, &query_layer_ids, pixels_per_point);
             } else {
-                self.select_shape(None);
+                let visible_categories = self.visible_category_mask();
+                if let Some(native_canvas) = &mut self.native_canvas {
+                    if let Some(point) = interaction_point {
+                        native_canvas.select_at(
+                            point,
+                            hover_nearest_radius_dbu(world, canvas, self.zoom),
+                            &query_layer_ids,
+                            &visible_categories,
+                        );
+                        if native_canvas.selected_detail().is_some() {
+                            self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+                        }
+                        self.selected = None;
+                    }
+                }
             }
         }
-        if self.pan_drag.mode() == Some(CanvasDragMode::MacroMarquee) {
+        if matches!(
+            self.pan_drag.mode(),
+            Some(CanvasDragMode::MacroMarquee | CanvasDragMode::NativeMarquee)
+        ) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        } else if self.pan_drag.mode() == Some(CanvasDragMode::MacroMove) {
+        } else if matches!(
+            self.pan_drag.mode(),
+            Some(CanvasDragMode::MacroMove | CanvasDragMode::RouteMove { .. })
+        ) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if self.ruler_tool.enabled && pointer_over_layout {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        } else if self.edit_domain.is_wire()
-            && pointer_over_layout
-            && self.pan_drag.mode() != Some(CanvasDragMode::Pan)
-        {
-            ui.ctx().set_cursor_icon(wire_tool_cursor_icon(
-                self.wire_tools.tool,
-                self.wire_tools.is_dragging(),
-                self.wire_can_mutate(),
-            ));
-        } else if let Some(cursor_icon) = canvas_cursor_icon(
-            pointer_over_layout,
-            self.pan_drag.mode() == Some(CanvasDragMode::Pan)
-                && (response.drag_started() || response.dragged()),
-        ) {
-            ui.ctx().set_cursor_icon(cursor_icon);
+        } else {
+            if let Some(cursor_icon) = canvas_cursor_icon(
+                pointer_over_layout,
+                self.pan_drag.mode() == Some(CanvasDragMode::Pan)
+                    && (response.drag_started() || response.dragged()),
+            ) {
+                ui.ctx().set_cursor_icon(cursor_icon);
+            }
         }
         let mut drawn = 0usize;
-        let view_lod = self.view_lod_level(world, canvas, pixels_per_point);
-        let hover_nearest = if use_view_tiles || !self.show_debug_hud {
+        let mut view_lod = self.view_lod_level(world, canvas, pixels_per_point);
+        let hover_nearest = if use_view_tiles || dense_native_view || !native_hover_ready {
             None
+        } else if let Some(native_canvas) = &self.native_canvas {
+            hover_world_point
+                .and_then(|point| {
+                    let radius = hover_nearest_radius_dbu(world, canvas, self.zoom);
+                    native_canvas.nearest_shape(point, radius, &query_layer_ids, &native_categories)
+                })
+                .map(|nearest| NearestShape {
+                    shape_id: nearest.entity_id,
+                    distance_squared: nearest.distance_squared,
+                })
         } else {
-            hover_world_point.and_then(|point| {
-                let radius = hover_nearest_radius_dbu(world, canvas, self.zoom);
-                self.db
-                    .nearest_shape(&query_layer_ids, point, Some(radius))
-                    .filter(|nearest| {
-                        self.db
-                            .resolve_shape_id(nearest.shape_id)
-                            .is_some_and(|shape| {
-                                self.shape_is_visible(shape)
-                                    && self.shape_is_drawn_at_current_zoom(shape)
-                            })
-                    })
-            })
+            None
         };
-        let overlay_shape_ids = if self.is_gpu_active() {
-            self.selected.into_iter().collect()
-        } else {
-            overlay_shape_ids(self.selected, &self.highlighted)
-        };
+        let overlay_shape_ids = overlay_shape_ids(self.selected, &self.highlighted);
         self.label_collector.clear();
 
         let mut overview_visible = use_view_tiles;
 
-        let visibility_hash = layers_visibility_hash(&self.layers);
-        let gpu_label_key =
-            (self.is_gpu_active() && !is_interacting && !use_view_tiles).then_some(GpuLabelKey {
-                epoch: self.geometry_epoch,
-                world,
-                viewport,
-                canvas,
-                zoom: self.zoom,
-                pan: self.pan,
-                dpi: pixels_per_point,
-                layers: visibility_hash,
-                visibility: self.object_visibility,
-                selected: self.selected,
-                selected_primitive: self.selected_primitive,
-            });
-        let mut cached_gpu_labels = None;
-        if self.visibility_rules_cache.epoch != self.geometry_epoch
-            || self.visibility_rules_cache.layer_visibility_hash != visibility_hash
-        {
-            self.visibility_rules_cache = VisibilityRulesCache {
-                epoch: self.geometry_epoch,
-                layer_visibility_hash: visibility_hash,
-                layer_index: LayerRenderIndex::new(&self.layers),
-                zoom_rules: ZoomVisibilityRules::new(&self.db),
-            };
-        }
-
-        self.export_canvas(ui.ctx(), canvas, world);
-        let gpu_layers = gpu_layers::GpuLayerVisibility::new(&self.layers);
-        if use_view_tiles {
-            self.gpu_tile_worker.clear_active_tiles();
-            if self.is_gpu_active() {
-                drawn += self.paint_gpu_2d_overview(ui, canvas, world, view_lod, &gpu_layers);
-            } else {
-                let request = self.cpu_scene_request(
-                    ui.ctx(),
-                    world,
-                    viewport,
-                    canvas,
-                    query_layer_ids.clone(),
-                    bg_color,
-                    cache_cpu_overlays,
-                );
-                cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                let geometry_pending = cpu_scene.as_ref().is_none_or(|scene| {
-                    self.glow_rendering && !self.cpu_scene_cache.raster_ready(scene)
-                });
-                let labels_pending = cpu_scene
-                    .as_ref()
-                    .is_none_or(|scene| !self.cpu_scene_cache.labels_ready(scene));
-                cpu_scene_pending = geometry_pending || labels_pending;
-                if geometry_pending {
-                    if self.glow_rendering {
-                        self.cpu_scene_cache.paint_glow(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            None,
-                        );
-                    }
-                    cpu_scene_visible =
-                        self.glow_rendering && self.cpu_scene_cache.raster_visible();
-                    if cpu_scene_visible {
-                        overview_visible = false;
-                    } else {
-                        drawn += self.paint_cpu_2d_overview(
-                            &painter,
-                            viewport,
-                            world,
-                            canvas,
-                            view_lod,
-                            &visible_layers,
-                        );
-                    }
-                } else if let Some(scene) = &cpu_scene {
-                    overview_visible = false;
-                    if self.glow_rendering {
-                        composition = self.paint_glow_scene(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            camera_activity,
-                        );
-                        cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                    } else {
-                        scene.paint(&painter);
-                        cpu_scene_visible = true;
-                    }
-                    drawn = scene.drawn;
-                    estimated_primitives = scene.primitives;
-                }
-                if cpu_scene_pending {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
-                }
-                if let Some(scene) = &cpu_scene {
-                    query_duration = scene.query_duration;
-                    filter_duration = scene.filter_duration;
-                }
+        if let Some(native_canvas) = &mut self.native_canvas {
+            let mut clock_tree_roles = BTreeMap::new();
+            if let Some(highlight) = self.clock_tree_overlay.highlight() {
+                clock_tree_roles.extend(highlight.parent_shapes.iter().map(|id| (*id, 1)));
+                clock_tree_roles.extend(highlight.child_shapes.iter().map(|id| (*id, 2)));
             }
-        } else {
-            if self.is_gpu_active() {
-                let layer_index = &self.visibility_rules_cache.layer_index;
-                let gpu_start = Instant::now();
-
-                self.gpu_tile_worker
-                    .set_view_state(self.geometry_epoch, gpu_layers.overflow_hash);
-                for (key, data) in self.gpu_tile_worker.poll() {
-                    if key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash == gpu_layers.overflow_hash
-                    {
-                        self.gpu_tile_instances.insert(key, data);
-                        self.gpu_labels = None;
-                    }
-                }
-
-                self.gpu_tile_instances.retain(|key, _| {
-                    key.geometry_epoch == self.geometry_epoch
-                        && key.layer_visibility_hash == gpu_layers.overflow_hash
-                });
-
-                cached_gpu_labels = gpu_label_key.and_then(|key| {
-                    self.gpu_labels
-                        .as_ref()?
-                        .lookup(key, self.net_selection.generation)
-                });
-                let uniform = self.gpu_canvas_uniform(
-                    world,
-                    canvas,
-                    ui.ctx().pixels_per_point(),
-                    is_interacting,
-                    gpu_layers.mask,
-                );
-
-                let tile_size = self.gpu_tile_worker.tile_size_dbu;
-                let mut tiles = crate::canvas_gpu::tile_coords_for_bbox(viewport, tile_size);
-                let vx = (viewport.lx as i64 + viewport.hx as i64) / 2;
-                let vy = (viewport.ly as i64 + viewport.hy as i64) / 2;
-                let ts = tile_size as i64;
-                // The request channel is deliberately small. Build the most
-                // useful tile at the viewport center first, then expand
-                // outward instead of following raw coordinate order.
-                let distance = |tx: i32, ty: i32| {
-                    let dx = i64::from(tx) * ts + ts / 2 - vx;
-                    let dy = i64::from(ty) * ts + ts / 2 - vy;
-                    // Overview keys use sentinel coordinates outside the DBU range.
-                    i128::from(dx).pow(2) + i128::from(dy).pow(2)
-                };
-                tiles.sort_by_key(|&(tx, ty)| distance(tx, ty));
-                let tiles: Vec<_> = tiles
-                    .into_iter()
-                    .map(|(tx, ty)| gpu_layers.buffer_key(self.geometry_epoch, tx, ty, 0))
-                    .collect();
-                let active_tile_keys: std::collections::HashSet<_> =
-                    tiles.iter().copied().collect();
-                gpu_tile_worker::trim_cache(&mut self.gpu_tile_instances, |key| {
-                    (!active_tile_keys.contains(key)).then(|| distance(key.tile_x, key.tile_y))
-                });
-                self.gpu_tile_worker.set_active_tiles(active_tile_keys);
-
-                for buffer_key in tiles {
-                    let (tx, ty) = (buffer_key.tile_x, buffer_key.tile_y);
-                    let tile_bbox = Rect32 {
-                        lx: tx.saturating_mul(tile_size),
-                        ly: ty.saturating_mul(tile_size),
-                        hx: (tx + 1).saturating_mul(tile_size),
-                        hy: (ty + 1).saturating_mul(tile_size),
-                    };
-                    let Some(tile_instances) = self.gpu_tile_instances.get(&buffer_key) else {
-                        gpu_scene_pending = true;
-                        if let Err(err) = self.gpu_tile_worker.request(
-                            buffer_key,
-                            tile_bbox,
-                            &self.layers,
-                            layer_index,
-                        ) {
-                            log::error!("{err}");
-                            if let Some(gpu_canvas) = self.gpu_canvas.as_mut() {
-                                gpu_canvas.failed = true;
-                            }
-                        }
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                        continue;
-                    };
-
-                    if !is_interacting && cached_gpu_labels.is_none() {
-                        for label in &tile_instances.labels {
-                            if !uniform.shape_visible(
-                                label.layer_slot,
-                                label.category,
-                                label.context_only,
-                            ) {
-                                continue;
-                            }
-                            let screen_rect =
-                                shape_screen_rect(label.rect, world, canvas, self.zoom, self.pan);
-                            let visible_rect = screen_rect.intersect(canvas);
-                            let template_pin = label.is_template_pin(&self.db);
-                            let selected = !template_pin && self.selected == Some(label.shape_id);
-                            if screen_rect.is_positive()
-                                && visible_rect.is_positive()
-                                && label.kind.eligible_in(selected, visible_rect)
-                            {
-                                let Some(label) = label.info(&self.db) else {
-                                    continue;
-                                };
-                                self.label_collector.insert_cached_if_winning(
-                                    &label.key,
-                                    screen_rect,
-                                    &label.text,
-                                    label.kind,
-                                    visible_rect.area(),
-                                    selected,
-                                    !template_pin && self.highlighted.contains(&label.shape_id),
-                                );
-                            }
-                        }
-                    }
-
-                    drawn += tile_instances.visible_count(&uniform);
-
-                    let target_format = self
-                        .gpu_canvas
-                        .as_ref()
-                        .map(|g| g.target_format)
-                        .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-
-                    let callback = crate::canvas_gpu::CanvasGpuCallback {
-                        highlight_pass: false,
-                        tile_bbox: Some(tile_bbox),
-                        uniform,
-                        instances: std::sync::Arc::clone(&tile_instances.instances),
-                        buffer_key,
-                        frame_counter: self.gpu_frame_counter,
-                        target_format,
-                    };
-
-                    ui.painter()
-                        .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
-                }
-
-                paint_duration += gpu_start.elapsed();
-            } else {
-                let paint_started = Instant::now();
-                let request = self.cpu_scene_request(
-                    ui.ctx(),
-                    world,
-                    viewport,
-                    canvas,
-                    query_layer_ids.clone(),
-                    bg_color,
-                    cache_cpu_overlays,
-                );
-                let defer_camera_request = is_pan_interacting
-                    && self.glow_rendering
-                    && !self.cpu_scene_cache.raster_failed();
-                if defer_camera_request {
-                    self.cpu_scene_cache
-                        .defer_camera_request(&request, Instant::now());
-                    if self
-                        .cpu_scene_cache
-                        .paint_glow_preview(&request, &painter, bg_color)
-                    {
-                        cpu_scene_pending = true;
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                    } else {
-                        cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                        if let Some(scene) = &cpu_scene {
-                            self.cpu_scene_cache.paint_glow(
-                                cpu_scene.as_ref(),
-                                &painter,
-                                bg_color,
-                                None,
-                            );
-                            cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                            cpu_scene_pending = !self.cpu_scene_cache.raster_ready(scene)
-                                || !self.cpu_scene_cache.labels_ready(scene);
-                            drawn = scene.drawn + scene.overlay_drawn;
-                            estimated_primitives = scene.primitives;
-                        } else {
-                            cpu_scene_pending = true;
-                        }
-                    }
-                } else {
-                    cpu_scene = self.cpu_scene_cache.get_or_request(request);
-                    if self.glow_rendering {
-                        composition = self.paint_glow_scene(
-                            cpu_scene.as_ref(),
-                            &painter,
-                            bg_color,
-                            camera_activity,
-                        );
-                        cpu_scene_visible = self.cpu_scene_cache.raster_visible();
-                    }
-                    if let Some(scene) = &cpu_scene {
-                        if self.glow_rendering {
-                            cpu_scene_pending = !self.cpu_scene_cache.raster_ready(scene);
-                        } else {
-                            scene.paint(&painter);
-                            cpu_scene_visible = true;
-                        }
-                        if !cpu_scene_pending {
-                            drawn = scene.drawn + scene.overlay_drawn;
-                            estimated_primitives = scene.primitives;
-                        }
-                        cpu_scene_pending |= !self.cpu_scene_cache.labels_ready(scene);
-                        query_duration = scene.query_duration;
-                        filter_duration = scene.filter_duration;
-                    } else {
-                        cpu_scene_pending = true;
-                    }
-                    if cpu_scene_pending {
-                        ui.ctx().request_repaint_after(Duration::from_millis(16));
-                    }
-                }
-                paint_duration += paint_started.elapsed();
+            drawn += native_canvas.paint(
+                &painter,
+                view,
+                native_canvas::FrameState {
+                    search_results: &self.highlighted,
+                    search_result_ids: &self.highlighted.iter().copied().collect::<Vec<_>>(),
+                    clock_tree_roles: &clock_tree_roles,
+                    search_text: &self.search_text,
+                    search_mode: self.search_mode.label(),
+                    search_text_has_focus: self.last_search_text_has_focus,
+                    search_text_gained_focus: self.last_search_text_gained_focus,
+                    hover_nearest: hover_nearest
+                        .map(|nearest| (nearest.shape_id, nearest.distance_squared)),
+                    sidebar_info_panel: self.sidebar_info_panel,
+                    coordinate_unit: self.coordinate_unit.label(),
+                    reload_status: self.last_edit_result.as_deref(),
+                },
+                native_canvas::DetailLevel {
+                    use_overview: use_view_tiles,
+                    dense_viewport: dense_native_view,
+                    level: view_lod,
+                },
+                (!is_interacting).then_some(&mut self.label_collector),
+            );
+            if let Some(level) = native_canvas.overview_level() {
+                overview_visible = true;
+                view_lod = level;
             }
         }
-        let geometry_drawn_shapes =
-            drawn.saturating_sub(cpu_scene.as_ref().map_or(0, |scene| scene.overlay_drawn));
-        if geometry_drawn_shapes > 0 {
-            crate::first_frame::layout_drawn(ui.ctx());
-        }
-        if !is_interacting && cached_gpu_labels.is_none() {
-            self.queue_selected_pin_label(world, canvas);
-        }
-        if !self.is_gpu_active() && self.highlight_dim_factor() < 1.0 {
-            painter.rect_filled(canvas, 0.0, egui::Color32::from_black_alpha(199));
-        }
+
+        let geometry_drawn_shapes = drawn;
+
         // The heatmap is an overlay: paint it after the geometry (and after
         // the view-tile overview branch) so rows / obstructions / instances
         // stacked over the whole die do not hide the density map. Skipping it
         // in the overview branch used to make the EGR maps do nothing at the
         // fit-to-die zoom where they matter most.
-        let guides = self.unrouted_net_guides.get();
+        let guide_data = self.unrouted_net_guides.get();
+        let visible_native_guides = guide_data.and(self.native_canvas.as_ref()).map(|native| {
+            let category_mask = self
+                .visible_category_mask()
+                .into_iter()
+                .enumerate()
+                .fold(0u32, |mask, (index, visible)| {
+                    mask | (u32::from(visible) << index)
+                });
+            native
+                .session()
+                .query_unrouted_guides(
+                    &chip_view_backend::QueryRect {
+                        ll_x: viewport.lx,
+                        ll_y: viewport.ly,
+                        ur_x: viewport.hx,
+                        ur_y: viewport.hy,
+                    },
+                    category_mask,
+                )
+                .map(|guides| {
+                    guides
+                        .into_iter()
+                        .map(native_unrouted_guide)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|error| {
+                    log::warn!("native visible unrouted-guide query failed: {error}");
+                    Vec::new()
+                })
+        });
+        let guides = visible_native_guides
+            .as_deref()
+            .or_else(|| guide_data.map(|data| data.guides.as_slice()));
         let paint_overlays = |painter: &egui::Painter| {
             self.paint_heatmap_overlay(painter, canvas, world);
-            if cache_cpu_overlays && !overview_visible {
-                return 0;
-            }
-            let grid_count = paint_parameterized_grid_overlay(
-                painter,
-                self.db.grid_metadata(),
-                &self.layers,
-                self.object_visibility,
-                viewport,
-                self.grid_bounds.unwrap_or(world),
-                world,
-                canvas,
-                self.zoom,
-                self.pan,
-            );
+
+            let grid_count = if let Some(scene) = &self.native_canvas {
+                paint_native_grid_overlay(
+                    painter,
+                    scene,
+                    &self.layers,
+                    self.object_visibility,
+                    viewport,
+                    transform,
+                )
+            } else {
+                paint_parameterized_grid_overlay(
+                    painter,
+                    self.canvas_grid_metadata(),
+                    &self.layers,
+                    self.object_visibility,
+                    viewport,
+                    self.grid_bounds.unwrap_or(world),
+                    transform,
+                )
+            };
             grid_count
                 + guides.map_or(0, |guides| {
-                    paint_unrouted_net_guides_with_overrides(
+                    paint_unrouted_net_guides(
                         painter,
                         guides,
                         self.object_visibility,
                         viewport,
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                        Some(self.net_selection.flyline_overrides()),
+                        transform,
                     )
                 })
         };
-        if let Some(heatmap_composition::Composition::Reused(overlay_count)) = composition {
-            drawn += overlay_count;
-        } else {
-            let pan_preview = self.active_heatmap.as_ref().and_then(|heatmap| {
-                if composition.is_some()
-                    || self.analysis_tab != AnalysisTab::Map
-                    || !self.glow_rendering
-                    || !(is_pan_interacting || (cpu_scene_pending && cpu_scene_visible))
-                {
-                    return None;
-                }
-                self.heatmap_composition.paint_pan(
-                    &painter,
-                    self.cpu_scene_cache.raster_key()?,
-                    heatmap,
-                    guides.is_some(),
-                    self.net_selection.flyline_override_epoch(),
-                )
-            });
-            if let Some(preview) = pan_preview {
-                for strip in preview.exposed.into_iter().filter(egui::Rect::is_positive) {
-                    paint_overlays(&painter.with_clip_rect(strip));
-                }
-                drawn += preview.overlay_count;
-            } else {
-                let overlay_count = paint_overlays(&painter);
-                if let Some(heatmap_composition::Composition::Capture(key)) = composition {
-                    self.heatmap_composition
-                        .capture(&painter, key, overlay_count);
-                }
-                drawn += overlay_count;
-            }
-        }
 
+        drawn += paint_overlays(&painter);
         let label_resolve_started = collect_stats.then(Instant::now);
-        let resolved_labels = if is_interacting || (cpu_scene_pending && cpu_scene.is_none()) {
-            Arc::new(ResolvedLabels::default())
-        } else if let Some(labels) = cached_gpu_labels {
-            labels
+
+        let resolved_labels = if is_interacting {
+            ResolvedLabels::default()
         } else {
             let ctx = ui.ctx().clone();
             let measure = move |text: &str, size| {
@@ -1894,23 +2504,11 @@ impl LoadedViewer {
                         .size()
                 })
             };
-            if let Some(scene) = &cpu_scene {
-                scene.resolved_labels()
-            } else {
-                let labels = Arc::new(self.label_collector.resolve(canvas, measure));
-                if let Some(key) = gpu_label_key.filter(|_| !gpu_scene_pending) {
-                    self.gpu_labels = Some(GpuLabelResult {
-                        key,
-                        generation: self.net_selection.generation,
-                        labels: labels.clone(),
-                    });
-                }
-                labels
-            }
+
+            self.label_collector.resolve(canvas, measure)
         };
         let label_resolve_duration =
             label_resolve_started.map_or(Duration::ZERO, |start| start.elapsed());
-
         let mut label_paint_duration = Duration::ZERO;
         if !is_interacting {
             let label_paint_start = collect_stats.then(Instant::now);
@@ -1926,20 +2524,6 @@ impl LoadedViewer {
             }
         }
 
-        let hidden_drc_layer_names = self.hidden_drc_layer_names();
-
-        let visible_drc_types: std::collections::HashSet<&str> = self
-            .drc_overlay
-            .as_ref()
-            .map(|o| {
-                o.type_states
-                    .iter()
-                    .filter(|s| s.visible)
-                    .map(|s| s.name.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-
         let visible_antenna_types: std::collections::HashSet<&str> = self
             .antenna_overlay
             .as_ref()
@@ -1952,34 +2536,22 @@ impl LoadedViewer {
             })
             .unwrap_or_default();
 
-        let viewport_aabb =
-            rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
-
-        if let Some(overlay) = &self.drc_overlay {
-            for node in overlay.rtree.locate_in_envelope_intersecting(viewport_aabb) {
-                let violation = &overlay.violations[node.index];
-                if !hidden_drc_layer_names.contains(&violation.layer)
-                    && visible_drc_types.contains(violation.drc_type.as_str())
-                {
-                    visible_drc_count += 1;
-                    if paint_drc_violation_overlay(
-                        &painter,
-                        violation,
-                        world,
-                        canvas,
-                        self.zoom,
-                        self.pan,
-                        self.selected_drc == Some(violation.id),
-                    ) {
-                        drawn += 1;
-                    }
-                }
+        for violation in self.visible_drc_violations(viewport) {
+            visible_drc_count += 1;
+            if paint_drc_violation_overlay(
+                &painter,
+                violation,
+                world,
+                canvas,
+                self.zoom,
+                self.pan,
+                self.selected_drc == Some(violation.id),
+            ) {
+                drawn += 1;
             }
         }
-
         if let Some(overlay) = &self.antenna_overlay {
-            for node in overlay.rtree.locate_in_envelope_intersecting(viewport_aabb) {
-                let violation = &overlay.violations[node.index];
+            for violation in overlay.intersecting(viewport) {
                 if antenna_layer_is_visible(&self.layers, &violation.layer)
                     && visible_antenna_types.contains(violation.antenna_type.as_str())
                 {
@@ -1999,23 +2571,22 @@ impl LoadedViewer {
             }
         }
 
-        if self.analysis_tab == AnalysisTab::Lvs {
+        if self.analysis_tab == AnalysisTab::Lvs
+            && (self.show_all_lvs || self.selected_lvs_group.is_some())
+        {
             if let Some(analysis) = &self.lvs_analysis {
-                if self.show_all_lvs {
-                    for rect in analysis.all_shape_rects() {
-                        if paint_lvs_anomaly_overlay(
-                            &painter, *rect, world, canvas, self.zoom, self.pan,
-                        ) {
-                            drawn += 1;
-                        }
-                    }
-                } else if let Some(rects) = analysis.selected_shape_rects(self.selected_lvs_group) {
-                    for rect in rects {
-                        if paint_lvs_anomaly_overlay(
-                            &painter, *rect, world, canvas, self.zoom, self.pan,
-                        ) {
-                            drawn += 1;
-                        }
+                // The renderer expands small markers to three pixels before clipping.
+                let bounds =
+                    screen_to_world_rect(canvas.expand(2.0), world, canvas, self.zoom, self.pan);
+                let group = if self.show_all_lvs {
+                    None
+                } else {
+                    self.selected_lvs_group
+                };
+                for rect in analysis.shape_rects(bounds, group) {
+                    if paint_lvs_anomaly_overlay(&painter, rect, world, canvas, self.zoom, self.pan)
+                    {
+                        drawn += 1;
                     }
                 }
             }
@@ -2023,68 +2594,13 @@ impl LoadedViewer {
 
         if self.analysis_tab == AnalysisTab::Timing {
             if let Some(timing) = &self.timing {
-                drawn += timing.paint(
-                    &self.db, &painter, world, viewport, canvas, self.zoom, self.pan,
-                );
+                drawn += timing.paint(&painter, world, viewport, canvas, self.zoom, self.pan);
             }
         }
 
         if self.analysis_tab == AnalysisTab::Map {
             if let Some(bbox) = self.selected_map_bbox {
                 paint_map_selection_overlay(&painter, bbox, world, canvas, self.zoom, self.pan);
-            }
-        }
-
-        self.paint_gpu_highlights(&painter, canvas, world);
-        for shape in overlay_shape_ids
-            .iter()
-            .flat_map(|&id| self.db.shape_parts(id))
-        {
-            let shape_id = &shape.shape_id;
-            if self.wires.suppressed_shapes.contains(shape_id)
-                || !render_shape::renderable(&self.db, &shape)
-            {
-                continue;
-            }
-            if !self.highlighted.contains(shape_id) && !self.shape_is_visible(shape) {
-                continue;
-            }
-            if !self.highlighted.contains(shape_id) && !self.shape_is_drawn_at_current_zoom(shape) {
-                continue;
-            }
-            let geometry = self
-                .macro_staging
-                .as_ref()
-                .and_then(|staging| {
-                    staging
-                        .placed_edits
-                        .values()
-                        .find(|edit| edit.shape_id == *shape_id)
-                })
-                .map_or(shape.geometry, |edit| ShapeGeometry::Rect(edit.rect));
-            if let Some(role) = self
-                .clock_tree_overlay
-                .highlight()
-                .and_then(|highlight| highlight.role_for(*shape_id))
-            {
-                paint_clock_tree_highlight_overlay(
-                    &painter, geometry, world, canvas, self.zoom, self.pan, role,
-                );
-            } else if self.highlighted.contains(shape_id) {
-                paint_search_highlight_overlay(
-                    &painter, geometry, world, canvas, self.zoom, self.pan,
-                );
-            }
-            if self.selected == Some(*shape_id) {
-                paint_shape_overlay(
-                    &painter,
-                    geometry,
-                    world,
-                    canvas,
-                    self.zoom,
-                    self.pan,
-                    egui::Stroke::new(2.0_f32, ecos_accent()),
-                );
             }
         }
 
@@ -2110,26 +2626,12 @@ impl LoadedViewer {
             );
         }
 
-        if let Some(draft) = &self.draft {
-            let screen =
-                world_to_screen_rect(draft.requested_bbox, world, canvas, self.zoom, self.pan);
-            let stroke_color = if self.macro_draft_collider().is_some() {
-                egui::Color32::from_rgb(248, 113, 113)
-            } else {
-                ecos_accent()
-            };
-            painter.rect_stroke(
-                screen.expand(2.0),
-                0.0,
-                egui::Stroke::new(2.0_f32, stroke_color),
-                egui::StrokeKind::Inside,
-            );
-        }
-        self.paint_wire_overlays(&painter, world, canvas);
-        self.wire_preview(&painter, world, canvas);
+        self.paint_route_preview(&painter, world, canvas);
         self.paint_macro_staging(&painter, world, canvas);
         self.paint_macro_interaction(&painter, world, canvas);
-        self.paint_macro_review(&painter, world, canvas);
+        if let Some(scene) = &self.native_canvas {
+            scene.paint_marquee(&painter, world, canvas, self.zoom, self.pan);
+        }
 
         paint_scale_ruler(
             &painter,
@@ -2137,55 +2639,43 @@ impl LoadedViewer {
             canvas,
             self.zoom,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            dbu_per_micron,
         );
 
-        self.paint_box_zoom(&painter);
-        self.paint_measurements(
+        let ruler_preview = ruler_snap
+            .or(hover_world_point)
+            .and_then(|point| self.ruler_tool.preview(point));
+        paint_orthogonal_ruler(
             &painter,
-            world,
-            canvas,
-            ruler_snap.or(hover_world_point),
+            &self.ruler_tool.points,
+            ruler_preview,
             ruler_snap,
+            transform,
+            self.coordinate_unit,
+            dbu_per_micron,
         );
 
-        if self.show_debug_hud {
-            self.status_line_buffer.clear();
-            canvas_status_line_into(
-                &mut self.status_line_buffer,
-                drawn,
-                self.highlighted.len()
-                    + usize::from(
-                        self.selected
-                            .is_some_and(|id| !self.highlighted.contains(&id)),
-                    ),
-                overview_visible,
-                view_lod,
-                self.zoom,
-                viewport,
-            );
-            painter.text(
-                canvas.left_top() + egui::vec2(10.0, 10.0),
-                egui::Align2::LEFT_TOP,
-                self.status_line_buffer.as_str(),
-                egui::FontId::proportional(13.0),
-                ecos_text_secondary(),
-            );
-        }
-        if cpu_scene_pending && self.glow_rendering && self.cpu_scene_cache.raster_partial() {
-            painter.text(
-                canvas.right_top() + egui::vec2(-10.0, 10.0),
-                egui::Align2::RIGHT_TOP,
-                "Partial preview - building exact layout",
-                egui::FontId::proportional(12.0),
-                ecos_text_secondary(),
-            );
-        }
+        self.status_line_buffer.clear();
+        canvas_status_line_into(
+            &mut self.status_line_buffer,
+            drawn,
+            overlay_shape_ids.len(),
+            overview_visible,
+            view_lod,
+            self.zoom,
+            viewport,
+        );
+        painter.text(
+            canvas.left_top() + egui::vec2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            self.status_line_buffer.as_str(),
+            egui::FontId::proportional(13.0),
+            ecos_text_secondary(),
+        );
+
         self.paint_reload_indicator(ui, &painter, canvas);
 
         if collect_stats {
-            let (cpu_retained_valid_pixels, cpu_retained_validation_ms) =
-                self.cpu_scene_cache.retained_stats();
             let stats = CanvasRenderStats {
                 frame_time_ms: canvas_start.elapsed().as_secs_f32() * 1000.0,
                 frame_interval_ms: 0.0,
@@ -2206,53 +2696,22 @@ impl LoadedViewer {
                 visible_drc_count,
                 visible_antenna_count,
                 is_gpu: self.is_gpu_active(),
-                cpu_scene_pending,
-                cpu_scene_visible,
-                cpu_stats_after_paint: false,
-                cpu_scene_preview: self.glow_rendering && self.cpu_scene_cache.raster_preview(),
-                cpu_scene_held: false,
-                cpu_scene_partial: self.cpu_scene_cache.raster_partial(),
-                cpu_retained_valid_pixels,
-                cpu_retained_validation_ms,
-                cpu_history_bytes: self.cpu_scene_cache.history_bytes(),
-                cpu_scene_cache_hit: self.cpu_scene_cache.restored(),
-                cpu_labels_pending: cpu_scene
-                    .as_ref()
-                    .is_some_and(|scene| !self.cpu_scene_cache.labels_ready(scene)),
-                cpu_scene_build_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.build_duration.as_secs_f32() * 1000.0),
-                cpu_scene_pipeline_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.pipeline_duration.as_secs_f32() * 1000.0),
-                cpu_rasterizations: self.cpu_scene_cache.rasterizations(),
-                scene_pending: cpu_scene_pending || gpu_scene_pending,
                 geometry_drawn_shapes,
-                cpu_scene_raster_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.raster_duration.as_secs_f32() * 1000.0),
-                cpu_label_resolve_ms: cpu_scene
-                    .as_ref()
-                    .map_or(0.0, |scene| scene.label_duration().as_secs_f32() * 1000.0),
-                previous_raster_present_ms: self.cpu_scene_cache.paint_ms(),
+                ..Default::default()
             };
-            if !(self.glow_rendering
-                && !stats.is_gpu
-                && self.cpu_scene_cache.record_glow_stats(&painter, &stats))
-            {
-                record_render_stats(&stats);
-            }
+            record_render_stats(&stats);
             if env_flag_requested(std::env::var(RENDER_STATS_ENV).ok().as_deref()) {
                 paint_render_stats_overlay(&painter, canvas, &stats);
             }
         }
 
         if let Some(point) = hover_world_point {
+            self.status_line_buffer.clear();
             hover_status_line_into(
-                &mut self.cursor_readout,
+                &mut self.status_line_buffer,
                 point,
                 self.coordinate_unit,
-                self.db.snapshot().manifest().dbu_per_micron,
+                dbu_per_micron,
                 hover_nearest,
             );
             if self.analysis_tab == AnalysisTab::Map {
@@ -2260,7 +2719,7 @@ impl LoadedViewer {
                     if let Some((row, col)) = heatmap.data.cell_at_world_point(point) {
                         if let Some(val) = heatmap.data.value(row, col) {
                             let _ = std::fmt::Write::write_fmt(
-                                &mut self.cursor_readout,
+                                &mut self.status_line_buffer,
                                 format_args!(
                                     " | Heatmap: {} (Row {row}, Col {col})",
                                     format_map_value(val)
@@ -2270,33 +2729,52 @@ impl LoadedViewer {
                     }
                 }
             }
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 28.0),
+                egui::Align2::LEFT_TOP,
+                self.status_line_buffer.as_str(),
+                egui::FontId::monospace(12.0),
+                ecos_text_secondary(),
+            );
+        }
+        if let Some(status) = ruler_status_line(
+            &self.ruler_tool.points,
+            ruler_preview,
+            self.ruler_tool.active,
+            self.coordinate_unit,
+            dbu_per_micron,
+        ) {
+            painter.text(
+                canvas.left_top() + egui::vec2(10.0, 46.0),
+                egui::Align2::LEFT_TOP,
+                status,
+                egui::FontId::monospace(12.0),
+                ecos_info_text(),
+            );
         }
         paint_coordinate_rulers(
             &ruler_painter,
             frame,
-            canvas,
-            world,
-            self.zoom,
-            self.pan,
+            transform,
             self.coordinate_unit,
-            self.db.snapshot().manifest().dbu_per_micron,
+            dbu_per_micron,
         );
-
+        self.canvas_info_overlay(ui, canvas);
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
-        if let Some(map) = minimap_rect {
-            self.paint_minimap(ui, map, world, canvas, viewport);
-        }
     }
 
     fn map_heatmap_popup_rect(&self, canvas: egui::Rect) -> Option<egui::Rect> {
-        if !self.map_grid || self.analysis_tab != AnalysisTab::Map {
+        if self.analysis_tab != AnalysisTab::Map {
             return None;
         }
         let heatmap = self.active_heatmap.as_ref()?;
         if heatmap.data.is_instance_power() {
-            return Some(crate::power_map::legend_rect(canvas));
+            return Some(crate::power_map::legend_rect(
+                canvas,
+                heatmap.data.unresolved_power_instances() != 0,
+            ));
         }
         let (popup_size, _) =
             map_heatmap_layout(canvas, heatmap.data.rows(), heatmap.data.columns());
@@ -2345,7 +2823,7 @@ impl LoadedViewer {
             .show(&ctx, |ui| {
                 ui.set_width(popup_rect.width());
                 egui::Frame::NONE
-                    .fill(ecos_panel())
+                    .fill(egui::Color32::from_rgb(29, 30, 34))
                     .stroke(egui::Stroke::new(1.0_f32, ecos_accent()))
                     .corner_radius(8)
                     .inner_margin(egui::Margin::same(10))
@@ -2499,7 +2977,7 @@ impl LoadedViewer {
                 select_shape_id: None,
                 transition: FocusTransition::Animated,
             });
-            self.select_shape(None);
+            self.selected = None;
             self.pan_drag.reset();
             ui.ctx().request_repaint();
         } else {
@@ -2509,19 +2987,76 @@ impl LoadedViewer {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The 3D pass consumes the canvas and hit-test results from the shared frame"
-    )]
+    fn canvas_info_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
+        let Some(panel) = self.sidebar_info_panel else {
+            return;
+        };
+
+        let ctx = ui.ctx().clone();
+        let popup_width = (canvas.width() * 0.32)
+            .clamp(320.0, 430.0)
+            .min((canvas.width() - 24.0).max(180.0));
+        let popup_height = (canvas.height() * 0.34)
+            .clamp(220.0, 310.0)
+            .min((canvas.height() - 24.0).max(160.0));
+        let popup_y = if self.analysis_tab == AnalysisTab::Map && self.active_heatmap.is_some() {
+            canvas.top() + 12.0
+        } else {
+            (canvas.bottom() - popup_height - 12.0).max(canvas.top() + 12.0)
+        };
+        let popup_pos = egui::pos2(
+            (canvas.right() - popup_width - 12.0).max(canvas.left() + 12.0),
+            popup_y,
+        );
+
+        egui::Area::new(egui::Id::new("chip_viewer_canvas_info_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(popup_pos)
+            .show(&ctx, |ui| {
+                ui.set_width(popup_width);
+                egui::Frame::NONE
+                    .fill(ecos_panel())
+                    .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(popup_width - 20.0, popup_height - 20.0));
+                        ui.horizontal(|ui| {
+                            section_heading(ui, panel.label());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let close = ui.small_button("×").on_hover_text("Hide panel");
+                                    route_edit::trace_popup_close(close.rect);
+                                    if close.clicked() {
+                                        self.sidebar_info_panel = None;
+                                    }
+                                },
+                            );
+                        });
+                        egui::ScrollArea::vertical()
+                            .id_salt("chip_viewer_canvas_info_popup_scroll")
+                            .max_height(popup_height - 56.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match panel {
+                                SidebarInfoPanel::Selection => self.selection_panel(ui),
+                                SidebarInfoPanel::Diagnostics => self.diagnostics_panel(ui),
+                            });
+                    });
+            });
+    }
+
     fn canvas_3d(
         &mut self,
         ui: &mut egui::Ui,
         response: &egui::Response,
         canvas: egui::Rect,
         painter: &egui::Painter,
-        pointer_over_layout: bool,
-        pointer_over_heatmap: bool,
-        drag_started_in_canvas: bool,
+        CanvasPointer {
+            pointer_over_layout,
+            pointer_over_heatmap,
+            drag_started_in_canvas,
+        }: CanvasPointer,
         world: Rect32,
     ) {
         if !self.is_gpu_active() {
@@ -2535,25 +3070,6 @@ impl LoadedViewer {
             return;
         }
 
-        let cube_rect = direction_cube::interaction_rect(canvas);
-        let (pointer_over_cube, pressed_on_cube) = ui.input(|input| {
-            (
-                input
-                    .pointer
-                    .hover_pos()
-                    .is_some_and(|pos| cube_rect.contains(pos))
-                    || response
-                        .interact_pointer_pos()
-                        .is_some_and(|pos| cube_rect.contains(pos)),
-                input
-                    .pointer
-                    .press_origin()
-                    .is_some_and(|pos| cube_rect.contains(pos)),
-            )
-        });
-        let pointer_over_layout = pointer_over_layout && !pointer_over_cube;
-        let drag_started_in_canvas = drag_started_in_canvas && !pressed_on_cube;
-
         self.ensure_3d_view(world, canvas);
 
         let dt = ui.input(|i| i.stable_dt);
@@ -2565,20 +3081,29 @@ impl LoadedViewer {
         let current_camera = self.camera_ctrl_3d.current;
 
         if let Some(focus) = self.pending_focus.take() {
-            let r = focus.bbox;
-            let aspect = (canvas.width() / canvas.height().max(1.0)).clamp(0.01, 1.0);
-            let span = (f64::from(r.hx) - f64::from(r.lx)).hypot(f64::from(r.hy) - f64::from(r.ly))
-                as f32
-                / aspect;
-            let [cx, cy] = world_center_dbu(r);
-            self.camera_ctrl_3d
-                .focus_xy(cx as f32, cy as f32, span, self.layer_stack.height());
-            self.select_shape(focus.select_shape_id);
+            let span = (focus
+                .bbox
+                .hx
+                .abs_diff(focus.bbox.lx)
+                .max(focus.bbox.hy.abs_diff(focus.bbox.ly)) as f32)
+                .max(1.0);
+            self.camera_ctrl_3d.focus_xy(
+                (i64::from(focus.bbox.lx) + i64::from(focus.bbox.hx)) as f32 * 0.5,
+                (i64::from(focus.bbox.ly) + i64::from(focus.bbox.hy)) as f32 * 0.5,
+                span,
+                self.layer_stack.height(),
+            );
+            self.selected = focus.select_shape_id;
+            if let Some(canvas) = &mut self.native_canvas {
+                if let Some(id) = focus.select_shape_id {
+                    canvas.select_entity(Some(id), None);
+                }
+                self.selected = None;
+            }
             self.pan_drag.reset();
         }
 
         let pointer_over_zoom_target = !pointer_over_heatmap
-            && !pointer_over_cube
             && ui.ctx().input(|input| {
                 input
                     .pointer
@@ -2637,7 +3162,7 @@ impl LoadedViewer {
             {
                 Some(CanvasDragMode::Pan)
             } else if response.drag_started_by(egui::PointerButton::Primary) {
-                Some(CanvasDragMode::Edit)
+                Some(CanvasDragMode::Orbit)
             } else {
                 None
             };
@@ -2649,7 +3174,7 @@ impl LoadedViewer {
         if response.dragged() && !pointer_over_heatmap {
             let delta = response.drag_delta();
             match self.pan_drag.mode() {
-                Some(CanvasDragMode::Edit) => {
+                Some(CanvasDragMode::Orbit) => {
                     self.camera_ctrl_3d.orbit(delta.x, delta.y, modifier_scale);
                     ui.ctx().request_repaint();
                 }
@@ -2680,12 +3205,19 @@ impl LoadedViewer {
             }
         }
 
+        let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
         if response.clicked_by(egui::PointerButton::Primary) && pointer_over_layout {
-            let query_layer_ids = render_query_layer_ids(&self.layers, self.object_visibility);
-            if let Some(pos) = response.interact_pointer_pos() {
-                self.pick_shape_at_3d(pos, canvas, world, &query_layer_ids);
+            let selected = response
+                .interact_pointer_pos()
+                .and_then(|pos| self.pick_shape_at_3d(pos, canvas, world, &query_layer_ids));
+            if let Some(canvas) = &mut self.native_canvas {
+                canvas.select_entity(selected, None);
+                self.selected = None;
+                if selected.is_some() {
+                    self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+                }
             } else {
-                self.select_shape(None);
+                self.selected = selected;
             }
         }
 
@@ -2707,14 +3239,129 @@ impl LoadedViewer {
             ground_viewport
         };
 
-        // Overview slabs replace shapes once the camera is far enough out.
-        let overview_lod = (self.wires.suppressed_shapes.is_empty()
-            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world))
-        .then(|| crate::canvas_gpu3d::overview_lod_level(current_camera, world));
+        let visibility_hash = layers_visibility_hash(&self.layers);
+        // Overview slabs replace per-shape instances once the camera is far
+        // enough out that shapes are meaningless; the lod rides in the
+        // cache key so a lod switch rebuilds the buffer.
+        let overview_available = self
+            .native_canvas
+            .as_ref()
+            .is_some_and(NativeCanvasScene::overview_available);
+        let using_overview_tiles = self.is_gpu_active()
+            && overview_available
+            && crate::canvas_gpu3d::use_overview_slabs(current_camera, world);
+        let overview_lod = if using_overview_tiles {
+            crate::canvas_gpu3d::overview_lod_level(current_camera, world)
+        } else {
+            0
+        };
         let pixels_per_point = ui.ctx().pixels_per_point();
 
-        let scene = self.gpu_3d_scene(ui.ctx(), world, stable_viewport, overview_lod);
-        let drawn = scene.as_ref().map_or(0, |(_, instances)| instances.len());
+        // Base key for cached 3D instance buffer (state that invalidates the whole cache)
+        let base_key = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            self.geometry_epoch.hash(&mut hasher);
+            visibility_hash.hash(&mut hasher);
+            self.color_theme.hash(&mut hasher);
+            self.layer_stack.height().to_bits().hash(&mut hasher);
+            self.object_visibility.bits().hash(&mut hasher);
+            using_overview_tiles.hash(&mut hasher);
+            overview_lod.hash(&mut hasher);
+            self.selected.hash(&mut hasher);
+            if let Some(native) = self.native_canvas.as_ref() {
+                let selection = native.session().canvas_selection();
+                selection.primary_id.hash(&mut hasher);
+                selection.area_ids.hash(&mut hasher);
+                native.highlighted_connected_net().hash(&mut hasher);
+            }
+            self.highlighted.len().hash(&mut hasher);
+            for id in &self.highlighted {
+                id.hash(&mut hasher);
+            }
+            if let Some(highlight) = self.clock_tree_overlay.highlight() {
+                for id in &highlight.parent_shapes {
+                    1u8.hash(&mut hasher);
+                    id.hash(&mut hasher);
+                }
+                for id in &highlight.child_shapes {
+                    2u8.hash(&mut hasher);
+                    id.hash(&mut hasher);
+                }
+            }
+            hasher.finish()
+        };
+
+        let is_dragging = self.pan_drag.mode().is_some() || animating_3d;
+
+        let instances = if let Some((cached_key, cached_envelope, cached_instances)) =
+            &self.gpu_3d_instances_cache
+        {
+            let is_contained = using_overview_tiles
+                || (cached_envelope.lx == world.lx
+                    && cached_envelope.ly == world.ly
+                    && cached_envelope.hx == world.hx
+                    && cached_envelope.hy == world.hy
+                    && (is_zoomed_out || covers_majority))
+                || (cached_envelope.lx <= stable_viewport.lx
+                    && cached_envelope.ly <= stable_viewport.ly
+                    && cached_envelope.hx >= stable_viewport.hx
+                    && cached_envelope.hy >= stable_viewport.hy);
+
+            let needs_expansion = (is_zoomed_out || covers_majority) && *cached_envelope != world;
+            if *cached_key == base_key && is_contained && (!needs_expansion || is_dragging) {
+                cached_instances.clone()
+            } else {
+                let vp_w = (stable_viewport.hx - stable_viewport.lx).max(1);
+                let vp_h = (stable_viewport.hy - stable_viewport.ly).max(1);
+                let pad_x = (vp_w as f32 * 0.80) as i32;
+                let pad_y = (vp_h as f32 * 0.80) as i32;
+                let envelope = if using_overview_tiles || is_zoomed_out || covers_majority {
+                    world
+                } else {
+                    Rect32 {
+                        lx: (stable_viewport.lx - pad_x).max(world.lx),
+                        ly: (stable_viewport.ly - pad_y).max(world.ly),
+                        hx: (stable_viewport.hx + pad_x).min(world.hx),
+                        hy: (stable_viewport.hy + pad_y).min(world.hy),
+                    }
+                };
+
+                let new_instances = std::sync::Arc::new(self.build_3d_instances(
+                    world,
+                    envelope,
+                    &query_layer_ids,
+                    using_overview_tiles,
+                ));
+                self.gpu_3d_instances_cache = Some((base_key, envelope, new_instances.clone()));
+                new_instances
+            }
+        } else {
+            let vp_w = (stable_viewport.hx - stable_viewport.lx).max(1);
+            let vp_h = (stable_viewport.hy - stable_viewport.ly).max(1);
+            let pad_x = (vp_w as f32 * 0.80) as i32;
+            let pad_y = (vp_h as f32 * 0.80) as i32;
+            let envelope = if using_overview_tiles || is_zoomed_out || covers_majority {
+                world
+            } else {
+                Rect32 {
+                    lx: (stable_viewport.lx - pad_x).max(world.lx),
+                    ly: (stable_viewport.ly - pad_y).max(world.ly),
+                    hx: (stable_viewport.hx + pad_x).min(world.hx),
+                    hy: (stable_viewport.hy + pad_y).min(world.hy),
+                }
+            };
+
+            let new_instances = std::sync::Arc::new(self.build_3d_instances(
+                world,
+                envelope,
+                &query_layer_ids,
+                using_overview_tiles,
+            ));
+            self.gpu_3d_instances_cache = Some((base_key, envelope, new_instances.clone()));
+            new_instances
+        };
+        let drawn = instances.len();
 
         // Moving vs settled state tracking
         let is_camera_moving = animating_3d
@@ -2732,42 +3379,54 @@ impl LoadedViewer {
             ui.ctx().request_repaint();
         }
 
-        if let Some((instances_key, instances)) = scene {
+        if !self.is_gpu_active() {
+            painter.text(
+                canvas.center(),
+                egui::Align2::CENTER_CENTER,
+                "3D view requires hardware acceleration or GPU canvas (running in CPU fallback mode)",
+                egui::FontId::proportional(14.0),
+                ecos_text_secondary(),
+            );
+        } else {
             let target_w = ((canvas.width() * pixels_per_point).round() as u32).max(1);
             let target_h = ((canvas.height() * pixels_per_point).round() as u32).max(1);
             let bg = self.color_theme.background_rgba();
-            let slice = self.slice_bounds_3d(world);
+            let z_cut_dbu = if self.z_cut_ratio_3d > 0.001 {
+                (self.layer_stack.height() * (1.0 - self.z_cut_ratio_3d)).max(1.0)
+            } else {
+                1.0e9
+            };
             let elapsed_time = self.start_time.elapsed().as_secs_f32();
             if is_camera_moving {
                 ui.ctx().request_repaint();
             }
+            let instances_key = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                base_key.hash(&mut hasher);
+                (instances.as_ptr() as usize).hash(&mut hasher);
+                instances.len().hash(&mut hasher);
+                hasher.finish()
+            };
             let target_format = self
                 .gpu_canvas
                 .as_ref()
                 .map(|g| g.target_format)
                 .unwrap_or(wgpu::TextureFormat::Bgra8UnormSrgb);
-            let mut uniform = crate::canvas_gpu3d::CanvasUniform3d::from_camera(
-                current_camera,
-                aspect,
-                bg,
-                self.show_3d_grid,
-                true,
-                slice,
-                self.shading_style_3d,
-                self.lighting_preset_3d,
-                elapsed_time,
-            );
-            if self.object_visibility.allows_view_tiles()
-                && self.selected.is_none()
-                && self.highlighted.is_empty()
-            {
-                uniform.render_flags |= crate::canvas_gpu3d::SHOW_OVERVIEW_TILES;
-            }
-            uniform.layer_visibility_mask = gpu_layers::GpuLayerVisibility::new(&self.layers).mask;
-            uniform.object_visibility_mask = self.object_visibility.gpu_visibility_mask();
             let callback = crate::canvas_gpu3d::CanvasGpu3dCallback::<false> {
-                uniform,
-                overlay: self.gpu_3d_overlay(),
+                uniform: crate::canvas_gpu3d::CanvasUniform3d::from_camera(
+                    current_camera,
+                    aspect,
+                    crate::canvas_gpu3d::SceneStyle {
+                        bg_color: bg,
+                        show_grid: self.show_3d_grid,
+                        show_fog: true,
+                        z_cut: z_cut_dbu,
+                        shading_style: self.shading_style_3d,
+                        lighting_preset: self.lighting_preset_3d,
+                    },
+                    elapsed_time,
+                ),
                 instances,
                 instances_key,
                 target_pixels: [target_w, target_h],
@@ -2777,31 +3436,29 @@ impl LoadedViewer {
                 .add(egui_wgpu::Callback::new_paint_callback(canvas, callback));
         }
 
-        if self.show_debug_hud {
-            self.status_line_buffer.clear();
-            use std::fmt::Write as _;
-            let _ = write!(
-                self.status_line_buffer,
-                "3D  {}/{} {}  yaw {:.0}°  pitch {:.0}°  z×{:.1}",
-                drawn,
-                crate::canvas_gpu3d::MAX_3D_INSTANCES,
-                if overview_lod.is_some() {
-                    "tiles"
-                } else {
-                    "shapes"
-                },
-                current_camera.yaw.to_degrees(),
-                current_camera.pitch.to_degrees(),
-                current_camera.z_scale
-            );
-            painter.text(
-                canvas.left_top() + egui::vec2(10.0, 10.0),
-                egui::Align2::LEFT_TOP,
-                &self.status_line_buffer,
-                egui::FontId::monospace(12.0),
-                ecos_text_secondary(),
-            );
-        }
+        self.status_line_buffer.clear();
+        use std::fmt::Write as _;
+        let _ = write!(
+            self.status_line_buffer,
+            "3D  {}/{} {}  yaw {:.0}°  pitch {:.0}°  z×{:.1}",
+            drawn,
+            crate::canvas_gpu3d::MAX_3D_INSTANCES,
+            if using_overview_tiles {
+                "tiles"
+            } else {
+                "shapes"
+            },
+            current_camera.yaw.to_degrees(),
+            current_camera.pitch.to_degrees(),
+            current_camera.z_scale
+        );
+        painter.text(
+            canvas.left_top() + egui::vec2(10.0, 10.0),
+            egui::Align2::LEFT_TOP,
+            self.status_line_buffer.as_str(),
+            egui::FontId::proportional(13.0),
+            ecos_text_secondary(),
+        );
         self.paint_reload_indicator(ui, painter, canvas);
 
         if let Some(pos) = ui
@@ -2810,59 +3467,372 @@ impl LoadedViewer {
             .filter(|_| pointer_over_layout)
         {
             if let Some(point) = self.hover_world_point_3d(pos, canvas) {
+                let dbu_per_micron = self.canvas_dbu_per_micron();
+                self.status_line_buffer.clear();
                 hover_status_line_into(
-                    &mut self.cursor_readout,
+                    &mut self.status_line_buffer,
                     point,
                     self.coordinate_unit,
-                    self.db.snapshot().manifest().dbu_per_micron,
+                    dbu_per_micron,
                     None,
+                );
+                painter.text(
+                    canvas.left_top() + egui::vec2(10.0, 28.0),
+                    egui::Align2::LEFT_TOP,
+                    self.status_line_buffer.as_str(),
+                    egui::FontId::monospace(12.0),
+                    ecos_text_secondary(),
                 );
             }
         }
 
-        if self.gpu_3d_worker.is_pending() {
-            ui.ctx().request_repaint_after(Duration::from_millis(16));
-            painter.text(
-                canvas.center_top() + egui::vec2(0.0, 28.0),
-                egui::Align2::CENTER_TOP,
-                "Building 3D geometry…",
-                egui::FontId::proportional(13.0),
-                ecos_text_secondary(),
-            );
-        } else if self.gpu_3d_worker.stopped() {
-            painter.text(
-                canvas.center(),
-                egui::Align2::CENTER_CENTER,
-                "3D geometry worker stopped.",
-                egui::FontId::proportional(13.0),
-                ecos_text_secondary(),
-            );
+        if let Some(start) = self.loading_3d_start {
+            let elapsed = start.elapsed().as_secs_f32();
+            const ANIM_DURATION: f32 = 0.70;
+            if elapsed < ANIM_DURATION {
+                ui.ctx().request_repaint();
+                let alpha = if elapsed < 0.12 {
+                    elapsed / 0.12
+                } else if elapsed > 0.48 {
+                    ((ANIM_DURATION - elapsed) / 0.22).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let pill_w = 236.0;
+                let pill_h = 36.0;
+                let center = egui::pos2(canvas.center().x, canvas.top() + 38.0);
+                let pill_rect = egui::Rect::from_center_size(center, egui::vec2(pill_w, pill_h));
+
+                let bg_color =
+                    egui::Color32::from_rgba_unmultiplied(18, 22, 28, (235.0 * alpha) as u8);
+                let stroke_color =
+                    egui::Color32::from_rgba_unmultiplied(0, 180, 255, (220.0 * alpha) as u8);
+                painter.rect_filled(pill_rect, 18.0_f32, bg_color);
+                painter.rect_stroke(
+                    pill_rect,
+                    18.0_f32,
+                    egui::Stroke::new(1.5_f32, stroke_color),
+                    egui::StrokeKind::Inside,
+                );
+
+                let spinner_center = egui::pos2(pill_rect.left() + 22.0, pill_rect.center().y);
+                let spin_angle = elapsed * 9.0;
+                let radius = 7.5;
+                let num_segments = 16;
+                let points: Vec<egui::Pos2> = (0..=num_segments)
+                    .map(|i| {
+                        let a = spin_angle
+                            + (i as f32 / num_segments as f32) * std::f32::consts::PI * 1.5;
+                        egui::pos2(
+                            spinner_center.x + radius * a.cos(),
+                            spinner_center.y + radius * a.sin(),
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(
+                    points,
+                    egui::Stroke::new(
+                        2.0_f32,
+                        egui::Color32::from_rgba_unmultiplied(0, 220, 255, (255.0 * alpha) as u8),
+                    ),
+                ));
+
+                let text_color =
+                    egui::Color32::from_rgba_unmultiplied(240, 245, 255, (240.0 * alpha) as u8);
+                painter.text(
+                    egui::pos2(pill_rect.left() + 38.0, pill_rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Pre-rendering Full 3D Stack...",
+                    egui::FontId::proportional(13.0),
+                    text_color,
+                );
+            } else {
+                self.loading_3d_start = None;
+            }
         }
 
+        self.canvas_info_overlay(ui, canvas);
         self.drc_detail_overlay(ui, canvas);
         self.antenna_detail_overlay(ui, canvas);
         self.map_heatmap_overlay(ui, canvas);
-        direction_cube::paint(&mut self.camera_ctrl_3d, ui, canvas, painter);
+        self.direction_cube_3d_overlay(ui, canvas, painter);
+    }
+
+    fn direction_cube_3d_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        canvas: egui::Rect,
+        painter: &egui::Painter,
+    ) {
+        let center = egui::pos2(canvas.right() - 56.0, canvas.top() + 56.0);
+        let radius = 22.0_f32;
+
+        let yaw = self.camera_ctrl_3d.current.yaw;
+        let pitch = self.camera_ctrl_3d.current.pitch;
+        let cos_y = yaw.cos();
+        let sin_y = yaw.sin();
+        let cos_p = pitch.cos();
+        let sin_p = pitch.sin();
+
+        // Camera basis vectors
+        let forward = [-cos_p * cos_y, -cos_p * sin_y, -sin_p];
+        let right = [-sin_y, cos_y, 0.0];
+        let up = [-sin_p * cos_y, -sin_p * sin_y, cos_p];
+
+        let project = |v: [f32; 3]| -> (egui::Pos2, f32) {
+            let dot_r = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+            let dot_u = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+            let dot_f = v[0] * forward[0] + v[1] * forward[1] + v[2] * forward[2];
+            (
+                egui::pos2(center.x + radius * dot_r, center.y - radius * dot_u),
+                -dot_f,
+            )
+        };
+
+        // Draw backdrop circle
+        painter.circle_filled(
+            center,
+            radius * 1.75,
+            egui::Color32::from_rgba_unmultiplied(16, 20, 26, 180),
+        );
+        painter.circle_stroke(
+            center,
+            radius * 1.75,
+            egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(60, 80, 110, 140)),
+        );
+
+        struct CubeFaceDef {
+            normal: [f32; 3],
+            label: &'static str,
+            accent: egui::Color32,
+            target_yaw: f32,
+            target_pitch: f32,
+            verts: [[f32; 3]; 4],
+        }
+
+        let faces = [
+            CubeFaceDef {
+                normal: [0.0, 0.0, 1.0],
+                label: "TOP",
+                accent: egui::Color32::from_rgb(0, 220, 255),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: std::f32::consts::FRAC_PI_2 * 0.98,
+                verts: [
+                    [-1.0, -1.0, 1.0],
+                    [1.0, -1.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [-1.0, 1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, -1.0, 0.0],
+                label: "FRONT",
+                accent: egui::Color32::from_rgb(80, 220, 140),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [1.0, -1.0, -1.0],
+                    [1.0, -1.0, 1.0],
+                    [-1.0, -1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [1.0, 0.0, 0.0],
+                label: "RIGHT",
+                accent: egui::Color32::from_rgb(255, 180, 60),
+                target_yaw: std::f32::consts::PI,
+                target_pitch: 0.08,
+                verts: [
+                    [1.0, -1.0, -1.0],
+                    [1.0, 1.0, -1.0],
+                    [1.0, 1.0, 1.0],
+                    [1.0, -1.0, 1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, 1.0, 0.0],
+                label: "BACK",
+                accent: egui::Color32::from_rgb(170, 130, 240),
+                target_yaw: std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, 1.0, -1.0],
+                    [-1.0, 1.0, 1.0],
+                    [1.0, 1.0, 1.0],
+                    [1.0, 1.0, -1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [-1.0, 0.0, 0.0],
+                label: "LEFT",
+                accent: egui::Color32::from_rgb(255, 100, 140),
+                target_yaw: 0.0,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [-1.0, -1.0, 1.0],
+                    [-1.0, 1.0, 1.0],
+                    [-1.0, 1.0, -1.0],
+                ],
+            },
+            CubeFaceDef {
+                normal: [0.0, 0.0, -1.0],
+                label: "BOT",
+                accent: egui::Color32::from_rgb(120, 140, 160),
+                target_yaw: -std::f32::consts::FRAC_PI_2,
+                target_pitch: 0.08,
+                verts: [
+                    [-1.0, -1.0, -1.0],
+                    [-1.0, 1.0, -1.0],
+                    [1.0, 1.0, -1.0],
+                    [1.0, -1.0, -1.0],
+                ],
+            },
+        ];
+
+        let pointer_pos = ui.ctx().input(|input| input.pointer.hover_pos());
+        let pointer_clicked = ui.ctx().input(|input| input.pointer.primary_clicked());
+
+        let point_in_quad = |p: egui::Pos2, quad: &[egui::Pos2; 4]| -> bool {
+            let mut signs = [false, false];
+            for i in 0..4 {
+                let p1 = quad[i];
+                let p2 = quad[(i + 1) % 4];
+                let cross = (p2.x - p1.x) * (p.y - p1.y) - (p2.y - p1.y) * (p.x - p1.x);
+                if cross.abs() > 1e-4 {
+                    if cross > 0.0 {
+                        signs[0] = true;
+                    } else {
+                        signs[1] = true;
+                    }
+                }
+            }
+            !(signs[0] && signs[1])
+        };
+
+        // Gather and sort visible faces
+        let mut visible_faces = Vec::new();
+        for face in &faces {
+            let n_dot_v = -(face.normal[0] * forward[0]
+                + face.normal[1] * forward[1]
+                + face.normal[2] * forward[2]);
+            if n_dot_v > 0.01 {
+                let pts: [egui::Pos2; 4] = [
+                    project(face.verts[0]).0,
+                    project(face.verts[1]).0,
+                    project(face.verts[2]).0,
+                    project(face.verts[3]).0,
+                ];
+                let depths = [
+                    project(face.verts[0]).1,
+                    project(face.verts[1]).1,
+                    project(face.verts[2]).1,
+                    project(face.verts[3]).1,
+                ];
+                let avg_depth = (depths[0] + depths[1] + depths[2] + depths[3]) * 0.25;
+                visible_faces.push((avg_depth, face, pts));
+            }
+        }
+        visible_faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut face_action_taken = false;
+        // Check hover / click on the closest front-most faces first
+        for (_, face, pts) in visible_faces.iter().rev() {
+            if !face_action_taken
+                && pointer_pos.is_some_and(|pos| point_in_quad(pos, pts))
+                && pointer_clicked
+            {
+                self.camera_ctrl_3d.target.yaw = face.target_yaw;
+                self.camera_ctrl_3d.target.pitch = face.target_pitch;
+                self.camera_ctrl_3d.cancel_inertia();
+                face_action_taken = true;
+            }
+        }
+
+        // Draw visible faces back to front
+        for (_, face, pts) in &visible_faces {
+            let is_hovered = pointer_pos.is_some_and(|pos| point_in_quad(pos, pts));
+            let fill_color = if is_hovered {
+                egui::Color32::from_rgba_unmultiplied(35, 65, 95, 245)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(22, 28, 38, 230)
+            };
+            let stroke_color = if is_hovered {
+                face.accent
+            } else {
+                egui::Color32::from_rgba_unmultiplied(85, 115, 150, 200)
+            };
+            painter.add(egui::Shape::convex_polygon(
+                pts.to_vec(),
+                fill_color,
+                egui::Stroke::new(if is_hovered { 1.6 } else { 1.1 }, stroke_color),
+            ));
+
+            let face_center = egui::pos2(
+                (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25,
+                (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25,
+            );
+            painter.text(
+                face_center,
+                egui::Align2::CENTER_CENTER,
+                face.label,
+                egui::FontId::proportional(9.0),
+                if is_hovered {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::from_rgb(210, 225, 245)
+                },
+            );
+        }
+
+        // Draw XYZ coordinate axis indicators
+        let axis_len = 1.45_f32;
+        let axes = [
+            (
+                [axis_len, 0.0, 0.0],
+                "X",
+                egui::Color32::from_rgb(255, 80, 80),
+            ),
+            (
+                [0.0, axis_len, 0.0],
+                "Y",
+                egui::Color32::from_rgb(80, 230, 110),
+            ),
+            (
+                [0.0, 0.0, axis_len],
+                "Z",
+                egui::Color32::from_rgb(0, 210, 255),
+            ),
+        ];
+        for (axis_pos, label, color) in axes {
+            let (screen_pos, depth) = project(axis_pos);
+            if depth > -0.2 {
+                painter.line_segment(
+                    [center, screen_pos],
+                    egui::Stroke::new(1.3, color.gamma_multiply(0.85)),
+                );
+                painter.circle_filled(screen_pos, 4.5, color);
+                painter.text(
+                    screen_pos,
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(7.5),
+                    egui::Color32::BLACK,
+                );
+            }
+        }
     }
 
     fn handle_macro_placement_keyboard_shortcuts(&mut self, ui: &egui::Ui) {
-        if !self.macro_edit_idle() {
-            return;
-        }
         let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        if staging.selection.is_empty() {
+        if self.layout_operation_pending() || staging.selection.is_empty() {
             return;
         }
         let multiple = staging.selected_placed_count() >= 2;
-        let dbu_per_micron = self
-            .db
-            .snapshot()
-            .manifest()
-            .dbu_per_micron
-            .unwrap_or(1000)
-            .max(1);
+        let dbu_per_micron = self.canvas_dbu_per_micron().unwrap_or(1000).max(1);
         let preferences = self.macro_toolbox_preferences.clone();
         let shift_held = ui.input(|input| input.modifiers.shift);
         let command = egui::Modifiers::COMMAND;
@@ -2917,6 +3887,7 @@ impl LoadedViewer {
                 self.run_macro_op(&MacroOp::Shift {
                     direction,
                     distance_dbu: distance,
+                    per_item: preferences.one_by_one,
                 });
             }
         }
@@ -2940,36 +3911,33 @@ impl LoadedViewer {
         world: Rect32,
         canvas: egui::Rect,
     ) {
-        if self.go_to_is_open() {
-            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                self.close_go_to(ui.ctx());
-            }
-            return;
-        }
-        if self.shortcuts_overlay_visible
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            self.shortcuts_overlay_visible = false;
-            return;
-        }
-        self.minimap_shortcut(ui);
-        self.focus_coordinate_target(ui, world, canvas);
-        self.poll_timing_violation_step(ui.ctx());
-        if navigation::plain_shortcut(ui, egui::Key::G) {
-            self.open_go_to();
-            return;
-        }
-        if navigation::plain_shortcut(ui, egui::Key::C) {
-            self.copy_cursor_coordinate(ui, world, canvas);
-        }
-        self.handle_violation_shortcut(ui);
-        if !navigation::text_input_focused(ui.ctx()) {
-            self.handle_macro_history_shortcuts(ui);
+        if !ui.ctx().wants_keyboard_input() {
             self.handle_macro_placement_keyboard_shortcuts(ui);
+            if self.edit_enabled && self.native_canvas.is_some() {
+                let redo = ui.input_mut(|input| {
+                    input.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    )
+                });
+                if redo
+                    || ui.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)
+                    })
+                {
+                    self.step_native_placement_history(redo);
+                }
+            }
             if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                if self.ruler_tool.enabled {
-                    self.ruler_tool.cancel();
+                if self.shortcuts_overlay_visible {
+                    self.shortcuts_overlay_visible = false;
+                } else if self.ruler_tool.enabled {
+                    self.ruler_tool.clear();
                 } else if self.selected.is_some()
+                    || self
+                        .native_canvas
+                        .as_ref()
+                        .is_some_and(NativeCanvasScene::has_selection)
                     || !self.highlighted.is_empty()
                     || self.search_worker.is_pending()
                     || self
@@ -2982,9 +3950,18 @@ impl LoadedViewer {
                     || self.show_all_lvs
                     || self.selected_map_bbox.is_some()
                 {
-                    self.select_shape(None);
-                    self.net_selection.clear_highlight();
-                    self.cancel_search();
+                    if self.sidebar_info_panel == Some(SidebarInfoPanel::Selection) {
+                        self.sidebar_info_panel = None;
+                    }
+                    self.selected = None;
+                    if let Some(canvas) = self.native_canvas.as_mut() {
+                        canvas.clear_selection();
+                    }
+                    self.search_highlighted.clear();
+                    self.search_worker.cancel();
+                    self.search_truncated = false;
+                    self.focus_search_results = false;
+                    self.last_query_status = None;
                     self.highlighted.clear();
                     self.clock_tree_overlay.clear();
                     self.selected_drc = None;
@@ -2997,6 +3974,7 @@ impl LoadedViewer {
                     }
                 }
                 self.macro_interaction = None;
+                self.clear_route_preview();
                 self.pan_drag.reset();
             }
             if ui.input(|input| input.key_pressed(egui::Key::Q)) {
@@ -3008,8 +3986,7 @@ impl LoadedViewer {
             }
             if ui.input(|input| {
                 input.key_pressed(egui::Key::F) || input.key_pressed(egui::Key::Home)
-            }) || navigation::plain_shortcut(ui, egui::Key::Num0)
-            {
+            }) {
                 self.focus_animation = None;
                 if self.view_mode == ViewMode::ThreeD {
                     let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
@@ -3027,41 +4004,33 @@ impl LoadedViewer {
                 }
                 self.pan_drag.reset();
             }
-            if self.view_mode == ViewMode::ThreeD {
-                if ui.input(|input| {
-                    input.key_pressed(egui::Key::Num1) || input.key_pressed(egui::Key::T)
-                }) {
-                    self.camera_ctrl_3d.set_top();
-                }
-                if ui.input(|input| {
-                    input.key_pressed(egui::Key::Num2) || input.key_pressed(egui::Key::I)
-                }) {
-                    self.camera_ctrl_3d.set_iso();
-                }
-                if ui.input(|input| input.key_pressed(egui::Key::Num3)) {
-                    self.camera_ctrl_3d.set_front();
-                }
+            if ui.input(|input| {
+                input.key_pressed(egui::Key::Num1) || input.key_pressed(egui::Key::T)
+            }) && self.view_mode == ViewMode::ThreeD
+            {
+                self.camera_ctrl_3d.set_top();
             }
-            if self.view_mode == ViewMode::ThreeD
-                && ui.input_mut(|input| {
-                    input.modifiers == egui::Modifiers::SHIFT
-                        && input.consume_key(egui::Modifiers::SHIFT, egui::Key::G)
-                })
+            if ui.input(|input| {
+                input.key_pressed(egui::Key::Num2) || input.key_pressed(egui::Key::I)
+            }) && self.view_mode == ViewMode::ThreeD
+            {
+                self.camera_ctrl_3d.set_iso();
+            }
+            if ui.input(|input| input.key_pressed(egui::Key::Num3))
+                && self.view_mode == ViewMode::ThreeD
+            {
+                self.camera_ctrl_3d.set_front();
+            }
+            if ui.input(|input| input.key_pressed(egui::Key::G))
+                && self.view_mode == ViewMode::ThreeD
             {
                 self.show_3d_grid = !self.show_3d_grid;
             }
-            if self.active_heatmap.is_some() && ui.input(|input| input.key_pressed(egui::Key::H)) {
+            if ui.input(|input| input.key_pressed(egui::Key::H)) && self.active_heatmap.is_some() {
                 self.active_heatmap = None;
                 self.selected_map_bbox = None;
             }
-            if let Some(step) = match_browser::Step::shortcut(ui, egui::Key::F3) {
-                self.step_query_match(step);
-            }
-            if matches!(self.analysis_tab, AnalysisTab::Drc | AnalysisTab::Antenna) {
-                if let Some(step) = match_browser::Step::shortcut(ui, egui::Key::N) {
-                    self.step_violation(step);
-                }
-            } else if ui.input(|input| input.key_pressed(egui::Key::N)) {
+            if ui.input(|input| input.key_pressed(egui::Key::N)) {
                 let shift = ui.input(|input| input.modifiers.shift);
                 if let Some(heatmap) = self.active_heatmap.as_ref() {
                     let clicked_cell = if shift {
@@ -3111,13 +4080,12 @@ impl LoadedViewer {
                 }
             }
             let command_held = ui.input(|input| input.modifiers.command);
-            let opacity_shortcut = ui.input(|input| input.modifiers == egui::Modifiers::SHIFT);
-            if opacity_shortcut && ui.input(|input| input.key_pressed(egui::Key::OpenBracket)) {
+            if !command_held && ui.input(|input| input.key_pressed(egui::Key::OpenBracket)) {
                 if let Some(heatmap) = self.active_heatmap.as_mut() {
                     heatmap.opacity = (heatmap.opacity - 0.05).max(0.05);
                 }
             }
-            if opacity_shortcut && ui.input(|input| input.key_pressed(egui::Key::CloseBracket)) {
+            if !command_held && ui.input(|input| input.key_pressed(egui::Key::CloseBracket)) {
                 if let Some(heatmap) = self.active_heatmap.as_mut() {
                     heatmap.opacity = (heatmap.opacity + 0.05).min(1.0);
                 }
@@ -3151,10 +4119,14 @@ impl LoadedViewer {
                 }
             }
             if ui.input(|input| input.key_pressed(egui::Key::Z)) {
-                if let Some(shape_id) = self.selected {
-                    if let Some(shape) = self.selected_geometry() {
+                if let Some(shape_id) = self.selected.or_else(|| {
+                    self.native_canvas
+                        .as_ref()?
+                        .selected_detail()
+                        .map(|detail| detail.entity_id)
+                }) {
+                    if let Some(bbox) = self.entity_bounds(shape_id) {
                         if self.view_mode == ViewMode::ThreeD {
-                            let bbox = shape.bbox;
                             let span = ((bbox.hx - bbox.lx).max(bbox.hy - bbox.ly) as f32).max(1.0);
                             self.camera_ctrl_3d.focus_xy(
                                 (bbox.lx + bbox.hx) as f32 * 0.5,
@@ -3164,7 +4136,7 @@ impl LoadedViewer {
                             );
                         } else {
                             self.pending_focus = Some(PendingFocus {
-                                bbox: shape.bbox,
+                                bbox,
                                 select_shape_id: Some(shape_id),
                                 transition: FocusTransition::Animated,
                             });
@@ -3187,20 +4159,26 @@ impl LoadedViewer {
                         });
                     }
                 } else if let Some(drc_id) = self.selected_drc {
-                    if let Some(violation) = self
-                        .drc_overlay
-                        .as_ref()
-                        .and_then(|overlay| overlay.violations.iter().find(|v| v.id == drc_id))
-                    {
-                        self.focus_selected_violation(violation.bbox);
-                    }
-                } else if let Some(antenna_id) = self.selected_antenna {
-                    if let Some(violation) = self
-                        .antenna_overlay
-                        .as_ref()
-                        .and_then(|overlay| overlay.violations.iter().find(|v| v.id == antenna_id))
-                    {
-                        self.focus_selected_violation(violation.bbox);
+                    if let Some(overlay) = &self.drc_overlay {
+                        if let Some(v) = overlay.violations.iter().find(|v| v.id == drc_id) {
+                            if self.view_mode == ViewMode::ThreeD {
+                                let bbox = v.bbox;
+                                let span =
+                                    ((bbox.hx - bbox.lx).max(bbox.hy - bbox.ly) as f32).max(1.0);
+                                self.camera_ctrl_3d.focus_xy(
+                                    (bbox.lx + bbox.hx) as f32 * 0.5,
+                                    (bbox.ly + bbox.hy) as f32 * 0.5,
+                                    span * 3.0,
+                                    self.layer_stack.height(),
+                                );
+                            } else {
+                                self.pending_focus = Some(PendingFocus {
+                                    bbox: contextual_map_focus_bbox(v.bbox),
+                                    select_shape_id: None,
+                                    transition: FocusTransition::Animated,
+                                });
+                            }
+                        }
                     }
                 } else if !self.highlighted.is_empty() {
                     self.focus_highlighted_shapes();
@@ -3211,8 +4189,8 @@ impl LoadedViewer {
                 self.ruler_tool.toggle();
                 self.pan_drag.reset();
             }
-            if (self.analysis_tab == AnalysisTab::Map || self.active_heatmap.is_some())
-                && ui.input(|input| input.key_pressed(egui::Key::Space))
+            if ui.input(|input| input.key_pressed(egui::Key::Space))
+                && (self.analysis_tab == AnalysisTab::Map || self.active_heatmap.is_some())
             {
                 self.toggle_previous_map_item();
             }
@@ -3220,6 +4198,13 @@ impl LoadedViewer {
                 input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1)
             }) {
                 self.shortcuts_overlay_visible = !self.shortcuts_overlay_visible;
+            }
+            if ui.input(|input| {
+                (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::F)
+            }) || ui.input(|input| input.key_pressed(egui::Key::Slash))
+            {
+                self.sidebar_info_panel = None;
+                self.query_input_mode = QueryInputMode::Search;
             }
             if ui.input(|input| {
                 input.key_pressed(egui::Key::Plus) || input.key_pressed(egui::Key::Equals)
@@ -3248,83 +4233,28 @@ impl LoadedViewer {
         }
     }
 
-    pub(super) fn handle_search_shortcut(&mut self, ui: &egui::Ui, panels: &mut SidePanels) {
-        let allow_slash = !ui.ctx().wants_keyboard_input();
-        if ui.input_mut(|input| {
-            input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
-                || input.consume_key(egui::Modifiers::CTRL, egui::Key::F)
-                || (allow_slash && input.consume_key(egui::Modifiers::NONE, egui::Key::Slash))
-        }) {
-            panels.left_collapsed = false;
-            self.left_dock_tab = Some(LeftDockTab::Query);
-            self.query_input_mode = QueryInputMode::Search;
-            self.focus_query_input = true;
-        }
-    }
-
-    fn focus_selected_violation(&mut self, bbox: Rect32) {
-        if self.view_mode == ViewMode::ThreeD {
-            let width = i64::from(bbox.hx) - i64::from(bbox.lx);
-            let height = i64::from(bbox.hy) - i64::from(bbox.ly);
-            self.camera_ctrl_3d.focus_xy(
-                (bbox.lx as f32 + bbox.hx as f32) * 0.5,
-                (bbox.ly as f32 + bbox.hy as f32) * 0.5,
-                width.max(height).max(1) as f32 * 3.0,
-                self.layer_stack.height(),
-            );
-        } else {
-            self.pending_focus = Some(PendingFocus {
-                bbox: contextual_map_focus_bbox(bbox),
-                select_shape_id: None,
-                transition: FocusTransition::Animated,
-            });
-        }
-    }
-
     fn switch_to_3d_mode(&mut self) {
-        if self.is_gpu_active() && self.view_mode != ViewMode::ThreeD {
-            self.visibility_2d = Some(Visibility2d {
-                layers: self
-                    .layers
-                    .iter()
-                    .map(|layer| (layer.layer_id, layer.visible))
-                    .collect(),
-                objects: self.object_visibility,
-                object_solo: self.object_solo.take(),
-                solo: self.layer_panel.solo.take(),
-            });
+        if self.view_mode != ViewMode::ThreeD {
+            if let Some(canvas) = &self.native_canvas {
+                canvas.cancel_exact_viewport();
+            }
             self.view_mode = ViewMode::ThreeD;
-            self.pick_pixel = None;
             self.pan_drag.reset();
             self.focus_animation = None;
             self.view3d_fitted = false;
             self.object_visibility.set_all_visible(true);
-            self.apply_object_visibility();
             set_layer_visibility(&mut self.layers, true);
-            self.gpu_3d_worker.reset();
+            self.gpu_3d_instances_cache = None;
+            self.loading_3d_start = Some(std::time::Instant::now());
         }
     }
 
-    fn switch_to_2d_mode(&mut self) {
+    pub(super) fn switch_to_2d_mode(&mut self) {
         if self.view_mode != ViewMode::TwoD {
             self.view_mode = ViewMode::TwoD;
-            self.pick_pixel = None;
-            if let Some(visibility) = self.visibility_2d.take() {
-                for layer in &mut self.layers {
-                    layer.visible = visibility
-                        .layers
-                        .get(&layer.layer_id)
-                        .copied()
-                        .unwrap_or(false);
-                }
-                self.layer_panel.solo = visibility.solo;
-                self.object_visibility = visibility.objects;
-                self.object_solo = visibility.object_solo;
-                self.apply_object_visibility();
-            }
             self.pan_drag.reset();
             self.focus_animation = None;
-            self.gpu_3d_worker.reset();
+            self.loading_3d_start = None;
         }
     }
 
@@ -3336,7 +4266,7 @@ impl LoadedViewer {
                 set_layer_visibility(&mut self.layers, true);
             }
             self.object_visibility.set_all_visible(true);
-            self.apply_object_visibility();
+            self.gpu_3d_instances_cache = None;
         }
         if !self.view3d_fitted {
             let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
@@ -3372,6 +4302,28 @@ impl LoadedViewer {
         self.layer_stack = chip_display::heuristic_layer_stack(entries);
     }
 
+    pub(super) fn build_3d_instances(
+        &self,
+        world: Rect32,
+        viewport: Rect32,
+        query_layer_ids: &[LayerId],
+        using_overview_tiles: bool,
+    ) -> Vec<crate::canvas_gpu3d::GpuShapeInstance3d> {
+        if let Some(native) = &self.native_canvas {
+            return self.build_native_3d_instances(
+                native,
+                world,
+                viewport,
+                query_layer_ids,
+                using_overview_tiles,
+            );
+        }
+
+        {
+            Vec::new()
+        }
+    }
+
     fn hover_world_point_3d(&self, pos: egui::Pos2, canvas: egui::Rect) -> Option<Point32> {
         let ray = self.camera_ctrl_3d.current.ray_from_screen(
             [pos.x, pos.y],
@@ -3385,34 +4337,80 @@ impl LoadedViewer {
         })
     }
 
-    fn should_use_view_tiles(
+    fn pick_shape_at_3d(
+        &self,
+        pos: egui::Pos2,
+        canvas: egui::Rect,
+        world: Rect32,
+        query_layer_ids: &[LayerId],
+    ) -> Option<ShapeId> {
+        let ray = self.camera_ctrl_3d.current.ray_from_screen(
+            [pos.x, pos.y],
+            [canvas.left(), canvas.top()],
+            [canvas.width(), canvas.height()],
+        )?;
+        if let Some(native) = &self.native_canvas {
+            let camera = self.camera_ctrl_3d.current;
+            let aspect = (canvas.width() / canvas.height().max(1.0)).max(0.2);
+            let detail_viewport = self.gpu_3d_instances_cache.as_ref().map_or_else(
+                || camera.visible_ground_rect(aspect, self.layer_stack.height(), world),
+                |(_, envelope, _)| *envelope,
+            );
+            return self.pick_native_shape_at_3d(
+                native,
+                ray,
+                world,
+                query_layer_ids,
+                detail_viewport,
+            );
+        }
+
+        {
+            None
+        }
+    }
+
+    pub(super) fn should_use_view_tiles(
         &mut self,
         viewport: Rect32,
         world: Rect32,
         canvas: egui::Rect,
         pixels_per_point: f32,
-        camera_activity: gpu_overview::CameraActivity,
+        _camera_activity: gpu_overview::CameraActivity,
     ) -> bool {
-        if !self.wires.suppressed_shapes.is_empty() || !self.object_visibility.allows_view_tiles() {
-            self.view_tiles_latch.reset();
+        let Some(scene) = &self.native_canvas else {
             return false;
-        }
-        self.view_tiles_latch.update(
-            self.db.view_tile_count(),
-            self.draft.is_some(),
-            self.edit_enabled,
-            self.zoom,
-            self.stats.shape_count,
+        };
+        self.view_tiles_latch.update(gpu_overview::OverviewState {
+            overview_available: scene.overview_available(),
+            has_draft: matches!(
+                self.pan_drag.mode(),
+                Some(CanvasDragMode::MacroMove | CanvasDragMode::RouteMove { .. })
+            ),
+            edit_enabled: self.edit_enabled,
+            zoom: self.zoom,
+            shape_count: scene.projection_count(),
             viewport,
             world,
             canvas,
             pixels_per_point,
-            camera_activity,
-        )
+            camera_activity: gpu_overview::CameraActivity::Settled,
+            base_tile_size: scene.overview_base_tile_size(),
+        })
     }
 
     fn view_lod_level(&self, world: Rect32, canvas: egui::Rect, pixels_per_point: f32) -> u8 {
-        gpu_overview::pixel_overview_lod(self.zoom, world, canvas, pixels_per_point)
+        gpu_overview::pixel_overview_lod(
+            self.zoom,
+            world,
+            canvas,
+            pixels_per_point,
+            match &self.native_canvas {
+                Some(scene) => scene.overview_base_tile_size(),
+
+                None => 4096,
+            },
+        )
     }
 
     fn focus_pending_shape(&mut self, ctx: &egui::Context, world: Rect32, canvas: egui::Rect) {
@@ -3420,26 +4418,15 @@ impl LoadedViewer {
         if let Some(focus) = self.pending_focus.take() {
             let (zoom, pan) = focus_view_on_bbox(world, focus.bbox, canvas);
             self.pan_drag.reset();
-            if self.selected != focus.select_shape_id
-                || self
-                    .selected_geometry()
-                    .is_none_or(|p| p.bbox != focus.bbox)
-            {
-                self.select_shape(focus.select_shape_id);
-            }
+            self.selected = focus.select_shape_id;
 
-            if focus.transition == FocusTransition::AnimatedWithHistory {
-                self.record_camera(world, canvas);
-            }
-            self.record_focus_target(world, canvas, zoom, pan);
-            match focus.transition {
-                FocusTransition::Animated | FocusTransition::AnimatedWithHistory => {
-                    self.animate_camera(ctx, zoom, pan)
-                }
-                FocusTransition::Immediate => {
-                    self.focus_animation = None;
-                    (self.zoom, self.pan) = (zoom, pan);
-                }
+            if focus.transition == FocusTransition::Animated && focus_animation_enabled(ctx) {
+                self.focus_animation =
+                    Some(FocusAnimation::new(now, self.zoom, self.pan, zoom, pan));
+            } else {
+                self.focus_animation = None;
+                self.zoom = zoom;
+                self.pan = pan;
             }
         }
 
@@ -3456,368 +4443,33 @@ impl LoadedViewer {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn begin_edit_drag_for_test(
-        &mut self,
-        pos: egui::Pos2,
-        world: Rect32,
-        canvas: egui::Rect,
-    ) -> bool {
-        self.begin_edit_drag(pos, world, canvas)
-    }
-
-    fn begin_edit_drag(&mut self, pos: egui::Pos2, world: Rect32, canvas: egui::Rect) -> bool {
-        if !can_start_edit_command(
-            self.draft.is_some(),
-            self.pending_edit.is_some(),
-            self.pending_session_action.is_some(),
-        ) || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return false;
-        }
-        let Some(shape_id) = self.selected else {
-            return false;
-        };
-        let Some(detail) = self.db.shape_detail(shape_id) else {
-            return false;
-        };
-        let shape = &detail.shape;
-        let is_visible = self
-            .db
-            .resolve_shape_id(shape_id)
-            .is_some_and(|prim| self.shape_is_visible(prim));
-        if shape.state != ShapeState::Alive as u8
-            || shape.kind != ShapeKind::Rect as u8
-            || !is_visible
-        {
-            return false;
-        }
-        let owner = &detail.owner;
-        if !instance_move_is_allowed(owner.owner_type) {
-            self.last_edit_result = Some(format!(
-                "instance move is not supported for {}",
-                ChipViewDb::owner_type_label(owner.owner_type)
-            ));
-            return false;
-        }
-        let original_bbox = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| {
-                self.db
-                    .owner_name(owner)
-                    .and_then(|name| staging.placed_edits.get(name))
-            })
-            .map_or(shape.bbox, |edit| edit.rect);
-        let screen = world_to_screen_rect(original_bbox, world, canvas, self.zoom, self.pan);
-        if !screen.contains(pos) {
-            return false;
-        }
-
-        let expected_version = shape.version;
-        let instance_name = matches!(
-            OwnerType::from_raw(owner.owner_type),
-            Some(OwnerType::InstanceBBox)
-        )
-        .then(|| self.db.owner_name(owner).map(str::to_owned))
-        .flatten();
-        // Macro placements always carry an explicit orientation and fixed
-        // status so that already-fixed macros stay editable.
-        let (orient, placement_status) = instance_name
-            .as_deref()
-            .filter(|name| {
-                self.macro_staging
-                    .as_ref()
-                    .is_some_and(|staging| staging.is_macro_instance(&self.db, name))
-            })
-            .map(|name| {
-                let staging = self.macro_staging.as_ref().unwrap();
-                (
-                    Some(staging.orient_of(name)),
-                    Some(staging.status_of(name).as_str().to_string()),
-                )
-            })
-            .unwrap_or((None, None));
-        self.draft = Some(EditDraft {
-            command_id: self.allocate_command_id(),
-            shape_id,
-            expected_version,
-            instance_name,
-            original_bbox,
-            requested_bbox: original_bbox,
-            orient,
-            placement_status,
-        });
-        true
-    }
-
-    fn begin_edit_drag_at_pointer(
-        &mut self,
-        pos: egui::Pos2,
-        world: Rect32,
-        canvas: egui::Rect,
-    ) -> bool {
-        let point = screen_to_world_point(pos, world, canvas, self.zoom, self.pan);
-        let tolerance = edit_pick_tolerance_dbu(world, canvas, self.zoom);
-        if let Some(draft) = self.begin_macro_staged_drag(point, tolerance) {
-            self.draft = Some(draft);
-            return true;
-        }
-        if let Some(shape_id) = self.pick_editable_instance_bbox_at(point, tolerance) {
-            self.select_shape(Some(shape_id));
-        }
-        self.begin_edit_drag(pos, world, canvas)
-    }
-
-    fn update_edit_drag(&mut self, screen_delta: egui::Vec2, world: Rect32, canvas: egui::Rect) {
-        let snap = self.macro_grid_snap();
-        let core = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.core_rect);
-        let Some(draft) = self.draft.as_mut() else {
-            return;
-        };
-        let (dx, dy) = screen_to_world_delta(screen_delta, world, canvas, self.zoom);
-        let requested = translate_rect(draft.original_bbox, dx, dy);
-        let snap = snap.filter(|_| draft.instance_name.is_some());
-        // Macro placements are confined to the core once the draft enters it.
-        let requested = if let Some(core) = core.filter(|core| requested.intersects(*core)) {
-            snap.and_then(|snap| snap.snap_rect_within(requested, core))
-                .unwrap_or_else(|| clamp_rect_into(requested, core))
-        } else {
-            snap.map_or(requested, |snap| snap.snap_rect(requested))
-        };
-        draft.requested_bbox = requested;
-    }
-
-    fn commit_draft(&mut self) {
-        if self.readonly_while_running || self.pending_reload.is_some() {
-            return;
-        }
-        let Some(draft) = self.draft.take() else {
-            return;
-        };
-        if !self.edit_bridge_available() {
-            self.last_edit_result = Some("No layout edit bridge is available".into());
-            return;
-        }
-
-        if !self.validate_macro_draft(&draft) {
-            return;
-        }
-        if let Some((name, orient)) = draft
-            .instance_name
-            .as_ref()
-            .zip(draft.orient)
-            .filter(|_| self.macro_staging.is_some())
-        {
-            self.apply_macro_moves(
-                vec![PlannedMacroMove {
-                    name: name.clone(),
-                    rect: draft.requested_bbox,
-                    orient,
-                    staged: false,
-                    placement_status: None,
-                }],
-                None,
-            );
-            return;
-        }
-
-        let command = GeometryEditCommand {
-            command_id: draft.command_id,
-            shape_id: draft.shape_id,
-            expected_version: draft.expected_version,
-            op: GeometryEditOp::MoveShape,
-            requested_bbox: draft.requested_bbox,
-        };
-        let command_path = self
-            .edit_command_dir
-            .as_ref()
-            .map(|dir| dir.join(format!("command-{}.json", command.command_id)));
-        let result_path = self
-            .edit_result_dir
-            .as_ref()
-            .map(|dir| dir.join(format!("result-{}.json", command.command_id)));
-
-        match self.edit_transport.send_geometry(
-            command_path.as_deref(),
-            &command,
-            draft.instance_name.as_deref(),
-            draft.orient.map(|orient| orient.as_str()),
-            draft.placement_status.as_deref(),
-        ) {
-            Ok(()) => {
-                let staged_macro =
-                    draft
-                        .instance_name
-                        .clone()
-                        .zip(draft.orient)
-                        .map(|(name, orient)| StagedMacroCommit {
-                            name,
-                            orient,
-                            placement_status: draft.placement_status.clone(),
-                        });
-                self.pending_edit = Some(PendingEdit {
-                    result_path,
-                    staged_macro,
-                });
-                self.last_edit_result = Some(format!("command {} pending", command.command_id));
-            }
-            Err(err) => {
-                self.last_edit_result = Some(format!("failed to write edit command: {err}"));
-            }
-        }
-    }
-
-    fn macro_queue_busy(&self) -> bool {
-        self.macro_staging
-            .as_ref()
-            .is_some_and(|staging| staging.queue.is_busy())
-    }
-
-    /// Starts dragging an unplaced macro from its staging slot. The draft
-    /// uses `shape_id 0` because the instance has no snapshot shape until
-    /// the placement command is accepted.
-    fn begin_macro_staged_drag(&mut self, point: Point32, tolerance_dbu: i32) -> Option<EditDraft> {
-        if !can_start_edit_command(
-            self.draft.is_some(),
-            self.pending_edit.is_some(),
-            self.pending_session_action.is_some(),
-        ) || self.macro_queue_busy()
-        {
-            self.last_edit_result = Some("wait for the current edit to finish".to_string());
-            return None;
-        }
-        if !self.edit_enabled {
-            return None;
-        }
-        let (name, rect, orient, placement_status) = {
-            let staging = self.macro_staging.as_ref()?;
-            let index = staging.staged_index_at(point, tolerance_dbu)?;
-            let staged = &staging.staged[index];
-            let status = staging.status_of(&staged.name);
-            (
-                staged.name.clone(),
-                staged.rect,
-                staged.orient,
-                if status == PlacementStatus::Unplaced {
-                    PlacementStatus::Placed
-                } else {
-                    status
-                },
-            )
-        };
-        Some(EditDraft {
-            command_id: self.allocate_command_id(),
-            shape_id: 0,
-            expected_version: 0,
-            instance_name: Some(name),
-            original_bbox: rect,
-            requested_bbox: rect,
-            orient: Some(orient),
-            placement_status: Some(placement_status.as_str().to_string()),
-        })
-    }
-
-    /// Enforces the macro placement constraints for a committed draft:
-    /// releases inside the staging row cancel the move, and positions
-    /// that overlap another placed instance are refused. Returns false when
-    /// the draft must not become an edit command.
-    fn validate_macro_draft(&mut self, draft: &EditDraft) -> bool {
-        let Some(staging) = self.macro_staging.as_ref() else {
-            return true;
-        };
-        let Some(name) = draft.instance_name.as_deref() else {
-            return true;
-        };
-        if draft.shape_id != 0 && !staging.is_macro_instance(&self.db, name) {
-            return true;
-        }
-        let Some(core) = staging.core_rect else {
-            self.last_edit_result = Some("macro move rejected: core area is unknown".to_string());
-            return false;
-        };
-        if !draft.requested_bbox.intersects(core) {
-            self.last_edit_result =
-                Some("macro move cancelled: released outside the core".to_string());
-            return false;
-        }
-        let colliders = instance_names_intersecting_except(
-            staging,
-            &self.db,
-            draft.requested_bbox,
-            &BTreeSet::from([name.to_owned()]),
-        );
-        if let Some(first) = colliders.first() {
-            self.last_edit_result = Some(format!("macro move rejected: overlaps {first}"));
-            return false;
-        }
-        true
-    }
-
-    /// First instance name overlapping the current macro draft, if any; used
-    /// to paint the draft outline red while the move would be refused.
-    fn macro_draft_collider(&self) -> Option<String> {
-        let staging = self.macro_staging.as_ref()?;
-        let draft = self.draft.as_ref()?;
-        let name = draft.instance_name.as_deref()?;
-        if draft.shape_id != 0 && !staging.is_macro_instance(&self.db, name) {
-            return None;
-        }
-        let core = staging.core_rect?;
-        if !draft.requested_bbox.intersects(core) {
-            return None;
-        }
-        instance_names_intersecting_except(
-            staging,
-            &self.db,
-            draft.requested_bbox,
-            &BTreeSet::from([name.to_owned()]),
-        )
-        .into_iter()
-        .next()
-    }
-
-    fn placed_shape_is_macro(&self, shape_id: ShapeId) -> bool {
-        let Some(staging) = self.macro_staging.as_ref() else {
-            return false;
-        };
-        let Some(shape) = self.db.resolve_shape_id(shape_id) else {
-            return false;
-        };
-        let Some(name) = crate::macro_staging::shape_instance_name(&self.db, &shape) else {
-            return false;
-        };
-        staging.is_macro_instance(&self.db, name)
-    }
-
     fn macro_hit_at(
         &self,
         point: Point32,
         tolerance_dbu: i32,
     ) -> Option<(MacroTarget, Option<ShapeId>)> {
-        if let Some(target) = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.staged_target_at(point, tolerance_dbu))
-        {
-            return Some((target, None));
+        if let Some(canvas) = &self.native_canvas {
+            return NativeMacroPlacement::new(canvas.session().clone())
+                .pick_macro(point, tolerance_dbu)
+                .inspect_err(|error| log::warn!("macro pick: {error}"))
+                .ok()
+                .flatten();
         }
-        let shape_id = self
-            .pick_editable_instance_bbox_at(point, tolerance_dbu)
-            .filter(|shape_id| self.placed_shape_is_macro(*shape_id))?;
-        let shape = self.db.resolve_shape_id(shape_id)?;
-        let name = crate::macro_staging::shape_instance_name(&self.db, &shape)?;
-        Some((MacroTarget::Placed(name.to_owned()), Some(shape_id)))
+
+        {
+            None
+        }
     }
 
     /// Handles a primary click in macro placement mode. A replace click on
     /// empty space clears the macro selection before ordinary shape picking
     /// continues.
-    fn select_macro_at(&mut self, point: Point32, mode: SelectionMode, tolerance_dbu: i32) -> bool {
+    pub(super) fn select_macro_at(
+        &mut self,
+        point: Point32,
+        mode: SelectionMode,
+        tolerance_dbu: i32,
+    ) -> bool {
         let hit = self.macro_hit_at(point, tolerance_dbu);
         let target = hit.as_ref().map(|(target, _)| target.clone());
         let preferred_shape = hit.as_ref().and_then(|(_, shape_id)| *shape_id);
@@ -3837,27 +4489,25 @@ impl LoadedViewer {
         let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        let preferred_is_selected = preferred.is_some_and(|shape_id| {
-            self.db
-                .resolve_shape_id(shape_id)
-                .and_then(|shape| crate::macro_staging::shape_instance_name(&self.db, &shape))
-                .is_some_and(|name| {
-                    staging
-                        .selection
-                        .contains(&MacroTarget::Placed(name.to_owned()))
+        if let Some(canvas) = &mut self.native_canvas {
+            let source = NativeMacroPlacement::new(canvas.session().clone());
+            let candidates = staging
+                .selection
+                .iter()
+                .filter_map(|target| match target {
+                    MacroTarget::Placed(name) => source
+                        .instance(name)
+                        .filter(|entry| entry.status != 0)
+                        .map(|entry| entry.id),
+                    MacroTarget::Staged(_) => None,
                 })
-        });
-        let selected = if preferred_is_selected {
-            preferred
-        } else {
-            staging.selection.iter().find_map(|target| match target {
-                MacroTarget::Placed(name) => staging
-                    .placed_shape(&self.db, name)
-                    .map(|shape| shape.shape_id),
-                MacroTarget::Staged(_) => None,
-            })
-        };
-        self.select_shape(selected);
+                .collect::<Vec<_>>();
+            let selected = preferred
+                .filter(|id| candidates.contains(id))
+                .or_else(|| candidates.first().copied());
+            canvas.select_entity(selected, None);
+            self.selected = None;
+        }
     }
 
     fn begin_macro_canvas_interaction(
@@ -3880,41 +4530,63 @@ impl LoadedViewer {
                 }
             }
             self.sync_primary_macro_selection(preferred_shape);
-            if !self.edit_enabled
-                || self.readonly_while_running
-                || self.pending_reload.is_some()
-                || !can_start_edit_command(
-                    self.draft.is_some(),
-                    self.pending_edit.is_some(),
-                    self.pending_session_action.is_some(),
-                )
-                || self.macro_queue_busy()
-            {
+            if !self.edit_enabled || self.layout_operation_pending() {
                 self.last_edit_result = Some("wait for the current edit to finish".to_string());
                 return Some(CanvasDragMode::Pan);
             }
             let views = self
                 .macro_staging
                 .as_ref()
-                .map(|staging| staging.selected_placement_views(&self.db))
+                .map(|staging| self.macro_placement_views(staging))
                 .unwrap_or_default();
             if views.is_empty() {
                 return Some(CanvasDragMode::Pan);
             }
-            self.macro_interaction = Some(MacroCanvasInteraction::GroupDrag(MacroGroupDrag::new(
-                views,
-            )));
+            let mut drag = MacroGroupDrag::new(views);
+            if let Some(canvas) = &self.native_canvas {
+                drag.bind_native_source(canvas.session().clone());
+            }
+            self.macro_interaction = Some(MacroCanvasInteraction::GroupDrag(drag));
             return Some(CanvasDragMode::MacroMove);
         }
 
-        if !self.manifest_macro_mode {
-            return None;
-        }
         let mode = SelectionMode::for_marquee(shift, command_or_ctrl);
         self.macro_interaction = Some(MacroCanvasInteraction::Marquee(MacroMarquee::new(
             point, mode,
         )));
         Some(CanvasDragMode::MacroMarquee)
+    }
+
+    fn update_macro_group_drag(&mut self, dx: i32, dy: i32) {
+        let core = self
+            .macro_staging
+            .as_ref()
+            .and_then(|staging| staging.core_rect);
+        let snap = self.macro_grid_snap();
+        let Some(MacroCanvasInteraction::GroupDrag(mut drag)) = self.macro_interaction.take()
+        else {
+            return;
+        };
+        if let Some(canvas) = &self.native_canvas {
+            let session = canvas.session();
+            match drag.native_revision(session) {
+                Ok(revision) if drag.needs_native_preview(dx, dy) => {
+                    drag.update_with_snap(dx, dy, core, snap);
+                    if drag.valid() {
+                        if let Err(error) =
+                            self.validate_native_macro_preview(session, revision, drag.preview())
+                        {
+                            drag.reject(error);
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => drag.reject(error.to_string()),
+            }
+        } else {
+            drag.update_with_snap(dx, dy, core, snap);
+        }
+        self.macro_interaction = Some(MacroCanvasInteraction::GroupDrag(drag));
     }
 
     fn update_macro_marquee(&mut self, point: Point32) {
@@ -3923,14 +4595,26 @@ impl LoadedViewer {
         }
     }
 
-    fn commit_macro_marquee(&mut self) {
+    pub(super) fn commit_macro_marquee(&mut self) {
         let Some(MacroCanvasInteraction::Marquee(marquee)) = self.macro_interaction.take() else {
             return;
         };
+
         let Some(staging) = self.macro_staging.as_mut() else {
             return;
         };
-        let hits = staging.targets_intersecting(&self.db, marquee.rect());
+        let hits = if let Some(canvas) = &self.native_canvas {
+            let source = NativeMacroPlacement::new(canvas.session().clone());
+            match MacroStagingState::native_targets_intersecting(&source, marquee.rect()) {
+                Ok(hits) => hits,
+                Err(error) => {
+                    staging.message = Some(error);
+                    return;
+                }
+            }
+        } else {
+            return;
+        };
         apply_selection(&mut staging.selection, hits, marquee.mode);
         self.sync_primary_macro_selection(None);
     }
@@ -3945,52 +4629,67 @@ impl LoadedViewer {
             }
             return;
         }
-        self.apply_macro_moves(drag.planned_moves(), None);
+        if let Some(canvas) = &self.native_canvas {
+            match drag.native_revision(canvas.session()) {
+                Ok(revision) => self.apply_native_macro_moves(drag.planned_moves(), Some(revision)),
+                Err(error) => {
+                    if let Some(staging) = self.macro_staging.as_mut() {
+                        staging.message = Some(error.to_string());
+                    }
+                }
+            }
+        }
     }
 
     fn macro_grid_snap(&self) -> Option<GridSnap> {
-        crate::macro_snap::grid_snap(
-            &self.macro_toolbox_preferences,
-            self.db.site_metadata(),
-            self.macro_staging
-                .as_ref()
-                .and_then(|staging| staging.core_rect),
-            self.db
-                .snapshot()
-                .manifest()
-                .dbu_per_micron
-                .unwrap_or(1)
-                .max(1),
-        )
+        let preferences = &self.macro_toolbox_preferences;
+        if !preferences.snap_enabled {
+            return None;
+        }
+        let dbu_per_micron = self.canvas_dbu_per_micron().unwrap_or(1).max(1);
+        let origin = self
+            .macro_staging
+            .as_ref()
+            .and_then(|staging| staging.core_rect)
+            .map_or((0, 0), |core| (core.lx, core.ly));
+        Some(GridSnap {
+            origin_x: origin.0,
+            origin_y: origin.1,
+            step_x: crate::macro_toolbar::microns_to_dbu(preferences.snap_x_um, dbu_per_micron),
+            step_y: crate::macro_toolbar::microns_to_dbu(preferences.snap_y_um, dbu_per_micron),
+        })
+    }
+
+    fn macro_placement_views(&self, staging: &MacroStagingState) -> Vec<MacroPlacementView> {
+        match &self.native_canvas {
+            Some(canvas) => {
+                staging.native_placement_views(&NativeMacroPlacement::new(canvas.session().clone()))
+            }
+
+            None => Vec::new(),
+        }
     }
 
     pub(super) fn macro_toolbar(&mut self, ui: &mut egui::Ui) {
-        if self.edit_enabled && self.macro_staging.is_some() {
-            self.macro_guidance_banner(ui);
-        }
-        if self.edit_enabled {
-            egui::CollapsingHeader::new("Macro Inventory")
-                .default_open(true)
-                .show(ui, |ui| self.show_macro_browser(ui));
-            self.direct_geometry_editor(ui);
-        }
-        if self.macro_staging.is_some() {
-            egui::CollapsingHeader::new("macro_location.tcl (Live)")
-                .default_open(true)
-                .show(ui, |ui| self.show_macro_tcl_preview(ui));
-        }
-        self.macro_history_controls(ui);
-        self.macro_review_status(ui);
         let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        let views = staging.selected_placement_views(&self.db);
-        let feedback = staging
-            .message
-            .clone()
-            .or_else(|| self.last_edit_result.clone());
-        let feedback_warning = feedback.as_deref().is_some_and(macro_feedback_is_warning)
-            || staging.queue.failure.is_some();
+        let views = self.macro_placement_views(staging);
+        // During a drag, describe the live candidate, not an earlier rejection.
+        let (feedback, feedback_warning) = match &self.macro_interaction {
+            Some(MacroCanvasInteraction::GroupDrag(drag)) => (
+                Some(drag.error().unwrap_or("Placement preview").to_owned()),
+                !drag.valid(),
+            ),
+            _ => {
+                let feedback = staging
+                    .message
+                    .clone()
+                    .or_else(|| self.last_edit_result.clone());
+                let warning = feedback.as_deref().is_some_and(macro_feedback_is_warning);
+                (feedback, warning)
+            }
+        };
         let state = crate::macro_toolbar::MacroToolbarState {
             unplaced_count: staging.unplaced_staged_count(),
             selected_count: views.len(),
@@ -4005,15 +4704,8 @@ impl LoadedViewer {
             die_target_available: staging.die_rect.is_some()
                 && staging.die_rect == staging.core_rect,
             core_available: staging.core_rect.is_some(),
-            dbu_per_micron: self
-                .db
-                .snapshot()
-                .manifest()
-                .dbu_per_micron
-                .unwrap_or(1)
-                .max(1),
-            queue_busy: staging.queue.is_busy(),
-            queue_status: staging.queue.status(),
+            dbu_per_micron: self.canvas_dbu_per_micron().unwrap_or(1).max(1),
+            operation_pending: self.layout_operation_pending(),
             feedback,
             feedback_warning,
         };
@@ -4036,9 +4728,6 @@ impl LoadedViewer {
     }
 
     fn run_macro_op(&mut self, op: &MacroOp) {
-        if !self.macro_edit_idle() {
-            return;
-        }
         let bounds = self
             .macro_staging
             .as_ref()
@@ -4048,14 +4737,18 @@ impl LoadedViewer {
             })
             .unwrap_or_default();
         let snap = self.macro_grid_snap();
-        let Some(staging) = self.macro_staging.as_mut() else {
+        let Some(staging) = self.macro_staging.as_ref() else {
             return;
         };
-        if staging.queue.is_busy() {
+        if self.layout_operation_pending() {
             return;
         }
-        let views = staging.selected_placement_views(&self.db);
+        let views = self.macro_placement_views(staging);
         let plan = plan_macro_op_with_snap(op, &views, bounds, snap);
+        let staging = self
+            .macro_staging
+            .as_mut()
+            .expect("macro staging exists for the plan");
         let skipped_summary = plan
             .skipped
             .iter()
@@ -4070,12 +4763,12 @@ impl LoadedViewer {
             });
             return;
         }
-        let message = if skipped_summary.is_empty() {
-            Some(format!("queued {}", op.label()))
-        } else {
-            Some(format!("queued {}; {skipped_summary}", op.label()))
-        };
-        self.apply_macro_moves(plan.moves, message);
+        self.apply_native_macro_moves(plan.moves, None);
+        if !skipped_summary.is_empty() {
+            if let Some(staging) = &mut self.macro_staging {
+                staging.message.get_or_insert(skipped_summary);
+            }
+        }
     }
 
     fn paint_macro_staging(&self, painter: &egui::Painter, world: Rect32, canvas: egui::Rect) {
@@ -4085,7 +4778,10 @@ impl LoadedViewer {
         let staged_fill = egui::Color32::from_rgba_unmultiplied(96, 140, 210, 70);
         let staged_selected_fill = egui::Color32::from_rgba_unmultiplied(96, 160, 230, 120);
         if let Some(blob) = &staging.stdcell_blob {
-            let stdcell_visible = self.object_visibility.instances.any_standard_visible();
+            let stdcell_visible = self
+                .object_visibility
+                .instances
+                .is_visible(crate::instance_visibility::InstanceClass::StdCell);
             let screen = world_to_screen_rect(blob.rect, world, canvas, self.zoom, self.pan);
             if stdcell_visible && screen.is_positive() && screen.intersects(canvas) {
                 crate::macro_staging::paint_stdcell_blob(painter, blob, screen);
@@ -4098,28 +4794,14 @@ impl LoadedViewer {
         {
             return;
         }
-        for (name, rect, target) in staging
-            .staged
-            .iter()
-            .map(|entry| {
-                (
-                    &entry.name,
-                    entry.rect,
-                    MacroTarget::Staged(entry.name.clone()),
-                )
-            })
-            .chain(
-                staging
-                    .placed_edits
-                    .iter()
-                    .map(|(name, edit)| (name, edit.rect, MacroTarget::Placed(name.clone()))),
-            )
-        {
-            let screen = world_to_screen_rect(rect, world, canvas, self.zoom, self.pan);
+        for staged in &staging.staged {
+            let screen = world_to_screen_rect(staged.rect, world, canvas, self.zoom, self.pan);
             if !screen.is_positive() || !screen.intersects(canvas) {
                 continue;
             }
-            let selected = staging.selection.contains(&target);
+            let selected = staging
+                .selection
+                .contains(&MacroTarget::Staged(staged.name.clone()));
             painter.rect_filled(
                 screen,
                 0.0,
@@ -4146,7 +4828,7 @@ impl LoadedViewer {
                 painter.text(
                     screen.left_top() + egui::vec2(4.0, 2.0),
                     egui::Align2::LEFT_TOP,
-                    name.as_str(),
+                    staged.name.as_str(),
                     egui::FontId::proportional(11.0),
                     ecos_text_secondary(),
                 );
@@ -4156,10 +4838,16 @@ impl LoadedViewer {
             let MacroTarget::Placed(name) = target else {
                 continue;
             };
-            let Some(bbox) = staging.placed_rect(&self.db, name) else {
-                continue;
+            let bounds = match &self.native_canvas {
+                Some(native) => NativeMacroPlacement::new(native.session().clone())
+                    .instance(name)
+                    .filter(|entry| entry.status != 0)
+                    .map(|entry| placement_rect(&entry.bounds)),
+
+                None => None,
             };
-            let screen = world_to_screen_rect(bbox, world, canvas, self.zoom, self.pan);
+            let Some(bounds) = bounds else { continue };
+            let screen = world_to_screen_rect(bounds, world, canvas, self.zoom, self.pan);
             painter.rect_stroke(
                 screen.expand(2.0),
                 0.0,
@@ -4187,9 +4875,7 @@ impl LoadedViewer {
                 );
             }
             Some(MacroCanvasInteraction::GroupDrag(drag)) => {
-                self.paint_alignment_guides(drag, painter, world, canvas);
-                let invalid =
-                    !drag.valid() || self.macro_moves_validation_error(drag.preview()).is_some();
+                let invalid = !drag.valid();
                 let stroke = egui::Stroke::new(
                     2.0,
                     if invalid {
@@ -4208,105 +4894,410 @@ impl LoadedViewer {
         }
     }
 
-    pub(super) fn poll_edit_result(&mut self) {
-        if self.pending_edit.is_none() && self.macro_queue_busy() {
-            self.pump_macro_queue();
-            self.complete_macro_history();
-        }
-        if self.pending_reload.is_some() {
-            // An earlier edit result is still reloading its snapshot; wait for
-            // it instead of re-reading the same result file every frame.
+    pub(super) fn layout_operation_pending(&self) -> bool {
+        self.studio_updating
+            || self.studio_reloading
+            || self.pending_session_action.is_some()
+            || self.pending_native_save.is_some()
+            || self.pending_reload.is_some()
+    }
+
+    fn can_sync_workspace(&self) -> bool {
+        self.native_canvas.is_some()
+            && !self.route_edit.workspace
+            && self.native_save_snapshot.is_none()
+            && self.edit_command_dir.is_some()
+            && self.edit_result_dir.is_some()
+    }
+
+    pub(super) fn request_session_action(&mut self, action: SessionActionKind, close_after: bool) {
+        if action == SessionActionKind::Sync && !self.can_sync_workspace() {
+            self.last_edit_result = Some("Workspace sync is unavailable for this layout".into());
             return;
         }
-        let Some(pending) = &self.pending_edit else {
+        if action != SessionActionKind::Sync && !self.session_dirty {
+            self.last_edit_result = Some("there are no uncommitted layout edits".to_string());
             return;
-        };
-        let result = if self.edit_transport.pending.is_some() {
-            let Some(reply) = self.edit_transport.edit_result.take() else {
-                return;
-            };
-            self.edit_transport.pending = None;
-            Some(reply)
-        } else {
-            let Some(path) = pending.result_path.as_deref() else {
-                return;
-            };
-            if !path.exists() {
-                return;
-            }
-            fs::read_to_string(path)
-                .ok()
-                .and_then(|text| serde_json::from_str::<GeometryEditResult>(&text).ok())
-        };
-        let result = match result {
-            Some(result) => result,
-            None => {
-                let message = "failed to read edit result".to_string();
-                self.last_edit_result = Some(message.clone());
-                self.pending_edit = None;
-                self.abort_macro_queue(message);
-                return;
-            }
-        };
-
-        if let Some(active) = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.queue.active.as_ref())
-        {
-            if active.command_id != result.command_id {
-                let message = format!(
-                    "macro edit result command {} does not match active command {}",
-                    result.command_id, active.command_id
-                );
-                self.last_edit_result = Some(message.clone());
-                self.pending_edit = None;
-                self.abort_macro_queue(message);
+        }
+        if matches!(action, SessionActionKind::Save) {
+            if let Some(blocker) = macro_save_blocker(self.macro_staging.as_ref()) {
+                self.last_edit_result = Some(blocker);
                 return;
             }
         }
-
-        let action = edit_result_action(&result);
-        // Shape id 0 is the placeholder used for staged macro placements;
-        // it never identifies a real snapshot shape.
-        self.select_shape(action.selected_shape_id.filter(|shape_id| *shape_id != 0));
-        if action.reload_snapshot {
-            let completion = ReloadCompletion::EditResult {
-                result: result.clone(),
-                message: action.message,
-            };
-            match self.reload_snapshot_at(result.geometry_manifest_path.as_deref(), completion) {
-                Ok(()) => return,
-                Err(err) => {
-                    let message = format!("failed to reload geometry: {err}");
-                    self.last_edit_result = Some(message.clone());
-                    self.pending_edit = None;
-                    self.abort_macro_queue(message);
+        if self.layout_operation_pending() {
+            self.last_edit_result = Some("wait for the current edit to finish".to_string());
+            return;
+        }
+        let mut native_save_revision = None;
+        let native_placements = if action == SessionActionKind::Sync {
+            None
+        } else if let Some(canvas) = &self.native_canvas {
+            let session = canvas.session().clone();
+            if action == SessionActionKind::Discard {
+                if let Err(error) = self.discard_native_edits(session.revision(), close_after) {
+                    self.last_edit_result = Some(error);
+                }
+                return;
+            }
+            if self.route_edit.workspace {
+                if let Some(dir) = self.edit_command_dir.clone() {
+                    self.start_native_save(session, dir, close_after);
+                }
+                return;
+            }
+            if let Some(output) = self.native_save_snapshot.clone() {
+                if canvas.source().is_native_save_target(&output) {
+                    self.start_native_save(session, output, close_after);
+                } else {
+                    self.last_edit_result = Some(
+                        "Choose an ECCDB output different from the LEF, DEF, or three-domain input"
+                            .into(),
+                    );
+                }
+                return;
+            }
+            native_save_revision = Some(session.revision());
+            match session.placement_macros() {
+                Ok(instances) => Some(
+                    instances
+                        .into_iter()
+                        .map(|instance| NativeSavedPlacement {
+                            name: instance.name,
+                            orient: instance.orientation,
+                            status: match instance.status {
+                                0 => "unplaced",
+                                1 => "placed",
+                                _ => "fixed",
+                            },
+                            x_dbu: instance.bounds.ll_x,
+                            y_dbu: instance.bounds.ll_y,
+                        })
+                        .collect(),
+                ),
+                Err(error) => {
+                    self.last_edit_result = Some(error.to_string());
                     return;
                 }
             }
-        }
-        self.finish_macro_edit_result(&result);
+        } else {
+            None
+        };
+        let command = SessionActionCommand {
+            native_routes: None,
+            command_id: self.allocate_command_id(),
+            action,
+            native_dbu_per_micron: native_placements
+                .as_ref()
+                .and_then(|_| self.canvas_dbu_per_micron()),
+            native_placements,
+            workspace_sync_id: self
+                .workspace_sync_id
+                .filter(|_| action == SessionActionKind::Save),
+        };
+        self.submit_session_action(command, native_save_revision, close_after);
+    }
 
-        if matches!(
-            result.status,
-            GeometryEditStatus::Accepted | GeometryEditStatus::AdjustedAccepted
-        ) {
-            self.session_dirty = true;
+    fn submit_session_action(
+        &mut self,
+        command: SessionActionCommand,
+        native_save_revision: Option<u64>,
+        close_after: bool,
+    ) {
+        let action = command.action;
+        let Some(command_dir) = self.edit_command_dir.clone() else {
+            self.last_edit_result = Some("edit command directory is missing".to_string());
+            return;
+        };
+        let Some(result_dir) = self.edit_result_dir.clone() else {
+            self.last_edit_result = Some("edit result directory is missing".to_string());
+            return;
+        };
+
+        let command_path = command_dir.join(format!(
+            "control-{}-{}.json",
+            action.label(),
+            command.command_id
+        ));
+        let result_path = result_dir.join(format!(
+            "control-result-{}-{}.json",
+            action.label(),
+            command.command_id
+        ));
+        let progress_path = result_dir.join(format!(
+            "control-progress-{}-{}.json",
+            action.label(),
+            command.command_id
+        ));
+
+        match write_session_action_command(&command_path, &command) {
+            Ok(()) => {
+                self.pending_session_action = Some(PendingSessionAction {
+                    action,
+                    command_id: command.command_id,
+                    native_save_revision,
+                    queued_at: Instant::now(),
+                    progress_path,
+                    result_path,
+                });
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    action,
+                    command.command_id,
+                    SessionActionProgressPhase::Queued,
+                    0,
+                    format!(
+                        "Waiting for ECOS Studio to accept the {} request",
+                        action.label()
+                    ),
+                ));
+                self.close_after_session_action = close_after;
+                self.last_edit_result = Some(format!("{} pending", action.label()));
+            }
+            Err(err) => {
+                let message = format!("failed to request {}: {err}", action.label());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    action,
+                    command.command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message.clone(),
+                ));
+                self.last_edit_result = Some(message);
+            }
+        }
+    }
+
+    pub(super) fn poll_session_action_progress(&mut self) {
+        let Some(pending) = self.pending_session_action.as_ref() else {
+            return;
+        };
+        let expected_action = pending.action;
+        let expected_command_id = pending.command_id;
+        let poll = read_session_action_progress(
+            expected_action,
+            expected_command_id,
+            &pending.progress_path,
+            pending.queued_at.elapsed(),
+        );
+        match poll {
+            SessionActionProgressPoll::Waiting => {}
+            SessionActionProgressPoll::Updated(progress) => {
+                self.session_action_progress = Some(progress);
+            }
+            SessionActionProgressPoll::TimedOut => {
+                let message = format!(
+                    "Timed out waiting for ECOS Studio to accept the {} request. Keep ECOS Studio running and reopen layout editing before retrying. If ECOS Studio is closed, close this window without saving.",
+                    expected_action.label()
+                );
+                self.last_edit_result = Some(message.clone());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message,
+                ));
+                self.pending_session_action = None;
+                self.close_after_session_action = false;
+            }
+        }
+    }
+
+    /// Returns true when a successful Save or Discard was requested by the
+    /// close confirmation and the native window may now exit.
+    pub(super) fn poll_session_action_result(&mut self) -> bool {
+        if self.pending_native_save.is_some() {
+            return self.poll_native_save();
+        }
+        if self.pending_reload.is_some() {
+            // A reload started by an earlier result is still in flight.
+            return false;
+        }
+        let Some(pending) = &self.pending_session_action else {
+            return false;
+        };
+        if !pending.result_path.exists() {
+            return false;
         }
 
-        self.complete_macro_history();
-        self.last_edit_result = Some(action.message);
-        self.pending_edit = None;
+        let expected_action = pending.action;
+        let expected_command_id = pending.command_id;
+        let native_save_revision = pending.native_save_revision;
+        let result = match fs::read_to_string(&pending.result_path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<SessionActionResult>(&content).ok())
+        {
+            Some(result)
+                if result.action == expected_action && result.command_id == expected_command_id =>
+            {
+                result
+            }
+            Some(_) => {
+                let message = "received a mismatched session action result".to_string();
+                self.last_edit_result = Some(message.clone());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message,
+                ));
+                self.pending_session_action = None;
+                self.close_after_session_action = false;
+                return false;
+            }
+            None => {
+                let message = "failed to read session action result".to_string();
+                self.last_edit_result = Some(message.clone());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message,
+                ));
+                self.pending_session_action = None;
+                self.close_after_session_action = false;
+                return false;
+            }
+        };
+
+        let close_after = self.close_after_session_action;
+        self.close_after_session_action = false;
+        self.pending_session_action = None;
+        if !result.accepted {
+            let message = session_action_result_message(&result);
+            self.last_edit_result = Some(message.clone());
+            self.session_action_progress = Some(SessionActionProgress::new(
+                expected_action,
+                expected_command_id,
+                SessionActionProgressPhase::Failed,
+                100,
+                message,
+            ));
+            return false;
+        }
+
+        if expected_action == SessionActionKind::Sync {
+            if let Some(sync) = result.workspace_sync.clone() {
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::ReloadingGeometry,
+                    95,
+                    "Opening the published workspace layout",
+                ));
+                self.pending_reload = Some(PendingReload::sync_workspace(
+                    sync,
+                    ReloadCompletion::SessionAction {
+                        result,
+                        expected_action,
+                        expected_command_id,
+                        close_after: false,
+                    },
+                ));
+            } else {
+                let message = "Workspace sync response is missing the published layout";
+                self.last_edit_result = Some(message.into());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message,
+                ));
+            }
+            return false;
+        }
+
+        if let Some(revision) = native_save_revision {
+            let confirmed = self
+                .native_canvas
+                .as_ref()
+                .ok_or_else(|| "native session closed during placement save".to_string())
+                .and_then(|canvas| {
+                    canvas
+                        .session()
+                        .mark_placements_saved(revision)
+                        .map_err(|error| error.to_string())
+                });
+            let message = match confirmed {
+                Ok(()) => {
+                    if self.route_edit.workspace {
+                        if let Some(canvas) = &self.native_canvas {
+                            self.snapshot_signature =
+                                snapshot_file_signature(canvas.source().paths());
+                        }
+                    } else if let Some(path) = &self.macro_staging_path {
+                        // The host publishes the updated staging input before
+                        // acknowledging the save.
+                        self.snapshot_signature
+                            .files
+                            .insert(path.clone(), snapshot_file_stamp(path));
+                    }
+                    self.session_dirty = false;
+                    self.close_confirmation_visible = false;
+                    session_action_result_message(&result)
+                }
+                Err(error) => {
+                    let message = format!("Failed to confirm layout save: {error}");
+                    self.session_action_progress = Some(SessionActionProgress::new(
+                        expected_action,
+                        expected_command_id,
+                        SessionActionProgressPhase::Failed,
+                        100,
+                        message.clone(),
+                    ));
+                    self.last_edit_result = Some(message);
+                    return false;
+                }
+            };
+            self.session_action_progress = Some(SessionActionProgress::new(
+                expected_action,
+                expected_command_id,
+                SessionActionProgressPhase::Completed,
+                100,
+                message.clone(),
+            ));
+            self.last_edit_result = Some(message);
+            return close_after;
+        }
+
+        self.session_action_progress = Some(SessionActionProgress::new(
+            expected_action,
+            expected_command_id,
+            SessionActionProgressPhase::ReloadingGeometry,
+            95,
+            "Reloading published geometry",
+        ));
+        let completion = ReloadCompletion::SessionAction {
+            result: result.clone(),
+            expected_action,
+            expected_command_id,
+            close_after,
+        };
+        match self.reload_snapshot_at(result.geometry_manifest_path.as_deref(), completion) {
+            Ok(()) => false,
+            Err(err) => {
+                let message = format!(
+                    "{} completed but geometry reload failed: {err}",
+                    result.action.label()
+                );
+                self.last_edit_result = Some(message.clone());
+                self.session_action_progress = Some(SessionActionProgress::new(
+                    expected_action,
+                    expected_command_id,
+                    SessionActionProgressPhase::Failed,
+                    100,
+                    message,
+                ));
+                false
+            }
+        }
     }
 
     pub(super) fn show_shortcuts_overlay(&mut self, ctx: &egui::Context) {
-        self.coordinate_dialog(ctx);
         if !self.shortcuts_overlay_visible {
-            return;
-        }
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            self.shortcuts_overlay_visible = false;
             return;
         }
         let mut open = true;
@@ -4316,114 +5307,110 @@ impl LoadedViewer {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height((ctx.screen_rect().height() * 0.75).min(620.0))
-                    .show(ui, |ui| {
-                        let mut section = |label, rows: &[(&str, &str)]| {
-                            ui.label(egui::RichText::new(label).strong().small());
-                            egui::Grid::new(label)
-                                .min_col_width(130.0)
-                                .spacing(egui::vec2(12.0, 4.0))
-                                .show(ui, |ui| {
-                                    for &(keys, description) in rows {
-                                        egui::Frame::NONE
-                                            .fill(ecos_canvas())
-                                            .stroke(egui::Stroke::new(1.0, ecos_border()))
-                                            .corner_radius(4)
-                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(keys)
-                                                        .monospace()
-                                                        .small()
-                                                        .color(ecos_accent()),
-                                                );
-                                            });
-                                        ui.label(description);
-                                        ui.end_row();
-                                    }
-                                });
-                            ui.add_space(8.0);
-                        };
-                        section(
-                            "Navigation",
-                            &[
-                                ("Alt+PageUp / PageDown", "Previous / next workspace step"),
-                                ("F / 0 / Home", "Fit layout"),
-                                ("+ / −", "Zoom in / out"),
-                                ("Arrows", "Pan"),
-                                ("G", "Go to Coordinate"),
-                                ("C", "Copy cursor coordinate"),
-                                ("B", "Bookmarks (2D)"),
-                                ("[ / ]", "View history back / forward (2D)"),
-                                ("Alt+← / Alt+→", "View history back / forward (2D)"),
-                                ("Alt+[ / Alt+]", "Toggle Explorer / Layers & Objects"),
-                                ("Z", "Focus selected object"),
-                                ("Q", "Switch 2D / 3D"),
-                                ("Wheel", "Zoom / dolly"),
-                                ("Shift+Drag", "Box zoom (2D) / fine orbit (3D)"),
-                                ("Ctrl+Drag", "Move at 4× speed"),
-                                ("Middle / Right Drag", "Pan viewport"),
-                                ("Left Drag (3D)", "Orbit / turntable"),
-                                ("1 / T · 2 / I · 3", "Top / isometric / front (3D)"),
-                                ("Shift+G", "Toggle floor grid (3D)"),
-                            ],
-                        );
-                        section(
-                            "Inspection",
-                            &[
-                                ("R / K", "Ruler measure"),
-                                (
-                                    "V / Shift+V",
-                                    "Next / previous DRC, antenna or timing violation",
-                                ),
-                                ("Ctrl+F or /", "Search"),
-                                ("F3 / Shift+F3", "Next / previous query match"),
-                                (
-                                    "N / Shift+N",
-                                    "Next / previous DRC, antenna or heatmap item",
-                                ),
-                                ("Space", "Toggle previous heatmap"),
-                                ("H", "Hide active heatmap"),
-                                ("Shift+[ / Shift+]", "Decrease / increase heatmap opacity"),
-                                ("Ctrl+Shift+S", "Export viewport as PNG"),
-                                ("M", "Toggle layout navigator (Shift+M in wire editing)"),
-                                ("? / F1", "Toggle keyboard shortcuts"),
-                                (
-                                    "Esc",
-                                    "Close window, cancel measurement, or clear selection",
-                                ),
-                            ],
-                        );
-                        section(
-                            "Macro editing",
-                            &[
-                                ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo macro placement"),
-                                ("Ctrl+Y", "Redo macro placement"),
-                                (
-                                    "Shift / Ctrl + Click",
-                                    "Add or remove a macro from selection",
-                                ),
-                                ("Ctrl+Arrows", "Nudge selected macros"),
-                                ("Ctrl+[ / Ctrl+]", "Rotate selected macros"),
-                                ("Ctrl+Shift+Arrows", "Align selected macro edges"),
-                                ("Ctrl+Shift+C / M", "Align horizontal / vertical centers"),
-                                ("Drag Empty Area", "Marquee select macros"),
-                                ("Drag Selected Macro", "Move the selected macro group"),
-                            ],
+                ui.set_min_width(420.0);
+                ui.add_space(2.0);
+
+                let render_shortcut_row = |ui: &mut egui::Ui, key: &str, desc: &str| {
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(22.0);
+                        egui::Frame::NONE
+                            .fill(egui::Color32::from_rgb(38, 40, 48))
+                            .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+                            .corner_radius(4)
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(key)
+                                        .monospace()
+                                        .size(11.0)
+                                        .strong()
+                                        .color(ecos_accent()),
+                                );
+                            });
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(desc)
+                                .size(12.0)
+                                .color(ecos_text_primary()),
                         );
                     });
+                };
+
+                ui.label(
+                    egui::RichText::new("2D / 3D NAVIGATION")
+                        .small()
+                        .strong()
+                        .color(ecos_text_secondary()),
+                );
+                render_shortcut_row(ui, "Q", "Toggle 2D / 3D Layer Stack View");
+                render_shortcut_row(ui, "F  or  Home", "Fit entire design to viewport");
+                render_shortcut_row(ui, "Z", "Zoom / focus to selected object");
+                render_shortcut_row(ui, "+  /  -", "Zoom in / Zoom out (Dolly in 3D)");
+                render_shortcut_row(ui, "Scroll Wheel", "Distance-proportional Zoom / Dolly");
+                render_shortcut_row(ui, "Shift + Drag", "Fine speed control (0.25×)");
+                render_shortcut_row(ui, "Ctrl + Drag", "Fast speed boost (4.0×)");
+                render_shortcut_row(ui, "Middle / Right Drag", "Pan viewport (2D & 3D)");
+                render_shortcut_row(ui, "Left Drag (3D)", "Orbit / Turntable rotate in 3D");
+                render_shortcut_row(ui, "Arrow Keys", "Pan 10% (2D) / Shift Pivot (3D)");
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("3D VIEW PRESETS")
+                        .small()
+                        .strong()
+                        .color(ecos_text_secondary()),
+                );
+                render_shortcut_row(ui, "1  or  T", "Top View (+Z look-down)");
+                render_shortcut_row(ui, "2  or  I", "Isometric View");
+                render_shortcut_row(ui, "3", "Front View (stack cross-section)");
+                render_shortcut_row(ui, "G", "Toggle Ground Grid floor plane");
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("TOOLS & INSPECTION")
+                        .small()
+                        .strong()
+                        .color(ecos_text_secondary()),
+                );
+                render_shortcut_row(ui, "K  or  R", "Toggle Ruler / Measurement tool");
+                render_shortcut_row(ui, "Esc", "Clear ruler, selection, or close popup");
+                render_shortcut_row(ui, "Ctrl + F  or  /", "Focus search query");
+                render_shortcut_row(ui, "?  or  F1", "Toggle Keyboard Shortcuts overlay");
+                if self.macro_staging.is_some() {
+                    render_shortcut_row(
+                        ui,
+                        "Shift/Ctrl/Cmd + Click",
+                        "Add or remove a macro from the selection",
+                    );
+                    render_shortcut_row(ui, "Drag Empty Area", "Select macros with a marquee");
+                    render_shortcut_row(ui, "Drag Selected Macro", "Move the selected macro group");
+                }
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("HEATMAP & MAP ANALYSIS")
+                        .small()
+                        .strong()
+                        .color(ecos_text_secondary()),
+                );
+                render_shortcut_row(
+                    ui,
+                    "Space",
+                    "A/B Map Quick-Toggle (switch with previous map)",
+                );
+                render_shortcut_row(ui, "N  /  Shift + N", "Focus Next / Prev Peak hotspot");
+                render_shortcut_row(ui, "H", "Toggle active heatmap visibility");
+                render_shortcut_row(ui, "[  /  ]", "Decrease / Increase heatmap opacity");
+                render_shortcut_row(ui, "Drag on Legend", "Slide threshold cutoff in minimap");
+                ui.add_space(4.0);
             });
-        self.shortcuts_overlay_visible = open;
+        if !open {
+            self.shortcuts_overlay_visible = false;
+        }
     }
 
     pub(super) fn poll_external_snapshot_refresh(&mut self) {
-        if (self.edit_domain.is_wire() && self.has_unsaved_edits())
-            || self.pending_edit.is_some()
-            || self.pending_session_action.is_some()
-            || self.pending_reload.is_some()
-            || self.draft.is_some()
-        {
+        if self.layout_operation_pending() {
             return;
         }
 
@@ -4433,8 +5420,26 @@ impl LoadedViewer {
         }
         self.next_snapshot_refresh_check = now + SNAPSHOT_REFRESH_CHECK_INTERVAL;
 
-        let current_signature = snapshot_signature_for_db(&self.db);
+        let current_signature =
+            snapshot_file_signature(self.snapshot_signature.files.keys().cloned());
         if !snapshot_file_signature_changed(&self.snapshot_signature, &current_signature) {
+            return;
+        }
+
+        let report_manifest = self
+            .native_canvas
+            .as_ref()
+            .and_then(|scene| scene.source().binary_authority_path())
+            .map(|authority| authority.with_file_name(chipgeom_reader::DISPLAY_MANIFEST));
+        if report_manifest.as_ref().is_some_and(|report| {
+            current_signature.files.iter().all(|(path, stamp)| {
+                path == report || self.snapshot_signature.files.get(path) == Some(stamp)
+            })
+        }) {
+            if !self.session_dirty {
+                self.snapshot_signature = current_signature;
+                self.reload_analysis_reports();
+            }
             return;
         }
 
@@ -4450,7 +5455,7 @@ impl LoadedViewer {
     }
 
     pub(super) fn reload_snapshot(&mut self, completion: ReloadCompletion) -> Result<(), String> {
-        let manifest_path = self.db.snapshot().manifest().path.clone();
+        let manifest_path = self.source_path.clone();
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -4462,7 +5467,7 @@ impl LoadedViewer {
         let manifest_path = manifest_path
             .filter(|path| !path.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.db.snapshot().manifest().path.clone());
+            .unwrap_or_else(|| self.source_path.clone());
         self.reload_snapshot_from(&manifest_path, completion)
     }
 
@@ -4474,30 +5479,38 @@ impl LoadedViewer {
         if self.pending_reload.is_some() {
             return Err("geometry reload already in progress".to_string());
         }
+        if self.native_canvas.is_some()
+            && (self.session_dirty
+                || self.pending_session_action.is_some()
+                || self.pending_native_save.is_some())
+        {
+            return Err(
+                "save or discard the current placement changes before reloading".to_string(),
+            );
+        }
         self.pending_reload = Some(PendingReload::start(
             manifest_path.to_path_buf(),
+            self.native_canvas
+                .as_ref()
+                .map(|canvas| canvas.source().clone()),
             completion,
+            self.edit_enabled && !self.route_edit.workspace,
+            self.macro_staging_path.clone(),
         ));
         Ok(())
     }
 
     pub(super) fn replace_db(&mut self, prepared: PreparedViewer) {
         let PreparedViewer {
-            special_paths,
-            db,
+            native_macro_staging,
+            native_canvas,
+            source_path,
             stats,
             grid_bounds,
             step_view: _,
-            step_catalog,
             snapshot_signature,
             layer_catalog,
         } = prepared;
-        let schema_changed = self.db.snapshot().schema_version() != db.snapshot().schema_version();
-        if schema_changed {
-            self.reset_snapshot_ids(&db);
-            self.edit_transport.pending = None;
-            self.edit_transport.edit_result = None;
-        }
         let visibility: BTreeMap<LayerId, bool> = self
             .layers
             .iter()
@@ -4509,90 +5522,48 @@ impl LoadedViewer {
         let guides = Arc::new(OnceLock::new());
         self.drawing_category_counts = Arc::clone(&counts);
         self.unrouted_net_guides = Arc::clone(&guides);
-        let index_db = Arc::clone(&db);
-        thread::spawn(move || index_db.prewarm_render_indexes());
-        self.special_paths = special_paths;
-        self.wire_scene_revision = u64::MAX;
-        if let Some(staging) = &mut self.macro_staging {
-            let paths = Arc::make_mut(&mut self.special_paths);
-            // CLI Save can update macro parameters while keeping the source snapshot.
-            // Retire an overlay when the reloaded geometry has actually moved.
-            staging.placed_edits.retain(|name, edit| {
-                let Some(shape) = crate::macro_staging::instance_shape(&db, name) else {
-                    return false;
-                };
-                if self
-                    .db
-                    .resolve_shape_id(edit.shape_id)
-                    .is_none_or(|old| old.bbox != shape.bbox)
-                {
-                    return false;
-                }
-                edit.shape_id = shape.shape_id;
-                paths.suppress_placed(&db, shape.shape_id);
-                true
-            });
-        }
+
         start_drawing_category_data(
-            Arc::clone(&db),
-            Arc::clone(&self.special_paths),
             Arc::clone(&counts),
             Arc::clone(&guides),
+            native_canvas
+                .as_ref()
+                .map(|canvas| Arc::clone(canvas.session())),
         );
         self.layers = layer_ui_states_from_summaries(layer_catalog, &visibility, self.color_theme);
-        self.layer_panel.sync_solo(&self.layers);
-        self.gpu_3d_worker.reset();
-        let manifest_changed = self.db.snapshot().manifest().path != db.snapshot().manifest().path;
-        if schema_changed || manifest_changed {
-            self.pending_focus = None;
-            self.focus_animation = None;
-            self.navigation.cancel_pending_focus();
-        }
-        if manifest_changed {
-            self.selected_map_item = None;
-            self.previous_map_item = None;
-            self.selected_map_bbox = None;
-            self.map_item_error = None;
-            self.reset_report_selections_for_manifest();
-        }
-        self.clock_drivers = db_clock_drivers(&db);
-        self.step_catalog = step_catalog;
-        self.navigation.switch_design(&db);
-        self.db = db;
+
         self.snapshot_epoch += 1;
-        self.net_selection.clear();
-        let graph_open =
-            !self.switching_analysis && self.clock_tree.as_ref().is_some_and(|tree| tree.is_open());
-        self.clock_tree = crate::clock_tree::ClockTreePanel::new(Arc::clone(&self.db));
-        if let Some(tree) = self.clock_tree.as_mut().filter(|_| graph_open) {
-            tree.open_graph();
-        }
-        self.refresh_display_data();
-        if self.clock_tree.is_none() && self.analysis_tab == AnalysisTab::ClockTree {
-            self.analysis_tab = self.default_analysis_tab();
-            self.analysis_tab_user_selected = false;
-        }
-        self.gpu_tile_worker =
-            GpuTileWorker::new(Arc::clone(&self.db), Arc::clone(&self.special_paths));
-        if let Some(staging) = self.macro_staging.as_mut() {
-            staging.placed_shape_ids.get_mut().clear();
-            staging.reconcile(&self.db);
+        self.source_path = source_path;
+        self.native_canvas = native_canvas;
+        self.view_tiles_latch.reset();
+        self.reload_snapshot_analysis();
+
+        if self.native_canvas.is_some() {
+            if let Some(mut staging) = native_macro_staging {
+                if let Some(previous) = self.macro_staging.take() {
+                    staging.selection = previous.selection;
+                    if let Some(canvas) = &self.native_canvas {
+                        staging
+                            .reconcile_native(&NativeMacroPlacement::new(canvas.session().clone()));
+                    }
+                }
+                self.macro_staging = Some(staging);
+            } else if let (Some(staging), Some(canvas)) =
+                (self.macro_staging.as_mut(), self.native_canvas.as_ref())
+            {
+                staging.reconcile_native(&NativeMacroPlacement::new(canvas.session().clone()));
+            }
         }
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-        self.render_cache.clear();
-        self.view_tile_cache.clear();
+
         self.clock_tree_overlay.clear();
         if self.query_input_mode == QueryInputMode::Search {
             self.run_search_now(false);
         } else {
             self.cancel_search();
         }
-        // Template and flat table offsets are local to the old mapping.
-        self.selected_primitive = None;
-        let db = &self.db;
-        self.selected = retain_existing_shape_id(self.selected, |shape_id| {
-            db.resolve_shape_id(shape_id).is_some()
-        });
+
+        self.selected = None;
         self.rebuild_layer_stack();
         self.view3d_fitted = false;
         self.snapshot_signature = snapshot_signature;
@@ -4605,16 +5576,15 @@ impl LoadedViewer {
     fn run_search_now(&mut self, focus_results: bool) {
         self.schedule_search();
         self.focus_search_results = focus_results && self.search_worker.is_pending();
-        self.search_worker.start_now(&self.db);
+
+        self.search_worker
+            .start_now(self.native_canvas.as_ref().map(NativeCanvasScene::session));
     }
 
     fn schedule_search(&mut self) {
         self.clear_search_results();
-        self.search_worker.schedule(
-            self.search_text.trim().to_owned(),
-            self.search_mode,
-            self.match_browser.pattern,
-        );
+        self.search_worker
+            .schedule(self.search_text.trim().to_owned(), self.search_mode);
     }
 
     fn cancel_search(&mut self) {
@@ -4623,7 +5593,6 @@ impl LoadedViewer {
     }
 
     fn clear_search_results(&mut self) {
-        self.match_browser.clear();
         self.search_highlighted.clear();
         self.search_truncated = false;
         self.last_query_status = None;
@@ -4635,11 +5604,12 @@ impl LoadedViewer {
         if self.query_input_mode != QueryInputMode::Search {
             return;
         }
-        self.search_worker.poll_start(&self.db);
+
+        self.search_worker
+            .poll_start(self.native_canvas.as_ref().map(NativeCanvasScene::session));
         match self.search_worker.try_take() {
             Ok(Some(result)) => {
                 self.search_highlighted = result.shape_ids;
-                self.match_browser.items = result.matches;
                 self.rebuild_highlights();
                 self.search_truncated = result.truncated;
                 self.last_query_status = result.error;
@@ -4660,25 +5630,43 @@ impl LoadedViewer {
     }
 
     pub(super) fn rebuild_highlights(&mut self) {
-        // Callback resources can outlive an open design.
-        static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.net_selection.generation =
-            NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.net_selection.instances = None;
         self.highlighted = self
             .search_highlighted
-            .iter()
-            .chain(self.clock_tree_overlay.shape_ids())
-            .chain(&self.net_selection.highlighted)
+            .union(self.clock_tree_overlay.shape_ids())
             .copied()
             .collect();
     }
 
     fn focus_search_highlights(&mut self) {
-        if !self.search_highlighted.is_empty() {
-            self.pending_focus = focus_target_for_shape_ids(&self.search_highlighted, |id| {
-                self.db.resolve_shape_id(id).map(|shape| shape.bbox)
+        if self.search_highlighted.is_empty() {
+            return;
+        }
+        self.pending_focus = if let Some(canvas) = &self.native_canvas {
+            canvas
+                .bounds_for_native_entities(&self.search_highlighted)
+                .map(|bbox| PendingFocus {
+                    bbox,
+                    select_shape_id: None,
+                    transition: FocusTransition::Immediate,
+                })
+        } else {
+            focus_target_for_shape_ids(&self.search_highlighted, |id| self.entity_bounds(id))
+        };
+    }
+
+    pub(super) fn entity_bounds(&self, id: ShapeId) -> Option<Rect32> {
+        if let Some(canvas) = &self.native_canvas {
+            let detail = canvas.session().entity_detail(id);
+            return detail.found.then_some(Rect32 {
+                lx: detail.ll_x,
+                ly: detail.ll_y,
+                hx: detail.ur_x,
+                hy: detail.ur_y,
             });
+        }
+
+        {
+            None
         }
     }
 
@@ -4686,119 +5674,76 @@ impl LoadedViewer {
         if self.highlighted.is_empty() {
             return;
         }
-        self.pending_focus = focus_target_for_shape_ids(&self.highlighted, |shape_id| {
-            self.db.resolve_shape_id(shape_id).map(|shape| shape.bbox)
-        });
+        self.pending_focus =
+            focus_target_for_shape_ids(&self.highlighted, |shape_id| self.entity_bounds(shape_id));
     }
 
     fn select_shape_id_from_input(&mut self) {
-        let action = shape_id_lookup_action(&self.shape_id_text, |shape_id| {
-            self.db
-                .resolve_shape_id(shape_id)
-                .filter(|shape| {
-                    render_shape::renderable(&self.db, shape) && self.shape_is_visible(*shape)
-                })
-                .map(|shape| shape.bbox)
-        });
-        self.pending_focus = action.pending_focus;
-        self.last_query_status = Some(action.message);
+        let category_mask = self.visible_category_mask();
+        if let Some(canvas) = self.native_canvas.as_mut() {
+            let layers: Vec<_> = render_query_layer_ids(&self.layers, self.object_visibility)
+                .into_iter()
+                .map(u64::from)
+                .collect();
+            let mut detail = None;
+            let action = shape_id_lookup_action(&self.shape_id_text, |id| {
+                let visible = canvas.visible_entity_detail(id, &layers, &category_mask)?;
+                let bbox = Rect32 {
+                    lx: visible.ll_x,
+                    ly: visible.ll_y,
+                    hx: visible.ur_x,
+                    hy: visible.ur_y,
+                };
+                detail = Some(visible);
+                Some(bbox)
+            });
+            self.pending_focus = action.pending_focus.map(|mut focus| {
+                canvas.select_entity(focus.select_shape_id.take(), detail);
+                self.selected = None;
+                self.sidebar_info_panel = Some(SidebarInfoPanel::Selection);
+                focus
+            });
+            self.last_query_status = Some(action.message);
+        }
     }
 
     fn drawing_category_shape_count(&self, category: DrawingCategory) -> usize {
         self.drawing_category_counts
             .get()
-            .and_then(|counts| counts.objects.get(&category))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn visible_shape_count(&self) -> Option<usize> {
-        let counts = self.drawing_category_counts.get()?;
-        let count_layer = |layer| {
-            counts
-                .shapes
-                .get(&layer)
-                .into_iter()
-                .flatten()
-                .filter(|(category, _)| {
-                    category.is_none_or(|c| self.object_visibility.is_category_visible(c))
+            .map(|counts| counts.get(&category).copied().unwrap_or_default())
+            .unwrap_or_else(|| {
+                self.native_canvas.as_ref().map_or(0, |canvas| {
+                    usize::try_from(canvas.category_counts()[category as usize]).unwrap_or_default()
                 })
-                .map(|(_, count)| count)
-                .sum::<usize>()
-        };
-        Some(
-            count_layer(None)
-                + self
-                    .layers
-                    .iter()
-                    .filter(|l| l.visible)
-                    .map(|l| count_layer(Some(l.layer_id)))
-                    .sum::<usize>(),
-        )
-    }
-
-    fn queue_selected_pin_label(&mut self, world: Rect32, canvas: egui::Rect) {
-        if let Some(candidate) = self.selected_pin_label(world, canvas) {
-            self.label_collector.insert(candidate);
-        }
-    }
-
-    pub(super) fn selected_pin_label(
-        &self,
-        world: Rect32,
-        canvas: egui::Rect,
-    ) -> Option<ShapeLabelCandidate> {
-        let shape_id = self.selected?;
-        let shape = self.selected_geometry()?;
-        if !self.shape_is_visible(shape) || !self.shape_is_drawn_at_current_zoom(shape) {
-            return None;
-        }
-        let owner = &shape.owner_ref;
-        let owner_type = shape.owner_type;
-        if !matches!(
-            owner_type,
-            OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape
-        ) {
-            return None;
-        }
-        shape_label_candidate(
-            shape.geometry,
-            Some(owner),
-            self.db.primitive_name(&shape),
-            true,
-            self.highlighted.contains(&shape_id),
-            world,
-            canvas,
-            self.zoom,
-            self.pan,
-        )
-    }
-
-    fn shape_is_visible(&self, shape: impl RenderShape) -> bool {
-        let owner = shape.owner(&self.db);
-        let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-        let layer_visible = if shape.uses_layer(owner_type) {
-            self.layers
-                .iter()
-                .find(|layer| layer.layer_id == shape.layer())
-                .is_some_and(|layer| layer.visible)
-        } else {
-            true
-        };
-        let owner_visible = owner
-            .and_then(|owner| {
-                drawing_category_for_owner_with_context(
-                    &self.db,
-                    owner,
-                    Some(&self.clock_drivers),
-                    &self.special_paths,
-                )
             })
-            .is_none_or(|category| self.object_visibility.is_category_visible(category));
-        layer_visible && owner_visible
     }
 
-    fn hidden_drc_layer_names(&self) -> std::collections::HashSet<String> {
+    fn visible_object_shape_count(&self) -> usize {
+        DrawingCategory::ALL
+            .into_iter()
+            .filter(|category| self.object_visibility.is_category_visible(*category))
+            .map(|category| self.drawing_category_shape_count(category))
+            .sum()
+    }
+
+    fn drawing_data_total_count(&self) -> usize {
+        let Some(canvas) = &self.native_canvas else {
+            return self.stats.shape_count;
+        };
+        canvas.projection_count()
+            + self
+                .unrouted_net_guides
+                .get()
+                .map_or(0, |data| data.total_lines)
+    }
+
+    fn has_via_physical_layer(&self) -> bool {
+        self.layers
+            .iter()
+            .any(|layer| layer.name.trim().to_ascii_uppercase().starts_with("VIA"))
+    }
+
+    fn hidden_finding_layers(&self) -> Vec<String> {
         self.layers
             .iter()
             .filter(|layer| !layer.visible)
@@ -4806,116 +5751,33 @@ impl LoadedViewer {
             .collect()
     }
 
-    #[cfg(test)]
-    fn visible_drc_violation_count(&self, viewport: Option<Rect32>) -> usize {
-        let Some(overlay) = &self.drc_overlay else {
-            return 0;
-        };
-        let hidden_layers = self.hidden_drc_layer_names();
-        let visible_types: std::collections::HashSet<&str> = overlay
-            .type_states
-            .iter()
-            .filter(|s| s.visible)
-            .map(|s| s.name.as_str())
-            .collect();
-
-        let is_visible = |v: &DrcViolation| {
-            !hidden_layers.contains(v.layer.as_str()) && visible_types.contains(v.drc_type.as_str())
-        };
-
-        if let Some(vp) = viewport {
-            let vp_aabb = rstar::AABB::from_corners([vp.lx, vp.ly], [vp.hx, vp.hy]);
-            overlay
-                .rtree
-                .locate_in_envelope_intersecting(vp_aabb)
-                .filter(|node| is_visible(&overlay.violations[node.index]))
-                .count()
-        } else {
-            overlay.violations.iter().filter(|v| is_visible(v)).count()
+    fn canvas_grid_metadata(&self) -> &[GridMetadata] {
+        if let Some(canvas) = &self.native_canvas {
+            return canvas.grid_metadata();
         }
+
+        &[]
     }
 
-    // drc_violation_is_visible and antenna_violation_is_visible were removed for performance reasons.
-
-    fn shape_is_drawn_at_current_zoom(&self, shape: impl RenderShape) -> bool {
-        let owner = shape.owner(&self.db);
-        let owner_type = owner.and_then(|o| OwnerType::from_raw(o.owner_type));
-        if owner_type.is_some_and(|owner_type| {
-            matches!(owner_type, OwnerType::TrackGrid | OwnerType::GCellGrid)
-                && self.has_parameterized_grid_metadata(owner_type)
-        }) {
-            return false;
-        }
-        self.zoom > 1.25
-            || owner.is_some_and(|owner| self.special_paths.contains_detail(owner))
-            || owner_type
-                .map(|owner_type| !is_context_owner_type(owner_type as u8))
-                .unwrap_or(true)
-    }
-
-    fn has_parameterized_grid_metadata(&self, owner_type: OwnerType) -> bool {
-        self.db
-            .grid_metadata()
-            .iter()
-            .any(|grid| grid_owner_type(grid) == Some(owner_type))
-    }
-
-    fn apply_object_visibility(&mut self) {
-        if self.selected_primitive.is_some() {
-            if !self
-                .selected_geometry()
-                .is_some_and(|p| self.primitive_is_visible(&p))
-            {
-                self.select_shape(None);
-            }
-            return;
-        }
-        self.selected = retain_existing_shape_id(self.selected, |shape_id| {
-            self.db
-                .shape_parts(shape_id)
-                .any(|shape| self.shape_is_visible(shape))
-        });
-    }
-
-    fn pick_editable_instance_bbox_at(
-        &self,
-        point: Point32,
-        tolerance_dbu: i32,
-    ) -> Option<ShapeId> {
-        if let Some(id) = self
-            .macro_staging
-            .as_ref()
-            .and_then(|staging| staging.edited_shape_at(point, tolerance_dbu))
-            .filter(|id| {
-                self.db
-                    .resolve_shape_id(*id)
-                    .is_some_and(|shape| self.shape_is_visible(shape))
+    fn visible_drc_violations(&self, viewport: Rect32) -> impl Iterator<Item = &DrcViolation> {
+        self.drc_overlay.iter().flat_map(move |overlay| {
+            let hidden_layers: std::collections::HashSet<_> = self
+                .layers
+                .iter()
+                .filter(|layer| !layer.visible)
+                .map(|layer| layer.name.to_ascii_lowercase())
+                .collect();
+            let visible_types: std::collections::HashSet<_> = overlay
+                .type_states
+                .iter()
+                .filter(|state| state.visible)
+                .map(|state| state.name.as_str())
+                .collect();
+            overlay.intersecting(viewport).filter(move |violation| {
+                !hidden_layers.contains(&violation.layer)
+                    && visible_types.contains(violation.drc_type.as_str())
             })
-        {
-            return Some(id);
-        }
-        let point_bbox = Rect32 {
-            lx: point.x.saturating_sub(tolerance_dbu),
-            ly: point.y.saturating_sub(tolerance_dbu),
-            hx: point.x.saturating_add(tolerance_dbu),
-            hy: point.y.saturating_add(tolerance_dbu),
-        };
-        pick_top_editable_instance_bbox(
-            self.db
-                .query_layer_primitives(
-                    LAYOUT_GEOMETRY_LAYER,
-                    point_bbox,
-                    PrimitiveDetailMode::FullDetail,
-                )
-                .into_iter()
-                .filter(|shape| {
-                    !self.special_paths.suppressed_primitive(shape)
-                        && self.shape_is_visible(*shape)
-                        && self.shape_is_drawn_at_current_zoom(*shape)
-                }),
-            point,
-            tolerance_dbu,
-        )
+        })
     }
 
     fn pick_drc_violation_at(
@@ -4925,40 +5787,14 @@ impl LoadedViewer {
         canvas: egui::Rect,
         viewport: Rect32,
     ) -> Option<usize> {
-        let overlay = self.drc_overlay.as_ref()?;
-
-        let hidden_drc_layer_names = self.hidden_drc_layer_names();
-
-        let visible_drc_types: std::collections::HashSet<&str> = overlay
-            .type_states
-            .iter()
-            .filter(|s| s.visible)
-            .map(|s| s.name.as_str())
-            .collect();
-
-        let vp_aabb =
-            rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
-
-        let mut best_match: Option<usize> = None;
-        for node in overlay.rtree.locate_in_envelope_intersecting(vp_aabb) {
-            let violation = &overlay.violations[node.index];
-            if !hidden_drc_layer_names.contains(violation.layer.as_str())
-                && visible_drc_types.contains(violation.drc_type.as_str())
-            {
-                let screen =
-                    drc_violation_screen_rect(violation, world, canvas, self.zoom, self.pan);
-                if screen.expand(5.0).contains(pos) {
-                    if let Some(current_best) = best_match {
-                        if violation.id > current_best {
-                            best_match = Some(violation.id);
-                        }
-                    } else {
-                        best_match = Some(violation.id);
-                    }
-                }
-            }
-        }
-        best_match
+        self.visible_drc_violations(viewport)
+            .filter(|violation| {
+                drc_violation_screen_rect(violation, world, canvas, self.zoom, self.pan)
+                    .expand(5.0)
+                    .contains(pos)
+            })
+            .map(|violation| violation.id)
+            .max()
     }
 
     fn pick_antenna_violation_at(
@@ -4976,12 +5812,9 @@ impl LoadedViewer {
             .filter(|state| state.visible)
             .map(|state| state.name.as_str())
             .collect();
-        let viewport_aabb =
-            rstar::AABB::from_corners([viewport.lx, viewport.ly], [viewport.hx, viewport.hy]);
 
         let mut best_match = None;
-        for node in overlay.rtree.locate_in_envelope_intersecting(viewport_aabb) {
-            let violation = &overlay.violations[node.index];
+        for violation in overlay.intersecting(viewport) {
             if !antenna_layer_is_visible(&self.layers, &violation.layer)
                 || !visible_types.contains(violation.antenna_type.as_str())
             {
@@ -4999,17 +5832,15 @@ impl LoadedViewer {
     }
 
     fn drc_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        if self.violations.detail_visible(ui, AnalysisTab::Drc) {
-            return;
-        }
-        let (Some(selected_id), Some(overlay)) = (self.selected_drc, &self.drc_overlay) else {
+        let Some(selected_id) = self.selected_drc else {
             return;
         };
-        let Some(violation) = overlay
-            .violations
-            .iter()
-            .find(|item| item.id == selected_id)
-        else {
+        let Some(violation) = self.drc_overlay.as_ref().and_then(|overlay| {
+            overlay
+                .violations
+                .iter()
+                .find(|item| item.id == selected_id)
+        }) else {
             self.selected_drc = None;
             return;
         };
@@ -5074,18 +5905,15 @@ impl LoadedViewer {
     }
 
     fn antenna_detail_overlay(&mut self, ui: &mut egui::Ui, canvas: egui::Rect) {
-        if self.violations.detail_visible(ui, AnalysisTab::Antenna) {
-            return;
-        }
-        let (Some(selected_id), Some(overlay)) = (self.selected_antenna, &self.antenna_overlay)
-        else {
+        let Some(selected_id) = self.selected_antenna else {
             return;
         };
-        let Some(violation) = overlay
-            .violations
-            .iter()
-            .find(|item| item.id == selected_id)
-        else {
+        let Some(violation) = self.antenna_overlay.as_ref().and_then(|overlay| {
+            overlay
+                .violations
+                .iter()
+                .find(|item| item.id == selected_id)
+        }) else {
             self.selected_antenna = None;
             return;
         };
@@ -5149,23 +5977,3 @@ impl LoadedViewer {
             });
     }
 }
-
-fn wire_tool_cursor_icon(
-    tool: wire_edit::WireTool,
-    dragging: bool,
-    can_mutate: bool,
-) -> egui::CursorIcon {
-    use wire_edit::WireTool;
-    if !can_mutate {
-        return egui::CursorIcon::Default;
-    }
-    match tool {
-        WireTool::Select => egui::CursorIcon::Default,
-        WireTool::Draw | WireTool::Via => egui::CursorIcon::Crosshair,
-        WireTool::Move if dragging => egui::CursorIcon::Grabbing,
-        WireTool::Move => egui::CursorIcon::Move,
-    }
-}
-
-#[cfg(test)]
-mod tests;

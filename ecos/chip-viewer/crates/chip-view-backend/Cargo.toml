@@ -1,0 +1,18 @@
+[package]
+name = "chip-view-backend"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+cxx.workspace = true
+memmap2.workspace = true
+serde_json.workspace = true
+chipgeom-format = { path = "../chipgeom-format" }
+chipgeom-reader = { path = "../chipgeom-reader" }
+
+[build-dependencies]
+cxx-build.workspace = true

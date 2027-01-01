@@ -1,26 +1,12 @@
 //! Staged display of a captured Floorplan batch, not per-object EDA timestamps.
+#[cfg(test)]
+use chip_view_backend::replay_reveal::RevealPattern as Pattern;
+use chip_view_backend::replay_reveal::{plan_replay_reveal, reveal_pattern, ReplayRevealPlan};
 use chipgeom_format::replay::{Frame, Object, Scene};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 struct Entry {
     start: f64,
-}
-
-#[derive(Clone, Copy)]
-enum Pattern {
-    ByType,
-    FillerRows,
-    Reroute,
-}
-
-type RoutedShape<'a> = (&'a str, &'a str, &'a str, &'a [i64; 4]);
-
-fn routed_shape(object: &Object) -> Option<RoutedShape<'_>> {
-    matches!(
-        object.kind.as_str(),
-        "wire" | "via" | "route" | "route_patch"
-    )
-    .then_some((&object.kind, &object.layer, &object.name, &object.bbox))
 }
 
 #[derive(Default)]
@@ -81,108 +67,49 @@ impl Reveal {
         ))
     }
 
+    #[cfg(test)]
     pub fn begin(&mut self, before: &Scene, after: &Scene, frames: &[Frame]) {
-        self.clear();
-        let Some(b) = after.revision else {
-            return;
-        };
-        if before.revision.map_or(b != 0, |a| b != a + 1)
-            || frames[b].state_domain == "native_input"
-        {
-            return;
-        }
-        let pattern = if super::route::is_reroute_pass(&frames[b]) {
-            Pattern::Reroute
-        } else {
-            Pattern::ByType
-        };
-        self.begin_changes(before, after, pattern);
+        assert!(self.prepare(before, after, frames, false, &|| true));
     }
 
+    #[cfg(test)]
     pub fn begin_filler(&mut self, before: &Scene, after: &Scene, frames: &[Frame]) {
-        self.clear();
-        let first = before.revision.map_or(0, |revision| revision + 1);
-        let Some(last) = after.revision else {
-            return;
-        };
-        let Some(batch) = frames.get(first..=last).filter(|batch| !batch.is_empty()) else {
-            return;
-        };
-        if batch.iter().any(|frame| {
-            frame.phase != "filler_row"
-                || frame.subflow != batch[0].subflow
-                || frame.state_domain == "native_input"
-        }) {
-            return;
-        }
-        self.begin_changes(before, after, Pattern::FillerRows);
+        assert!(self.prepare(before, after, frames, true, &|| true));
     }
 
+    #[cfg(test)]
     fn begin_changes(&mut self, before: &Scene, after: &Scene, pattern: Pattern) {
-        // Reroute checkpoints can renumber shapes. Match the remaining captured
-        // shapes by geometry and net after exact ID matches, counting duplicates.
-        let mut replacements = HashMap::<RoutedShape<'_>, [usize; 2]>::new();
-        if matches!(pattern, Pattern::Reroute) {
-            for (side, (scene, other)) in [(before, after), (after, before)].into_iter().enumerate()
-            {
-                for (id, object) in scene.objects.iter() {
-                    if let Some(shape) =
-                        routed_shape(object).filter(|_| other.objects.get(id) != Some(object))
-                    {
-                        replacements.entry(shape).or_default()[side] += 1;
-                    }
-                }
-            }
-        }
-        let mut consume_match = |object, other_side: usize| {
-            if let Some(counts) = routed_shape(object)
-                .and_then(|shape| replacements.get_mut(&shape))
-                .filter(|counts| counts[other_side] > 0)
-            {
-                counts[other_side] -= 1;
-                return true;
-            }
-            false
-        };
-        for (id, old) in before.objects.iter() {
-            if !matches!(
-                old.kind.as_str(),
-                "route_congestion" | "route_violation" | "route_region"
-            ) && after.objects.get(id) != Some(old)
-                && !consume_match(old, 1)
-            {
-                self.ghosts.push(old.clone());
-            }
-        }
-        let mut groups: BTreeMap<(u8, u32, String), Vec<(&String, &Object)>> = BTreeMap::new();
-        for (id, object) in after.objects.iter() {
-            if before.objects.get(id) == Some(object) || consume_match(object, 0) {
-                continue;
-            }
-            let Some(mut key) = group(object) else {
-                continue;
+        self.clear();
+        self.install(plan_replay_reveal(before, after, pattern, &|| true).unwrap());
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        before: &Scene,
+        after: &Scene,
+        frames: &[Frame],
+        filler: bool,
+        current: &dyn Fn() -> bool,
+    ) -> bool {
+        self.clear();
+        if let Some(pattern) = reveal_pattern(before, after, frames, filler) {
+            let Some(plan) = plan_replay_reveal(before, after, pattern, current) else {
+                return false;
             };
-            if matches!(pattern, Pattern::FillerRows)
-                && matches!(object.kind.as_str(), "instance" | "macro")
-            {
-                key = (6, 0, "Filler cells".into());
-            }
-            groups.entry(key).or_default().push((id, object));
+            self.install(plan);
         }
-        for ((_, _, name), mut objects) in groups {
-            objects.sort_by_key(|(id, object)| {
-                let [x, y, ..] = object.bbox;
-                match pattern {
-                    Pattern::ByType | Pattern::Reroute => (x, y, 0, *id),
-                    Pattern::FillerRows => (x.saturating_add(y), y, x, *id),
-                }
-            });
+        current()
+    }
+
+    fn install(&mut self, plan: ReplayRevealPlan<'_>) {
+        self.ghosts = plan.ghosts;
+        for (name, objects) in plan.groups {
             let start = self.duration;
             self.groups.push((start, name));
             let count = objects.len();
-            for (i, (id, _)) in objects.into_iter().enumerate() {
+            for (i, id) in objects.into_iter().enumerate() {
                 self.entries.insert(
-                    id.clone(),
+                    id.into(),
                     Entry {
                         start: start
                             + if count > 1 {
@@ -237,53 +164,6 @@ impl Reveal {
         }
         bounds
     }
-}
-
-pub fn group(object: &Object) -> Option<(u8, u32, String)> {
-    if matches!(
-        object.kind.as_str(),
-        "route_congestion" | "route_violation" | "route_region"
-    ) {
-        return None;
-    }
-    let (rank, name) = match object.kind.as_str() {
-        "die" => (0, "Die boundary".into()),
-        "core" => (1, "Core boundary".into()),
-        "row" => (2, "Placement rows".into()),
-        "track_grid" => (3, "Routing tracks".into()),
-        "pin" => (4, "IO pins".into()),
-        "halo" => (5, "Macro halos".into()),
-        "instance" | "macro" => (6, format!("Cells · {}", object.master)),
-        "pdn" | "wire" | "via" | "route" | "route_patch" | "guide" => (
-            7,
-            if object.kind == "pdn" && object.layer.is_empty() {
-                "PDN · connections".into()
-            } else if object.kind == "pdn" {
-                format!("PDN · {}", object.layer)
-            } else {
-                format!("{} · {}", object.kind, object.layer)
-            },
-        ),
-        _ => (8, format!("{} · {}", object.kind, object.layer)),
-    };
-    let layer = if rank == 7 {
-        numeric_layer(&object.layer)
-    } else {
-        0
-    };
-    Some((rank, layer, name))
-}
-
-fn numeric_layer(layer: &str) -> u32 {
-    let suffix = layer
-        .chars()
-        .rev()
-        .take_while(|character| character.is_ascii_digit())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<String>();
-    suffix.parse().unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

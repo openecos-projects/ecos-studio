@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+chip-model = { path = "../chip-model" }
 bytemuck.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true

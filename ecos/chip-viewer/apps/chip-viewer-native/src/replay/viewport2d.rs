@@ -25,16 +25,6 @@ impl Viewport2d {
         pan[1] += f64::from(delta.y) / f64::from(scale);
     }
 
-    pub(super) fn anchor_zoom(
-        pan: &mut [f64; 2],
-        offset: Vec2,
-        old_zoom: f32,
-        zoom: f32,
-        scale: f32,
-    ) {
-        Self::pan(pan, offset * (1.0 - zoom / old_zoom), scale);
-    }
-
     pub(super) fn project(&self, x: i64, y: i64) -> Pos2 {
         let center = self.screen.center();
         Pos2::new(
@@ -56,8 +46,13 @@ impl Viewport2d {
     }
 
     pub(super) fn bounds(&self) -> [i64; 4] {
-        let [lx, ly] = self.unproject(self.screen.left_bottom());
-        let [hx, hy] = self.unproject(self.screen.right_top());
+        self.padded_bounds(0.0)
+    }
+
+    pub(super) fn padded_bounds(&self, padding: f32) -> [i64; 4] {
+        let screen = self.screen.expand(padding);
+        let [lx, ly] = self.unproject(screen.left_bottom());
+        let [hx, hy] = self.unproject(screen.right_top());
         [
             lx.floor() as i64,
             ly.floor() as i64,
@@ -87,15 +82,4 @@ mod tests {
         assert_eq!(after.pick(p), [1110, 2040]);
         assert_eq!(after.bounds(), [985, 1994, 1185, 2094]);
     }
-}
-
-#[test]
-fn zoom_anchor_keeps_cursor_on_the_same_world_point() {
-    let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800., 500.));
-    let cursor = egui::pos2(170., 410.);
-    let bounds = [-100, 20, 100, 220];
-    let mut pan = [20., 5.];
-    let point = Viewport2d::new(rect, bounds, pan, 2.).pick(cursor);
-    Viewport2d::anchor_zoom(&mut pan, cursor - rect.center(), 1., 256., 512.);
-    assert_eq!(Viewport2d::new(rect, bounds, pan, 512.).pick(cursor), point);
 }

@@ -123,10 +123,12 @@ fn paint_ticks(
             paint_coordinate_rulers(
                 &ctx.layer_painter(egui::LayerId::background()),
                 frame,
-                canvas,
-                world,
-                zoom,
-                pan,
+                CanvasTransform {
+                    canvas,
+                    world,
+                    zoom,
+                    pan,
+                },
                 unit,
                 Some(1000),
             );

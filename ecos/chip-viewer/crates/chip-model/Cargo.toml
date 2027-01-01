@@ -1,0 +1,9 @@
+[package]
+name = "chip-model"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+serde.workspace = true

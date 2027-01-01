@@ -1,12 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use chip_view_db::{ChipViewDb, ResolvedPrimitive};
-use chipgeom_format::{OwnerType, Rect32, ShapeId};
+use chip_model::{EndpointPinGeometry, LinePayload, Point32, Rect32, ShapeGeometry, ShapeId};
+use chip_view_backend::{
+    timing_route::TimingRouteNode, BackendSession, QueryRect, TimingEndpoint, TimingEndpointRequest,
+};
+
 use eframe::egui;
 
 use crate::timing::{TimingAnalysis, TimingAnalysisType, TimingPath, TimingStage};
-use crate::timing_route::Shape as TimingRouteShape;
 
 use super::{
     contextual_map_focus_bbox, ecos_border, ecos_text_primary, ecos_text_secondary, ecos_warning,
@@ -14,14 +17,8 @@ use super::{
     LoadedViewer, PendingFocus,
 };
 
-#[path = "timing_detail.rs"]
-mod timing_detail;
-#[path = "timing_labels.rs"]
-mod timing_labels;
-
 const MAX_ROUTED_TIMING_SHAPES: usize = 20_000;
 const MAX_ROUTED_TIMING_SHAPES_PER_NET: usize = 4_096;
-const TIMING_ANCHOR_TOLERANCE_DBU: i32 = 2;
 const MAX_START_END_PREVIEW_CHARS: usize = 64;
 const TIMELINE_GRAPH_HEIGHT: f32 = 132.0;
 const TIMELINE_Y_AXIS_WIDTH: f32 = 58.0;
@@ -41,11 +38,6 @@ const HIGHLIGHTED_ROUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(183, 148,
 const HIGHLIGHTED_CONNECTION_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 176, 72);
 const LAUNCH_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
 const CAPTURE_CLOCK_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 114, 182);
-const TIMING_NET_OWNER_TYPES: [OwnerType; 3] = [
-    OwnerType::NetWireSegment,
-    OwnerType::SpecialWireSegment,
-    OwnerType::Via,
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TimingViewFilter {
@@ -92,26 +84,8 @@ impl TimingOverlayMode {
 #[derive(Clone, Debug, Default)]
 struct TimingStageGeometry {
     anchor_bbox: Option<Rect32>,
-    pin_shapes: Vec<TimingRouteShape>,
     wire_shape_ids: Vec<ShapeId>,
     wire_bbox: Option<Rect32>,
-}
-
-impl TimingStageGeometry {
-    fn new(anchor_bbox: Option<Rect32>, pins: Vec<ResolvedPrimitive>) -> Self {
-        let pin_shapes = pins
-            .into_iter()
-            .map(|mut pin| {
-                pin.bbox = expanded_timing_anchor(pin.bbox);
-                TimingRouteShape::from(pin)
-            })
-            .collect();
-        Self {
-            anchor_bbox,
-            pin_shapes,
-            ..Self::default()
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -146,52 +120,67 @@ struct TimingPathGeometry {
     untrimmed_net_count: usize,
     net_count: usize,
     truncated_routed_shapes: bool,
+    native_shapes: BTreeMap<ShapeId, Vec<(Rect32, ShapeGeometry)>>,
 }
 
-fn timing_route_parts<'a>(
-    db: &'a ChipViewDb,
-    ids: &'a [ShapeId],
-) -> impl Iterator<Item = ResolvedPrimitive> + 'a {
-    ids.iter().flat_map(|&id| db.shape_parts(id))
+#[derive(Clone, Copy, Debug)]
+struct TimingRouteShape {
+    shape_id: ShapeId,
+    layer_id: u64,
+    bbox: Rect32,
+    is_via: bool,
+    via_id: Option<u64>,
 }
+
+struct TimingSource {
+    session: Arc<BackendSession>,
+    report_source: PathBuf,
+    feature_source: Option<PathBuf>,
+    authority: Option<PathBuf>,
+}
+
+const TIMING_PATHS_PER_PAGE: usize = 50;
 
 pub(super) struct TimingPanelState {
+    source: TimingSource,
     analysis: TimingAnalysis,
     corner: String,
-    query: String,
-    group: Option<String>,
     filter: TimingViewFilter,
     violations_only: bool,
+    path_page: usize,
     selected_path: Option<usize>,
     selected_stage: Option<usize>,
     overlay_mode: TimingOverlayMode,
     geometry: Option<TimingPathGeometry>,
-    cached_groups_corner: Option<String>,
-    cached_corner_groups: Vec<String>,
-    sampled_tns: f64,
-    cached_visible_key: Option<(String, String, Option<String>, TimingViewFilter, bool)>,
-    cached_visible_paths: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum TimingSource {
-    Discover,
-    Directory,
 }
 
 impl TimingPanelState {
-    pub(super) fn load(feature_dir: &Path, db: &ChipViewDb) -> Self {
-        Self::load_with_source(feature_dir, db, TimingSource::Discover)
-    }
-
-    fn load_with_source(feature_dir: &Path, db: &ChipViewDb, source: TimingSource) -> Self {
-        let analysis = match source {
-            TimingSource::Discover => load_discovered_timing(feature_dir, db),
-            TimingSource::Directory => TimingAnalysis::load(feature_dir),
+    fn load(feature_dir: &Path, source: TimingSource) -> Self {
+        let display_source = source
+            .feature_source
+            .as_deref()
+            .unwrap_or(&source.report_source);
+        let authority = source.authority.as_deref();
+        let native =
+            crate::geometry_maps::assets_with_authority(display_source, authority).map(|assets| {
+                assets
+                    .into_iter()
+                    .filter(|(_, asset)| asset.metadata["kind"] == "timing")
+                    .map(|(path, _)| path)
+                    .collect::<Vec<_>>()
+            });
+        let analysis = match native {
+            Ok(files) if !files.is_empty() => TimingAnalysis::load_files(feature_dir, files),
+            Ok(_) => TimingAnalysis::load(feature_dir),
+            Err(error) => {
+                let mut fallback = TimingAnalysis::load(feature_dir);
+                if fallback.paths.is_empty() {
+                    fallback.load_errors.push(error.to_string());
+                    fallback.load_error = Some(error.to_string());
+                }
+                fallback
+            }
         };
-        if !analysis.paths.is_empty() {
-            db.prewarm_timing_endpoints();
-        }
         let corner = analysis
             .paths
             .first()
@@ -199,41 +188,35 @@ impl TimingPanelState {
             .or_else(|| analysis.corners.first().map(|corner| corner.name.clone()))
             .unwrap_or_default();
         let mut state = Self {
+            source,
             analysis,
             corner,
-            query: String::new(),
-            group: None,
             filter: TimingViewFilter::All,
             violations_only: false,
+            path_page: 0,
             selected_path: None,
             selected_stage: None,
             overlay_mode: TimingOverlayMode::Both,
             geometry: None,
-            cached_groups_corner: None,
-            cached_corner_groups: Vec::new(),
-            sampled_tns: 0.0,
-            cached_visible_key: None,
-            cached_visible_paths: Vec::new(),
         };
-        state.ensure_selection(db);
+        state.ensure_selection();
         state
-    }
-
-    pub(super) fn analysis(&self) -> &TimingAnalysis {
-        &self.analysis
     }
 
     pub(super) fn has_paths(&self) -> bool {
         !self.analysis.paths.is_empty()
     }
 
+    pub(super) fn has_selected_path(&self) -> bool {
+        self.selected_path.is_some()
+    }
+
     pub(super) fn selected_bbox(&self) -> Option<Rect32> {
         self.geometry.as_ref().and_then(|geometry| geometry.bbox)
     }
 
-    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, db: &ChipViewDb) -> Option<Rect32> {
-        ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
-        ui.spacing_mut().button_padding.x = 3.0;
+    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) -> Option<Rect32> {
+        ui.add_space(6.0);
         section_heading(ui, "STA TIMING PATHS");
 
         if self.analysis.corners.is_empty() {
@@ -270,8 +253,7 @@ impl TimingPanelState {
                 } else {
                     next_corner.as_str()
                 })
-                .width(ui.available_width())
-                .truncate()
+                .width((ui.available_width() - 8.0).max(120.0))
                 .show_ui(ui, |ui| {
                     for corner in &self.analysis.corners {
                         let status = if corner.violation_count > 0 {
@@ -292,8 +274,7 @@ impl TimingPanelState {
         });
 
         let mut next_filter = self.filter;
-        let mut next_violations_only = self.violations_only;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             for filter in [
                 TimingViewFilter::All,
                 TimingViewFilter::Setup,
@@ -306,114 +287,55 @@ impl TimingPanelState {
                     next_filter = filter;
                 }
             }
-            ui.checkbox(&mut next_violations_only, "Violations only");
         });
-        let mut changed = super::filter_input(ui, &mut self.query, "Filter start, end, or group");
-        if next_corner != self.corner {
-            self.group = None;
-        }
-        if self.cached_groups_corner.as_deref() != Some(next_corner.as_str()) {
-            self.cached_corner_groups = self
-                .analysis
-                .paths
-                .iter()
-                .filter(|p| p.corner == next_corner)
-                .map(|p| p.path_group.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            // The export may be limited. Count each endpoint once per check type.
-            let mut worst = std::collections::BTreeMap::new();
-            for path in self
-                .analysis
-                .paths
-                .iter()
-                .filter(|p| p.corner == next_corner && p.is_violation())
-            {
-                let slack = worst
-                    .entry((path.analysis_type.label(), &path.end_point))
-                    .or_insert(0.0_f64);
-                *slack = slack.min(path.slack_ns);
-            }
-            self.sampled_tns = worst.values().sum();
-            self.cached_groups_corner = Some(next_corner.clone());
-        }
-        if self.cached_corner_groups.len() > 1 {
-            egui::ComboBox::from_id_salt("path-group")
-                .width(ui.available_width())
-                .truncate()
-                .selected_text(self.group.as_deref().unwrap_or("All path groups"))
-                .show_ui(ui, |ui| {
-                    changed |= ui
-                        .selectable_value(&mut self.group, None, "All path groups")
-                        .changed();
-                    for group in &self.cached_corner_groups {
-                        changed |= ui
-                            .selectable_value(&mut self.group, Some(group.clone()), group)
-                            .changed();
-                    }
-                });
-        }
-        if let Some(summary) = self.analysis.corners.iter().find(|c| c.name == next_corner) {
+
+        let mut next_violations_only = self.violations_only;
+        let corner_summary = self
+            .analysis
+            .corners
+            .iter()
+            .find(|corner| corner.name == next_corner);
+        if let Some(summary) = corner_summary {
             ui.horizontal_wrapped(|ui| {
-                for (label, ns) in [("WNS", summary.worst_slack_ns), ("TNS*", self.sampled_tns)] {
-                    let color = if ns < 0.0 {
-                        super::theme_fonts::palette([255, 133, 146], [163, 31, 55])
-                    } else {
-                        super::success_color(ui)
-                    };
-                    timing_badge(ui, &format!("{label} {ns:+.4} ns"), color);
-                }
-            }).response.on_hover_text(format!(
-                "{} setup · {} hold · {} violations\n*TNS uses the worst negative slack per endpoint and check type in the exported paths only.",
-                summary.setup_count, summary.hold_count, summary.violation_count));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} setup · {} hold · {} viol · worst {:+.4} ns",
+                        summary.setup_count,
+                        summary.hold_count,
+                        summary.violation_count,
+                        summary.worst_slack_ns
+                    ))
+                    .small()
+                    .color(ecos_text_secondary()),
+                );
+            });
+            if summary.violation_count > 0 {
+                ui.checkbox(&mut next_violations_only, "Violations only");
+            } else {
+                next_violations_only = false;
+            }
         }
-        let selection_changed = changed
-            || next_corner != self.corner
+
+        let selection_changed = next_corner != self.corner
             || next_filter != self.filter
             || next_violations_only != self.violations_only;
         if selection_changed {
             self.corner = next_corner;
             self.filter = next_filter;
             self.violations_only = next_violations_only;
-            self.cached_visible_key = None;
-            self.ensure_selection(db);
+            self.ensure_selection();
         }
 
         let mut requested_path = None;
-        let cache_key = (
-            self.corner.clone(),
-            self.query.clone(),
-            self.group.clone(),
-            self.filter,
-            self.violations_only,
-        );
-        if self.cached_visible_key.as_ref() != Some(&cache_key) {
-            self.cached_visible_paths = self.visible_path_indices();
-            self.cached_visible_key = Some(cache_key);
+        let visible_paths = self.visible_path_indices();
+        let page_count = visible_paths.len().div_ceil(TIMING_PATHS_PER_PAGE);
+        if selection_changed {
+            self.path_page = self
+                .selected_path
+                .and_then(|selected| visible_paths.iter().position(|&index| index == selected))
+                .map_or(0, |position| position / TIMING_PATHS_PER_PAGE);
         }
-        if let Some(error) = &self.analysis.load_error {
-            ui.add(egui::Label::new(egui::RichText::new(error).color(ecos_warning())).truncate())
-                .on_hover_text(error);
-        }
-        ui.horizontal(|ui| {
-            ui.small(format!("{} paths", self.cached_visible_paths.len()));
-            let visible_paths = &self.cached_visible_paths;
-            if let Some(step) = super::viewer::Step::buttons(ui, !visible_paths.is_empty()) {
-                let cursor = visible_paths
-                    .iter()
-                    .position(|i| Some(*i) == self.selected_path);
-                requested_path = step
-                    .index(cursor, visible_paths.len())
-                    .map(|i| visible_paths[i]);
-            }
-        });
-        let mut split = self
-            .selected_path
-            .map(|_| super::split_panes(ui, "timing_split", 0.45, [90.0, 230.0]));
-        let list = split.as_mut().map_or(ui, |(list, _)| list);
-        if self.cached_visible_paths.is_empty() {
-            let ui = list;
+        if visible_paths.is_empty() {
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new("No timing paths for this corner/filter")
@@ -421,14 +343,36 @@ impl TimingPanelState {
                     .color(ecos_text_secondary()),
             );
         } else {
-            let ui = list;
-            let row_height = 76.0;
-            let count = self.cached_visible_paths.len();
+            if page_count > 1 {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(self.path_page > 0, egui::Button::new("Previous"))
+                        .clicked()
+                    {
+                        self.path_page -= 1;
+                    }
+                    ui.label(format!("{} / {page_count}", self.path_page + 1));
+                    if ui
+                        .add_enabled(self.path_page + 1 < page_count, egui::Button::new("Next"))
+                        .clicked()
+                    {
+                        self.path_page += 1;
+                    }
+                });
+            }
             egui::ScrollArea::vertical()
-                .id_salt("chip_viewer_timing_path_scroll")
+                .id_salt((
+                    "chip_viewer_timing_path_scroll",
+                    &self.corner,
+                    self.path_page,
+                ))
                 .auto_shrink([false, false])
-                .show_rows(ui, row_height, count, |ui, range| {
-                    for &path_index in &self.cached_visible_paths[range] {
+                .show(ui, |ui| {
+                    for path_index in visible_paths
+                        .into_iter()
+                        .skip(self.path_page * TIMING_PATHS_PER_PAGE)
+                        .take(TIMING_PATHS_PER_PAGE)
+                    {
                         if timing_path_card(
                             ui,
                             &self.analysis.paths[path_index],
@@ -441,21 +385,370 @@ impl TimingPanelState {
                 });
         }
 
-        let focus = if let Some(path_index) = requested_path {
-            self.select_path(path_index, db)
-        } else if selection_changed {
-            self.selected_bbox()
-        } else {
-            None
-        };
-        split
-            .and_then(|(_, mut detail)| self.timeline(&mut detail))
-            .or(focus)
+        if let Some(error) = &self.analysis.load_error {
+            ui.add_space(6.0);
+            ui.colored_label(ecos_warning(), error);
+        }
+
+        if let Some(path_index) = requested_path {
+            return self.select_path(path_index);
+        }
+        if selection_changed {
+            return self.selected_bbox();
+        }
+        None
+    }
+
+    pub(super) fn timeline(&mut self, ui: &mut egui::Ui) -> Option<Rect32> {
+        let path_index = self.selected_path?;
+        let path = self.analysis.paths.get(path_index)?.clone();
+        let geometry = self.geometry.as_ref()?;
+        let path_color = timing_path_color(path.analysis_type);
+        let mut overlay_mode = self.overlay_mode;
+        let mut selected_stage = self.selected_stage;
+        let mut fit_requested = false;
+        let mut stage_focus = None;
+
+        let max_delay_stage = path
+            .stages
+            .iter()
+            .enumerate()
+            .filter_map(|(index, stage)| stage.delay_ns.map(|delay| (index, delay.abs())))
+            .max_by(|left, right| left.1.total_cmp(&right.1));
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            section_heading(ui, "TIMING PATH");
+            ui.label(
+                egui::RichText::new(path.analysis_type.label().to_ascii_uppercase())
+                    .small()
+                    .strong()
+                    .color(path_color),
+            );
+            timing_slack_status(ui, &path, 6);
+            ui.label(
+                egui::RichText::new(format!("{} stages", path.stages.len()))
+                    .small()
+                    .color(ecos_text_secondary()),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(self.selected_bbox().is_some(), egui::Button::new("Fit"))
+                    .clicked()
+                {
+                    fit_requested = true;
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} · {} → {}",
+                    path.path_group,
+                    abbreviate_timing_name(&path.start_point, 42),
+                    abbreviate_timing_name(&path.end_point, 42)
+                ))
+                .small()
+                .color(ecos_text_secondary()),
+            )
+            .on_hover_text(format!(
+                "Start: {}\nEnd: {}",
+                path.start_point, path.end_point
+            ));
+            if let Some((stage_index, delay_ns)) = max_delay_stage {
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "max delay #{} {}",
+                        stage_index + 1,
+                        format_timing_delay(Some(delay_ns))
+                    ))
+                    .small()
+                    .strong()
+                    .color(MAX_DELAY_COLOR),
+                );
+            }
+            if let Some(geometry) = &self.geometry {
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} routed shapes · {} nets",
+                        geometry.wire_shape_ids.len(),
+                        geometry.net_count
+                    ))
+                    .small()
+                    .color(ecos_text_secondary()),
+                );
+                if geometry.truncated_routed_shapes {
+                    ui.colored_label(
+                        ecos_warning(),
+                        format!("limited to {MAX_ROUTED_TIMING_SHAPES} shapes"),
+                    );
+                }
+                if geometry.missing_anchor_count > 0 {
+                    ui.colored_label(
+                        ecos_warning(),
+                        format!("{} stages without geometry", geometry.missing_anchor_count),
+                    );
+                }
+                if geometry.untrimmed_net_count > 0 {
+                    ui.colored_label(
+                        ecos_warning(),
+                        format!(
+                            "{} net routes could not be trimmed",
+                            geometry.untrimmed_net_count
+                        ),
+                    );
+                }
+                let clock_untrimmed = geometry
+                    .launch_clock_path
+                    .untrimmed_net_count
+                    .saturating_add(geometry.capture_clock_path.untrimmed_net_count);
+                if clock_untrimmed > 0 {
+                    ui.colored_label(
+                        ecos_warning(),
+                        format!("{clock_untrimmed} clock routes could not be trimmed"),
+                    );
+                }
+            }
+        });
+        let launch_clock_path_missing = !path.launch_clock_virtual
+            && path
+                .launch_clock_path
+                .as_ref()
+                .is_none_or(|path| path.is_empty());
+        let capture_clock_path_missing = !path.capture_clock_virtual
+            && path
+                .capture_clock_path
+                .as_ref()
+                .is_none_or(|path| path.is_empty());
+        if launch_clock_path_missing || capture_clock_path_missing {
+            ui.label(
+                egui::RichText::new(
+                    "Clock route metadata is absent; rerun STA with this ECC build to export clock paths.",
+                )
+                .small()
+                .color(ecos_warning()),
+            );
+        }
+        if let Some(geometry) = &self.geometry {
+            timing_clock_labels(
+                ui,
+                &geometry.launch_clock,
+                LAUNCH_CLOCK_COLOR,
+                "Launch clock",
+            );
+            timing_clock_labels(
+                ui,
+                &geometry.capture_clock,
+                CAPTURE_CLOCK_COLOR,
+                "Capture clock",
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new("Overlay")
+                    .small()
+                    .color(ecos_text_secondary()),
+            );
+            for mode in [
+                TimingOverlayMode::Routed,
+                TimingOverlayMode::Simplified,
+                TimingOverlayMode::Both,
+            ] {
+                if ui
+                    .selectable_label(
+                        overlay_mode == mode,
+                        egui::RichText::new(mode.label()).color(match mode {
+                            TimingOverlayMode::Routed => path_color,
+                            TimingOverlayMode::Simplified => SIMPLIFIED_TIMING_COLOR,
+                            TimingOverlayMode::Both => ecos_text_primary(),
+                        }),
+                    )
+                    .clicked()
+                {
+                    overlay_mode = mode;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            timing_color_legend(ui, path_color, "Routed");
+            timing_color_legend(ui, SIMPLIFIED_TIMING_COLOR, "Simplified");
+            timing_color_legend(ui, START_PIN_COLOR, "Start");
+            timing_color_legend(ui, END_PIN_COLOR, "End");
+            timing_color_legend(ui, STAGE_PIN_COLOR, "Stage");
+            timing_color_legend(ui, MAX_DELAY_COLOR, "Max delay");
+            timing_color_legend(ui, NEGATIVE_DELAY_COLOR, "Negative delay");
+            timing_color_legend(ui, HIGHLIGHTED_ROUTE_COLOR, "Selected route");
+            timing_color_legend(ui, HIGHLIGHTED_CONNECTION_COLOR, "Selected link");
+            timing_color_legend(ui, LAUNCH_CLOCK_COLOR, "Launch clock route");
+            timing_color_legend(ui, CAPTURE_CLOCK_COLOR, "Capture clock route");
+        });
+
+        let stage_count = path.stages.len();
+        if stage_count > 0 {
+            let delays = path
+                .stages
+                .iter()
+                .map(|stage| stage.delay_ns)
+                .collect::<Vec<_>>();
+            let scale = TimelineDelayScale::new(&delays);
+            let graph_height = ui
+                .available_height()
+                .clamp(96.0, TIMELINE_GRAPH_HEIGHT)
+                .max(96.0);
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (axis_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(TIMELINE_Y_AXIS_WIDTH, graph_height),
+                    egui::Sense::hover(),
+                );
+                let axis_plot_top = axis_rect.top() + TIMELINE_VERTICAL_PADDING + 4.0;
+                let axis_plot_bottom =
+                    axis_rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
+                paint_timeline_axis(
+                    ui.painter_at(axis_rect),
+                    axis_rect,
+                    &scale,
+                    axis_plot_top,
+                    axis_plot_bottom,
+                );
+
+                egui::ScrollArea::horizontal()
+                    .id_salt("chip_viewer_timing_delay_timeline")
+                    .auto_shrink([false, false])
+                    .max_height(graph_height)
+                    .show(ui, |ui| {
+                        let minimum_width = ui.available_width().max(640.0);
+                        let content_width = (stage_count.saturating_sub(1) as f32
+                            * TIMELINE_STAGE_SPACING
+                            + TIMELINE_HORIZONTAL_PADDING * 2.0)
+                            .max(minimum_width);
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(content_width, graph_height),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(24, 26, 30));
+
+                        let plot_top = rect.top() + TIMELINE_VERTICAL_PADDING + 4.0;
+                        let plot_bottom =
+                            rect.bottom() - TIMELINE_AXIS_LABEL_HEIGHT - TIMELINE_VERTICAL_PADDING;
+                        paint_timeline_grid(&painter, rect, &scale, plot_top, plot_bottom);
+                        let node_pos = |stage_index: usize| {
+                            egui::pos2(
+                                rect.left()
+                                    + TIMELINE_HORIZONTAL_PADDING
+                                    + stage_index as f32 * TIMELINE_STAGE_SPACING,
+                                scale.y(delays[stage_index], plot_top, plot_bottom),
+                            )
+                        };
+
+                        let zero_y = scale.y(Some(0.0), plot_top, plot_bottom);
+                        for (stage_index, stage) in path.stages.iter().enumerate() {
+                            let point = node_pos(stage_index);
+                            let selected = selected_stage == Some(stage_index);
+                            let is_max =
+                                max_delay_stage.is_some_and(|(index, _)| index == stage_index);
+                            let bar_color =
+                                timing_delay_segment_color(stage.delay_ns, is_max, path_color);
+                            let bar_top = point.y.min(zero_y);
+                            let bar_bottom = point.y.max(zero_y).max(bar_top + 1.5);
+                            painter.rect_filled(
+                                egui::Rect::from_min_max(
+                                    egui::pos2(point.x - 3.5, bar_top),
+                                    egui::pos2(point.x + 3.5, bar_bottom),
+                                ),
+                                1.5,
+                                bar_color,
+                            );
+                            let marker_color = if selected {
+                                SELECTED_PIN_COLOR
+                            } else if stage_index == 0 {
+                                START_PIN_COLOR
+                            } else if stage_index + 1 == stage_count {
+                                END_PIN_COLOR
+                            } else {
+                                STAGE_PIN_COLOR
+                            };
+                            let radius = if selected { 5.0 } else { 3.2 };
+                            painter.circle_filled(
+                                point,
+                                radius + 1.5,
+                                egui::Color32::from_black_alpha(230),
+                            );
+                            painter.circle_filled(point, radius, marker_color);
+                            if selected {
+                                painter.circle_stroke(
+                                    point,
+                                    radius + 2.5,
+                                    egui::Stroke::new(2.0_f32, SELECTED_PIN_RING_COLOR),
+                                );
+                            }
+                            let label_color = if selected {
+                                egui::Color32::WHITE
+                            } else {
+                                ecos_text_secondary()
+                            };
+                            painter.text(
+                                egui::pos2(point.x, rect.bottom() - 10.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("#{}", stage_index + 1),
+                                egui::FontId::monospace(8.0),
+                                label_color,
+                            );
+                            if selected || (is_max && selected_stage.is_none()) {
+                                let label_y = if point.y - 13.0 > plot_top {
+                                    point.y - 13.0
+                                } else {
+                                    point.y + 15.0
+                                };
+                                painter.text(
+                                    egui::pos2(point.x, label_y),
+                                    egui::Align2::CENTER_CENTER,
+                                    format_timing_delay(stage.delay_ns),
+                                    egui::FontId::monospace(9.0),
+                                    if selected {
+                                        HIGHLIGHTED_ROUTE_COLOR
+                                    } else {
+                                        MAX_DELAY_COLOR
+                                    },
+                                );
+                            }
+                            let node_rect = egui::Rect::from_min_max(
+                                egui::pos2(point.x - 10.0, plot_top - 4.0),
+                                egui::pos2(point.x + 10.0, rect.bottom() - 2.0),
+                            );
+                            let response = ui
+                                .interact(
+                                    node_rect,
+                                    ui.id().with(("timing_delay_node", stage_index)),
+                                    egui::Sense::click(),
+                                )
+                                .on_hover_text(timing_stage_tooltip(stage_index, stage, is_max));
+                            if response.clicked() {
+                                selected_stage = Some(stage_index);
+                                stage_focus = timing_stage_focus_bbox(&path, geometry, stage_index);
+                            }
+                        }
+                    });
+            });
+        }
+
+        self.overlay_mode = overlay_mode;
+        self.selected_stage = selected_stage;
+        if let Some(bbox) = stage_focus {
+            return Some(contextual_map_focus_bbox(bbox));
+        }
+        if fit_requested {
+            return self.selected_bbox().map(contextual_map_focus_bbox);
+        }
+        None
     }
 
     pub(super) fn paint(
         &self,
-        db: &ChipViewDb,
         painter: &egui::Painter,
         world: Rect32,
         viewport: Rect32,
@@ -479,40 +772,59 @@ impl TimingPanelState {
             self.overlay_mode,
             TimingOverlayMode::Routed | TimingOverlayMode::Both
         ) {
-            for shape in timing_route_parts(db, &geometry.wire_shape_ids) {
-                if !shape.bbox.intersects(viewport) {
-                    continue;
+            for shape_id in &geometry.wire_shape_ids {
+                for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
+                    let outer = egui::Stroke::new(
+                        2.2_f32,
+                        egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
+                    );
+                    let inner = egui::Stroke::new(1.25_f32, color);
+                    if paint_shape_overlay(
+                        painter,
+                        shape_geometry.clone(),
+                        world,
+                        canvas,
+                        zoom,
+                        pan,
+                        outer,
+                    ) {
+                        drawn += 1;
+                    }
+                    paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
                 }
-                let shape_geometry = shape.geometry;
-                let outer = egui::Stroke::new(
-                    2.2_f32,
-                    egui::Color32::from_rgba_unmultiplied(8, 12, 18, 210),
-                );
-                let inner = egui::Stroke::new(1.25_f32, color);
-                if paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, outer) {
-                    drawn += 1;
-                }
-                paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
             }
             for (clock_path, clock_color) in [
                 (&geometry.launch_clock_path, LAUNCH_CLOCK_COLOR),
                 (&geometry.capture_clock_path, CAPTURE_CLOCK_COLOR),
             ] {
-                for shape in timing_route_parts(db, &clock_path.wire_shape_ids) {
-                    if !shape.bbox.intersects(viewport) {
-                        continue;
+                for shape_id in &clock_path.wire_shape_ids {
+                    for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
+                        let outer = egui::Stroke::new(
+                            2.6_f32,
+                            egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
+                        );
+                        let inner = egui::Stroke::new(1.5_f32, clock_color);
+                        if paint_shape_overlay(
+                            painter,
+                            shape_geometry.clone(),
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            outer,
+                        ) {
+                            drawn += 1;
+                        }
+                        paint_shape_overlay(
+                            painter,
+                            shape_geometry,
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            inner,
+                        );
                     }
-                    let shape_geometry = shape.geometry;
-                    let outer = egui::Stroke::new(
-                        2.6_f32,
-                        egui::Color32::from_rgba_unmultiplied(8, 12, 18, 220),
-                    );
-                    let inner = egui::Stroke::new(1.5_f32, clock_color);
-                    if paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, outer)
-                    {
-                        drawn += 1;
-                    }
-                    paint_shape_overlay(painter, shape_geometry, world, canvas, zoom, pan, inner);
                 }
             }
         }
@@ -527,7 +839,7 @@ impl TimingPanelState {
                 .filter_map(|stage| stage.anchor_bbox)
                 .map(|bbox| {
                     world_to_screen_point(
-                        chipgeom_format::Point32 {
+                        chip_model::Point32 {
                             x: bbox.lx.saturating_add(bbox.hx) / 2,
                             y: bbox.ly.saturating_add(bbox.hy) / 2,
                         },
@@ -566,30 +878,28 @@ impl TimingPanelState {
                 timing_selected_route_stage_index(&path.stages, stage_index)
                     .and_then(|route_index| geometry.stages.get(route_index))
             {
-                for shape in timing_route_parts(db, &route_geometry.wire_shape_ids) {
-                    if !shape.bbox.intersects(viewport) {
-                        continue;
-                    }
-                    let shape_geometry = shape.geometry;
-                    paint_shape_overlay(
-                        painter,
-                        shape_geometry,
-                        world,
-                        canvas,
-                        zoom,
-                        pan,
-                        egui::Stroke::new(5.0_f32, egui::Color32::from_black_alpha(230)),
-                    );
-                    if paint_shape_overlay(
-                        painter,
-                        shape_geometry,
-                        world,
-                        canvas,
-                        zoom,
-                        pan,
-                        egui::Stroke::new(2.6_f32, HIGHLIGHTED_ROUTE_COLOR),
-                    ) {
-                        drawn += 1;
+                for shape_id in &route_geometry.wire_shape_ids {
+                    for shape_geometry in self.drawable_shapes(geometry, *shape_id, viewport) {
+                        paint_shape_overlay(
+                            painter,
+                            shape_geometry.clone(),
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            egui::Stroke::new(5.0_f32, egui::Color32::from_black_alpha(230)),
+                        );
+                        if paint_shape_overlay(
+                            painter,
+                            shape_geometry,
+                            world,
+                            canvas,
+                            zoom,
+                            pan,
+                            egui::Stroke::new(2.6_f32, HIGHLIGHTED_ROUTE_COLOR),
+                        ) {
+                            drawn += 1;
+                        }
                     }
                 }
             }
@@ -597,7 +907,7 @@ impl TimingPanelState {
             if let (Some(previous_anchor), Some(current_anchor)) = (previous_anchor, current_anchor)
             {
                 let start = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: previous_anchor.lx.saturating_add(previous_anchor.hx) / 2,
                         y: previous_anchor.ly.saturating_add(previous_anchor.hy) / 2,
                     },
@@ -607,7 +917,7 @@ impl TimingPanelState {
                     pan,
                 );
                 let end = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: current_anchor.lx.saturating_add(current_anchor.hx) / 2,
                         y: current_anchor.ly.saturating_add(current_anchor.hy) / 2,
                     },
@@ -628,14 +938,13 @@ impl TimingPanelState {
             }
         }
 
-        let mut labels = Vec::with_capacity(6);
         let stage_count = path.stages.len();
         for (stage_index, stage_geometry) in geometry.stages.iter().enumerate() {
             let Some(bbox) = stage_geometry.anchor_bbox else {
                 continue;
             };
             let center = world_to_screen_point(
-                chipgeom_format::Point32 {
+                chip_model::Point32 {
                     x: bbox.lx.saturating_add(bbox.hx) / 2,
                     y: bbox.ly.saturating_add(bbox.hy) / 2,
                 },
@@ -667,12 +976,6 @@ impl TimingPanelState {
                     egui::Stroke::new(2.2_f32, SELECTED_PIN_RING_COLOR),
                 );
             }
-            if stage_index == 0 {
-                labels.push((center, "Start".to_owned(), START_PIN_COLOR));
-            }
-            if stage_index + 1 == stage_count {
-                labels.push((center, "End".to_owned(), END_PIN_COLOR));
-            }
             drawn += 1;
         }
         for (endpoint, color, is_launch, label) in [
@@ -687,7 +990,7 @@ impl TimingPanelState {
                     continue;
                 };
                 let center = world_to_screen_point(
-                    chipgeom_format::Point32 {
+                    chip_model::Point32 {
                         x: bbox.lx.saturating_add(bbox.hx) / 2,
                         y: bbox.ly.saturating_add(bbox.hy) / 2,
                     },
@@ -699,16 +1002,36 @@ impl TimingPanelState {
                 if !canvas.expand(18.0).contains(center) {
                     continue;
                 }
-                paint_timing_clock_endpoint_marker(painter, center, color, is_launch);
-                labels.push((center, format!("{label}{suffix}"), color));
+                paint_timing_clock_endpoint_marker(
+                    painter,
+                    center,
+                    color,
+                    is_launch,
+                    &format!("{label}{suffix}"),
+                );
                 drawn += 1;
             }
         }
-        timing_labels::endpoints(painter, canvas, &labels);
         drawn
     }
 
-    fn ensure_selection(&mut self, db: &ChipViewDb) {
+    fn drawable_shapes(
+        &self,
+        geometry: &TimingPathGeometry,
+        id: ShapeId,
+        viewport: Rect32,
+    ) -> Vec<ShapeGeometry> {
+        geometry
+            .native_shapes
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|(bounds, _)| bounds.intersects(viewport))
+            .map(|(_, shape)| shape.clone())
+            .collect()
+    }
+
+    fn ensure_selection(&mut self) {
         let visible = self.visible_path_indices();
         if self
             .selected_path
@@ -720,7 +1043,7 @@ impl TimingPanelState {
         self.selected_stage = None;
         self.geometry = None;
         if let Some(path_index) = visible.first().copied() {
-            self.select_path(path_index, db);
+            self.select_path(path_index);
         }
     }
 
@@ -728,7 +1051,6 @@ impl TimingPanelState {
         &mut self,
         id: Option<&str>,
         name: Option<&str>,
-        db: &ChipViewDb,
     ) -> Option<Option<Rect32>> {
         let paths = &self.analysis.paths;
         let index = id
@@ -753,120 +1075,50 @@ impl TimingPanelState {
                 let name = name?;
                 paths
                     .iter()
-                    .position(|path| path.path_id == name || path.display_id() == name)
+                    .position(|path| path.path_id == name)
                     .or_else(|| {
                         paths.iter().position(|path| {
                             path.start_point.contains(name) || path.end_point.contains(name)
                         })
                     })
             })?;
-        self.query.clear();
-        self.group = None;
-        self.corner = paths[index].corner.clone();
-        self.filter = TimingViewFilter::All;
-        self.violations_only = false;
-        self.overlay_mode = TimingOverlayMode::Both;
-        Some(self.select_path(index, db))
+        Some(self.select_external_path(index))
     }
 
-    pub(super) fn select_ipc_path(&mut self, query: &str, db: &ChipViewDb) -> Option<Rect32> {
-        let matches =
-            |path: &crate::timing::TimingPath| path.path_id == query || path.display_id() == query;
-        let index = if query.is_empty() {
-            self.selected_path
-                .or_else(|| (!self.analysis.paths.is_empty()).then_some(0))
-        } else {
-            self.analysis
-                .paths
-                .iter()
-                .position(matches)
-                .or_else(|| query.trim_start_matches('#').parse::<usize>().ok())
-        }?;
+    pub(super) fn select_ipc_path(&mut self, query: &str) -> Option<Rect32> {
+        if query.is_empty() {
+            return self.select_external_path(self.selected_path.unwrap_or(0));
+        }
+        if let Some(bounds) = self.focus_from_studio(Some(query), None) {
+            return bounds;
+        }
+        self.select_external_path(query.trim_start_matches('#').parse().ok()?)
+    }
+
+    fn select_external_path(&mut self, index: usize) -> Option<Rect32> {
         self.corner = self.analysis.paths.get(index)?.corner.clone();
         self.filter = TimingViewFilter::All;
         self.violations_only = false;
-        self.select_path(index, db)
+        self.overlay_mode = TimingOverlayMode::Both;
+        self.select_path(index)
     }
 
-    fn select_path(&mut self, path_index: usize, db: &ChipViewDb) -> Option<Rect32> {
+    fn select_path(&mut self, path_index: usize) -> Option<Rect32> {
         let path = self.analysis.paths.get(path_index)?;
         self.selected_path = Some(path_index);
         self.selected_stage = None;
-        self.geometry = Some(resolve_timing_path_geometry(db, path));
+        self.geometry = Some(resolve_timing_path_geometry(&self.source, path));
         self.selected_bbox()
-    }
-
-    #[cfg(test)]
-    pub(super) fn resolve_path_summary_for_test(
-        &self,
-        path_index: usize,
-        db: &ChipViewDb,
-    ) -> Option<(
-        Option<Rect32>,
-        Vec<Option<Rect32>>,
-        Vec<usize>,
-        usize,
-        usize,
-        usize,
-        usize,
-    )> {
-        let path = self.analysis.paths.get(path_index)?;
-        let geom = resolve_timing_path_geometry(db, path);
-        let stage_bboxes = geom.stages.iter().map(|s| s.anchor_bbox).collect();
-        let stage_pin_counts = geom.stages.iter().map(|s| s.pin_shapes.len()).collect();
-        Some((
-            geom.bbox,
-            stage_bboxes,
-            stage_pin_counts,
-            geom.missing_anchor_count,
-            geom.missing_net_count,
-            geom.untrimmed_net_count,
-            geom.net_count,
-        ))
     }
 
     fn visible_path_indices(&self) -> Vec<usize> {
         let mut paths = self
             .analysis
             .paths_for(&self.corner, self.filter.analysis_type());
-        let query = self.query.trim().to_lowercase();
-        paths.retain(|&i| {
-            let p = &self.analysis.paths[i];
-            self.group.as_ref().is_none_or(|g| g == &p.path_group)
-                && (query.is_empty()
-                    || [&p.start_point, &p.end_point, &p.path_group]
-                        .into_iter()
-                        .any(|s| s.to_lowercase().contains(&query)))
-        });
         if self.violations_only {
             paths.retain(|&index| self.analysis.paths[index].is_violation());
         }
         paths
-    }
-}
-
-fn load_discovered_timing(feature_dir: &Path, db: &ChipViewDb) -> TimingAnalysis {
-    match crate::geometry_maps::assets(&db.snapshot().manifest().path) {
-        Ok(assets) => {
-            let files: Vec<_> = assets
-                .into_iter()
-                .filter(|(_, asset)| asset.metadata["kind"] == "timing")
-                .map(|(path, _)| path)
-                .collect();
-            if files.is_empty() {
-                TimingAnalysis::load(feature_dir)
-            } else {
-                TimingAnalysis::load_files(feature_dir, files)
-            }
-        }
-        Err(error) => {
-            let mut fallback = TimingAnalysis::load(feature_dir);
-            if fallback.paths.is_empty() {
-                fallback.load_errors.push(error.to_string());
-                fallback.load_error = Some(error.to_string());
-            }
-            fallback
-        }
     }
 }
 
@@ -878,28 +1130,35 @@ impl LoadedViewer {
     pub(super) fn refresh_timing(&mut self) {
         self.timing = None;
         self.timing_loading = None;
-        if let Some((directory, source)) = self.explicit_timing_feature.clone() {
-            self.start_timing_load(directory, source);
-        }
+        self.attach_timing_feature_dir(
+            self.timing_feature_dir.clone(),
+            self.timing_feature_manifest.clone(),
+        );
     }
 
-    pub(super) fn configure_timing_feature_dir(&mut self, feature_dir: Option<PathBuf>) {
-        self.explicit_timing_feature =
-            feature_dir.map(|directory| (directory, TimingSource::Discover));
-        self.refresh_timing();
-    }
-
-    pub(super) fn start_timing_load(&mut self, feature_dir: PathBuf, source: TimingSource) {
+    pub(super) fn attach_timing_feature_dir(
+        &mut self,
+        feature_dir: Option<PathBuf>,
+        manifest: Option<PathBuf>,
+    ) {
+        let Some(feature_dir) = feature_dir else {
+            return;
+        };
+        self.timing_feature_dir = Some(feature_dir.clone());
+        self.timing_feature_manifest = manifest.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
-        let db = std::sync::Arc::clone(&self.db);
+        let source = match &self.native_canvas {
+            Some(canvas) => TimingSource {
+                session: canvas.session().clone(),
+                report_source: canvas.source().authority_path().clone(),
+                feature_source: self.timing_feature_manifest.clone(),
+                authority: canvas.source().binary_authority_path().cloned(),
+            },
+
+            None => return,
+        };
         std::thread::spawn(move || {
-            let timing = match source {
-                TimingSource::Discover => TimingPanelState::load(&feature_dir, &db),
-                TimingSource::Directory => {
-                    TimingPanelState::load_with_source(&feature_dir, &db, source)
-                }
-            };
-            let _ = sender.send(timing);
+            let _ = sender.send(TimingPanelState::load(&feature_dir, source));
         });
         self.timing_loading = Some(receiver);
     }
@@ -913,9 +1172,7 @@ impl LoadedViewer {
                         && timing_may_take_focus(self.analysis_tab, self.analysis_tab_user_selected)
                     {
                         self.analysis_tab = super::AnalysisTab::Timing;
-                        if let Some(bbox) =
-                            timing.selected_bbox().filter(|_| !self.switching_analysis)
-                        {
+                        if let Some(bbox) = timing.selected_bbox() {
                             self.pending_focus = Some(PendingFocus {
                                 bbox: contextual_map_focus_bbox(bbox),
                                 select_shape_id: None,
@@ -930,19 +1187,32 @@ impl LoadedViewer {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.timing_loading = None,
             }
-            self.update_step_dock();
         }
     }
 
     pub(super) fn timing_sidebar(&mut self, ui: &mut egui::Ui) {
-        let Some(timing) = &mut self.timing else {
-            ui.spinner();
-            ui.label("Loading timing paths…");
-            return;
-        };
-        if let Some(bbox) = timing.sidebar(ui, &self.db) {
+        let action = self.timing.as_mut().and_then(|timing| timing.sidebar(ui));
+        if let Some(bbox) = action {
             self.pending_focus = Some(PendingFocus {
                 bbox: contextual_map_focus_bbox(bbox),
+                select_shape_id: None,
+                transition: FocusTransition::Animated,
+            });
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn has_selected_timing_path(&self) -> bool {
+        self.timing
+            .as_ref()
+            .is_some_and(TimingPanelState::has_selected_path)
+    }
+
+    pub(super) fn timing_timeline(&mut self, ui: &mut egui::Ui) {
+        let action = self.timing.as_mut().and_then(|timing| timing.timeline(ui));
+        if let Some(bbox) = action {
+            self.pending_focus = Some(PendingFocus {
+                bbox,
                 select_shape_id: None,
                 transition: FocusTransition::Animated,
             });
@@ -950,7 +1220,274 @@ impl LoadedViewer {
     }
 }
 
-fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPathGeometry {
+#[derive(Default)]
+struct NativeTimingPin {
+    geometry: EndpointPinGeometry,
+    net: Option<String>,
+    ports: Vec<TimingRouteNode>,
+}
+
+fn native_timing_pin(result: TimingEndpoint) -> NativeTimingPin {
+    let pin_bbox = result
+        .shapes
+        .iter()
+        .map(|shape| rect32(&shape.bounds))
+        .reduce(|mut bounds, next| {
+            bounds.include(next);
+            bounds
+        });
+    NativeTimingPin {
+        geometry: EndpointPinGeometry {
+            pin_bbox,
+            instance_bbox: result
+                .has_instance_bounds
+                .then(|| rect32(&result.instance_bounds)),
+        },
+        net: (!result.net.is_empty()).then_some(result.net),
+        ports: result
+            .shapes
+            .iter()
+            .map(|shape| timing_port(rect32(&shape.bounds), shape.layer))
+            .collect(),
+    }
+}
+
+struct TimingGeometryQuery<'a> {
+    source: &'a TimingSource,
+    endpoints: BTreeMap<(String, String), NativeTimingPin>,
+    nodes: BTreeMap<ShapeId, Vec<TimingRouteShape>>,
+    nets: BTreeMap<String, Vec<ShapeId>>,
+    route_graphs: BTreeMap<
+        String,
+        (
+            Vec<TimingRouteShape>,
+            chip_view_backend::timing_route::TimingRouteGraph,
+        ),
+    >,
+    truncated_nets: BTreeSet<String>,
+    truncated: bool,
+}
+
+impl<'a> TimingGeometryQuery<'a> {
+    fn new(source: &'a TimingSource) -> Self {
+        Self {
+            source,
+            endpoints: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            nets: BTreeMap::new(),
+            route_graphs: BTreeMap::new(),
+            truncated_nets: BTreeSet::new(),
+            truncated: false,
+        }
+    }
+
+    fn populate_native_endpoints(&mut self, requests: &[(&str, &str)]) {
+        let session = &self.source.session;
+        let mut missing = BTreeSet::new();
+        for (instance, pin) in requests {
+            let key = (instance.trim().to_owned(), pin.trim().to_owned());
+            if !self.endpoints.contains_key(&key) {
+                missing.insert(key);
+            }
+        }
+        if missing.is_empty() {
+            return;
+        }
+
+        let keys = missing.into_iter().collect::<Vec<_>>();
+        let batch = keys
+            .iter()
+            .map(|(instance, pin)| TimingEndpointRequest {
+                instance: instance.clone(),
+                pin: pin.clone(),
+            })
+            .collect::<Vec<_>>();
+        let results = session.timing_endpoints(&batch).unwrap_or_default();
+        for (key, result) in keys.into_iter().zip(results) {
+            self.endpoints.insert(key, native_timing_pin(result));
+        }
+    }
+
+    fn native_endpoint(&mut self, instance: &str, pin: &str) -> &NativeTimingPin {
+        self.populate_native_endpoints(&[(instance, pin)]);
+        self.endpoints
+            .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
+            .expect("native timing endpoint request is cached")
+    }
+
+    fn resolve_endpoint_pins(&mut self, requests: &[(&str, &str)]) -> Vec<EndpointPinGeometry> {
+        {
+            self.populate_native_endpoints(requests);
+            requests
+                .iter()
+                .map(|(instance, pin)| {
+                    self.endpoints
+                        .get(&(instance.trim().to_owned(), pin.trim().to_owned()))
+                        .map_or_else(EndpointPinGeometry::default, |value| value.geometry)
+                })
+                .collect()
+        }
+    }
+
+    fn instance_connectivity(&self, instance: &str) -> Vec<(String, String)> {
+        self.source
+            .session
+            .timing_instance_connectivity(instance)
+            .map(|result| {
+                result
+                    .endpoints
+                    .into_iter()
+                    .map(|e| (e.pin_name, e.net_name))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn net_name(&mut self, stage: &TimingStage) -> Option<String> {
+        let pin = stage.local_pin_name();
+        self.native_endpoint(&stage.instance, pin).net.clone()
+    }
+
+    fn net_shapes(&mut self, net: &str) -> Vec<ShapeId> {
+        if let Some(ids) = self.nets.get(net) {
+            return ids.clone();
+        }
+        let ids = {
+            let mut seen = BTreeSet::new();
+            let mut ids = Vec::new();
+            if let Ok(geometry) = self
+                .source
+                .session
+                .timing_net_geometry(net, MAX_ROUTED_TIMING_SHAPES_PER_NET)
+            {
+                if geometry.truncated {
+                    self.truncated = true;
+                    self.truncated_nets.insert(net.to_owned());
+                }
+                for shape in geometry.shapes {
+                    let id = shape.entity_id;
+                    if seen.insert(id) {
+                        ids.push(id);
+                    }
+                    self.nodes.entry(id).or_default().push(TimingRouteShape {
+                        shape_id: id,
+                        layer_id: shape.layer,
+                        bbox: rect32(&shape.bounds),
+                        is_via: shape.via_id != u64::MAX,
+                        via_id: (shape.via_id != u64::MAX).then_some(shape.via_id),
+                    });
+                }
+            }
+            ids
+        };
+        self.nets.insert(net.to_owned(), ids.clone());
+        ids
+    }
+
+    fn shape_bounds(&self, id: ShapeId) -> Option<Rect32> {
+        self.nodes
+            .get(&id)?
+            .iter()
+            .map(|node| node.bbox)
+            .reduce(|mut a, b| {
+                a.include(b);
+                a
+            })
+    }
+
+    fn route_nodes(&self, ids: &[ShapeId]) -> Vec<TimingRouteShape> {
+        ids.iter()
+            .filter_map(|id| self.nodes.get(id))
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    fn render_shapes(
+        &self,
+        geometry: &TimingPathGeometry,
+    ) -> BTreeMap<ShapeId, Vec<(Rect32, ShapeGeometry)>> {
+        let session = &self.source.session;
+        let ids = geometry
+            .wire_shape_ids
+            .iter()
+            .chain(&geometry.launch_clock_path.wire_shape_ids)
+            .chain(&geometry.capture_clock_path.wire_shape_ids)
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if ids.is_empty() {
+            return BTreeMap::new();
+        }
+        let Ok(batch) = session.render_entities(&ids.into_iter().collect::<Vec<_>>()) else {
+            return BTreeMap::new();
+        };
+        let mut result = BTreeMap::<ShapeId, Vec<_>>::new();
+        for primitive in batch.primitives {
+            let first = primitive.first_vertex as usize;
+            let count = primitive.vertex_count as usize;
+            let Some(vertices) = batch.vertices.get(first..first + count) else {
+                continue;
+            };
+            let Some(first) = vertices.first() else {
+                continue;
+            };
+            let mut rect = Rect32 {
+                lx: first.x,
+                ly: first.y,
+                hx: first.x,
+                hy: first.y,
+            };
+            for vertex in vertices {
+                rect.lx = rect.lx.min(vertex.x);
+                rect.ly = rect.ly.min(vertex.y);
+                rect.hx = rect.hx.max(vertex.x);
+                rect.hy = rect.hy.max(vertex.y);
+            }
+            let shape = match (primitive.kind, vertices) {
+                (1, [a, b]) => ShapeGeometry::Line(LinePayload {
+                    begin: Point32 { x: a.x, y: a.y },
+                    end: Point32 { x: b.x, y: b.y },
+                    width: primitive.width,
+                    flags: primitive.flags,
+                }),
+                (2, _) => ShapeGeometry::Rect(rect),
+                (3, points) => ShapeGeometry::Polygon {
+                    bbox: rect,
+                    vertices: points
+                        .iter()
+                        .map(|point| Point32 {
+                            x: point.x,
+                            y: point.y,
+                        })
+                        .collect(),
+                },
+                _ => continue,
+            };
+            let bounds = if primitive.kind == 1 {
+                self.shape_bounds(primitive.entity_id).unwrap_or(rect)
+            } else {
+                rect
+            };
+            result
+                .entry(primitive.entity_id)
+                .or_default()
+                .push((bounds, shape));
+        }
+        result
+    }
+}
+
+fn rect32(bounds: &QueryRect) -> Rect32 {
+    Rect32 {
+        lx: bounds.ll_x,
+        ly: bounds.ll_y,
+        hx: bounds.ur_x,
+        hy: bounds.ur_y,
+    }
+}
+
+fn resolve_timing_path_geometry(source: &TimingSource, path: &TimingPath) -> TimingPathGeometry {
+    let mut db = TimingGeometryQuery::new(source);
     let requests = path
         .stages
         .iter()
@@ -968,19 +1505,16 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
     for (stage_index, stage) in path.stages.iter().enumerate() {
         let endpoint = endpoints.get(stage_index).copied().unwrap_or_default();
         let mut anchor_bbox = endpoint.pin_bbox.or(endpoint.instance_bbox);
-        let net_name = timing_stage_net_name(db, stage);
+        let net_name = db.net_name(stage);
         if let Some(net_name) = &net_name {
             net_names.insert(net_name.clone());
-            let shape_ids = net_shapes.entry(net_name.clone()).or_insert_with(|| {
-                db.query_owner_name_for_owner_types(net_name, &TIMING_NET_OWNER_TYPES)
-                    .into_iter()
-                    .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                    .collect()
-            });
+            let shape_ids = net_shapes
+                .entry(net_name.clone())
+                .or_insert_with(|| db.net_shapes(net_name));
             if anchor_bbox.is_none() {
-                anchor_bbox = timing_route_parts(db, shape_ids)
-                    .next()
-                    .map(|shape| shape.bbox);
+                anchor_bbox = shape_ids
+                    .first()
+                    .and_then(|shape_id| db.shape_bounds(*shape_id));
             }
         }
         if net_name.is_none() && timing_stage_has_routed_incoming_connection(stage) {
@@ -991,10 +1525,10 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         } else {
             geometry.missing_anchor_count += 1;
         }
-        geometry.stages[stage_index] = TimingStageGeometry::new(
+        geometry.stages[stage_index] = TimingStageGeometry {
             anchor_bbox,
-            db.query_endpoint_pin_primitives(&stage.instance, stage.local_pin_name()),
-        );
+            ..TimingStageGeometry::default()
+        };
         stage_net_names.push(net_name);
     }
 
@@ -1009,12 +1543,17 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         let Some(candidates) = net_shapes.get(net_name) else {
             continue;
         };
-        let trimmed = trim_net_route_shapes(
-            db,
-            candidates,
-            &geometry.stages[stage_index - 1],
-            &geometry.stages[stage_index],
-        );
+        let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
+        let sink_bbox = geometry.stages[stage_index].anchor_bbox;
+        let trimmed = source_bbox.zip(sink_bbox).and_then(|(source, sink)| {
+            trim_net_route_shapes(
+                &mut db,
+                net_name,
+                candidates,
+                (&path.stages[stage_index - 1], source),
+                (stage, sink),
+            )
+        });
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -1034,9 +1573,9 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            for shape in db.shape_parts(shape_id) {
-                expand_bbox(&mut geometry.bbox, shape.bbox);
-                expand_bbox(&mut stage_wire_bbox, shape.bbox);
+            if let Some(bounds) = db.shape_bounds(shape_id) {
+                expand_bbox(&mut geometry.bbox, bounds);
+                expand_bbox(&mut stage_wire_bbox, bounds);
             }
         }
         geometry.stages[stage_index].wire_shape_ids = stage_wire_shape_ids;
@@ -1044,23 +1583,27 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
     }
 
     let (launch_clock, launch_clock_path) = resolve_timing_clock_geometry(
-        db,
+        &mut db,
         &path.start_point,
         &path.launch_clock,
         geometry.stages.first().and_then(|stage| stage.anchor_bbox),
         path.launch_clock_path.as_deref(),
-        path.launch_clock_source_pin.as_deref(),
-        path.launch_clock_endpoint_pin.as_deref(),
+        (
+            path.launch_clock_source_pin.as_deref(),
+            path.launch_clock_endpoint_pin.as_deref(),
+        ),
         path.launch_clock_virtual,
     );
     let (capture_clock, capture_clock_path) = resolve_timing_clock_geometry(
-        db,
+        &mut db,
         &path.end_point,
         &path.capture_clock,
         geometry.stages.last().and_then(|stage| stage.anchor_bbox),
         path.capture_clock_path.as_deref(),
-        path.capture_clock_source_pin.as_deref(),
-        path.capture_clock_endpoint_pin.as_deref(),
+        (
+            path.capture_clock_source_pin.as_deref(),
+            path.capture_clock_endpoint_pin.as_deref(),
+        ),
         path.capture_clock_virtual,
     );
     geometry.launch_clock_path = launch_clock_path;
@@ -1081,17 +1624,18 @@ fn resolve_timing_path_geometry(db: &ChipViewDb, path: &TimingPath) -> TimingPat
         }
     }
     geometry.net_count = net_names.len();
+    geometry.truncated_routed_shapes |= db.truncated;
+    geometry.native_shapes = db.render_shapes(&geometry);
     geometry
 }
 
 fn resolve_timing_clock_geometry(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     path_point: &str,
     clock_name: &str,
     fallback_bbox: Option<Rect32>,
     exported_path: Option<&[TimingStage]>,
-    source_pin: Option<&str>,
-    endpoint_pin: Option<&str>,
+    (source_pin, endpoint_pin): (Option<&str>, Option<&str>),
     virtual_clock: bool,
 ) -> (TimingClockEndpointGeometry, TimingClockPathGeometry) {
     match exported_path {
@@ -1150,7 +1694,7 @@ fn virtual_timing_clock_geometry(
 }
 
 fn resolve_timing_clock_path_geometry(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     stages: &[TimingStage],
 ) -> TimingClockPathGeometry {
     let requests = stages
@@ -1167,18 +1711,15 @@ fn resolve_timing_clock_path_geometry(
     for (stage_index, stage) in stages.iter().enumerate() {
         let endpoint = endpoints.get(stage_index).copied().unwrap_or_default();
         let mut anchor_bbox = endpoint.pin_bbox.or(endpoint.instance_bbox);
-        let net_name = timing_stage_net_name(db, stage);
+        let net_name = db.net_name(stage);
         if let Some(net_name) = &net_name {
-            let shape_ids = net_shapes.entry(net_name.clone()).or_insert_with(|| {
-                db.query_owner_name_for_owner_types(net_name, &TIMING_NET_OWNER_TYPES)
-                    .into_iter()
-                    .take(MAX_ROUTED_TIMING_SHAPES_PER_NET)
-                    .collect()
-            });
+            let shape_ids = net_shapes
+                .entry(net_name.clone())
+                .or_insert_with(|| db.net_shapes(net_name));
             if anchor_bbox.is_none() {
-                anchor_bbox = timing_route_parts(db, shape_ids)
-                    .next()
-                    .map(|shape| shape.bbox);
+                anchor_bbox = shape_ids
+                    .first()
+                    .and_then(|shape_id| db.shape_bounds(*shape_id));
             }
         } else if stage_index > 0 {
             geometry.missing_net_count += 1;
@@ -1186,10 +1727,7 @@ fn resolve_timing_clock_path_geometry(
         if let Some(bbox) = anchor_bbox {
             expand_bbox(&mut geometry.bbox, bbox);
         }
-        geometry.stages[stage_index] = TimingStageGeometry::new(
-            anchor_bbox,
-            db.query_endpoint_pin_primitives(&stage.instance, stage.local_pin_name()),
-        );
+        geometry.stages[stage_index].anchor_bbox = anchor_bbox;
         stage_net_names.push(net_name);
     }
 
@@ -1207,12 +1745,17 @@ fn resolve_timing_clock_path_geometry(
         let Some(candidates) = net_shapes.get(current_net) else {
             continue;
         };
-        let trimmed = trim_net_route_shapes(
-            db,
-            candidates,
-            &geometry.stages[stage_index - 1],
-            &geometry.stages[stage_index],
-        );
+        let source_bbox = geometry.stages[stage_index - 1].anchor_bbox;
+        let sink_bbox = geometry.stages[stage_index].anchor_bbox;
+        let trimmed = source_bbox.zip(sink_bbox).and_then(|(source, sink)| {
+            trim_net_route_shapes(
+                db,
+                current_net,
+                candidates,
+                (&stages[stage_index - 1], source),
+                (&stages[stage_index], sink),
+            )
+        });
         let stage_shape_ids = match trimmed {
             Some(shape_ids) => shape_ids,
             None => {
@@ -1230,9 +1773,9 @@ fn resolve_timing_clock_path_geometry(
                 geometry.wire_shape_ids.push(shape_id);
             }
             stage_wire_shape_ids.push(shape_id);
-            for shape in db.shape_parts(shape_id) {
-                expand_bbox(&mut geometry.bbox, shape.bbox);
-                expand_bbox(&mut stage_wire_bbox, shape.bbox);
+            if let Some(bounds) = db.shape_bounds(shape_id) {
+                expand_bbox(&mut geometry.bbox, bounds);
+                expand_bbox(&mut stage_wire_bbox, bounds);
             }
         }
         geometry.stages[stage_index].wire_shape_ids = stage_wire_shape_ids;
@@ -1241,9 +1784,10 @@ fn resolve_timing_clock_path_geometry(
     geometry
 }
 
-fn resolve_timing_pin_bbox(db: &ChipViewDb, pin_name: &str) -> Option<Rect32> {
+fn resolve_timing_pin_bbox(db: &mut TimingGeometryQuery, pin_name: &str) -> Option<Rect32> {
     let (instance_name, local_pin) = pin_name
         .rsplit_once(':')
+        .or_else(|| pin_name.rsplit_once('/'))
         .map_or(("", pin_name), |(instance, pin)| (instance, pin));
     db.resolve_endpoint_pins(&[(instance_name, local_pin)])
         .first()
@@ -1251,7 +1795,7 @@ fn resolve_timing_pin_bbox(db: &ChipViewDb, pin_name: &str) -> Option<Rect32> {
 }
 
 fn resolve_legacy_timing_clock_endpoint(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
     path_point: &str,
     clock_name: &str,
     fallback_bbox: Option<Rect32>,
@@ -1267,16 +1811,11 @@ fn resolve_legacy_timing_clock_endpoint(
     }
 
     let best_clock_pin = db
-        .connectivity_for_instance(instance_name)
+        .instance_connectivity(instance_name)
         .into_iter()
-        .filter_map(|endpoint| {
-            let score = timing_clock_pin_score(
-                &endpoint.pin_name,
-                &endpoint.net_name,
-                clock_name,
-                data_pin_name,
-            );
-            (score > 0).then_some((score, endpoint.pin_name.clone()))
+        .filter_map(|(pin, net)| {
+            let score = timing_clock_pin_score(&pin, &net, clock_name, data_pin_name);
+            (score > 0).then_some((score, pin))
         })
         .max_by(|left, right| left.0.cmp(&right.0).then_with(|| right.1.cmp(&left.1)));
 
@@ -1337,93 +1876,71 @@ fn timing_clock_pin_score(
 }
 
 fn trim_net_route_shapes(
-    db: &ChipViewDb,
+    db: &mut TimingGeometryQuery,
+    net: &str,
     shape_ids: &[ShapeId],
-    source: &TimingStageGeometry,
-    sink: &TimingStageGeometry,
+    source: (&TimingStage, Rect32),
+    sink: (&TimingStage, Rect32),
 ) -> Option<Vec<ShapeId>> {
-    let nodes = timing_route_parts(db, shape_ids)
-        .map(TimingRouteShape::from)
-        .collect::<Vec<_>>();
-    if nodes.len() < 2 {
+    if db.truncated_nets.contains(net) {
         return None;
     }
-    let starts = timing_route_seed_indices(&nodes, source);
-    let sinks = timing_route_seed_indices(&nodes, sink);
-    if starts.is_empty() || sinks.is_empty() {
-        return None;
+    if !db.route_graphs.contains_key(net) {
+        let nodes = db.route_nodes(shape_ids);
+        if nodes.is_empty() {
+            return None;
+        }
+        let graph = make_timing_route_graph(&nodes);
+        db.route_graphs.insert(net.to_owned(), (nodes, graph));
     }
-    shortest_timing_route_shape_ids(&nodes, &starts, &sinks)
-}
-
-fn expanded_timing_anchor(anchor: Rect32) -> Rect32 {
-    Rect32 {
-        lx: anchor.lx.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
-        ly: anchor.ly.saturating_sub(TIMING_ANCHOR_TOLERANCE_DBU),
-        hx: anchor.hx.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
-        hy: anchor.hy.saturating_add(TIMING_ANCHOR_TOLERANCE_DBU),
-    }
-}
-
-fn timing_route_seed_indices(
-    nodes: &[TimingRouteShape],
-    stage: &TimingStageGeometry,
-) -> Vec<usize> {
-    let fallback = stage.anchor_bbox.map(expanded_timing_anchor);
-    nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| {
-            if stage.pin_shapes.is_empty() {
-                fallback.is_some_and(|bbox| node.bbox.intersects(bbox))
-            } else {
-                // Pins have no via key, so connects requires same-layer contact.
-                stage.pin_shapes.iter().any(|pin| node.connects(pin))
+    let mut source_fallback = vec![timing_port(source.1, u64::MAX)];
+    let mut sink_fallback = vec![timing_port(sink.1, u64::MAX)];
+    {
+        for ((stage, _), ports) in [(source, &mut source_fallback), (sink, &mut sink_fallback)] {
+            let endpoint = db.native_endpoint(&stage.instance, stage.local_pin_name());
+            if endpoint.net.as_deref().is_some_and(|actual| actual != net) {
+                return None;
             }
-        })
-        .map(|(index, _)| index)
-        .collect()
+            if !endpoint.ports.is_empty() {
+                ports.clear();
+                ports.extend(endpoint.ports.iter().map(|p| TimingRouteNode {
+                    bounds: p.bounds,
+                    layer: p.layer,
+                    via_id: p.via_id,
+                    legacy_via: p.legacy_via,
+                }));
+            }
+        }
+    }
+    let (nodes, graph) = db.route_graphs.get(net)?;
+    let branch = graph.chain_for_ports(&source_fallback, &sink_fallback);
+    (!branch.is_empty()).then(|| branch.into_iter().map(|i| nodes[i].shape_id).collect())
 }
 
-fn shortest_timing_route_shape_ids(
+fn make_timing_route_graph(
     nodes: &[TimingRouteShape],
-    starts: &[usize],
-    sinks: &[usize],
-) -> Option<Vec<ShapeId>> {
-    let sinks = sinks.iter().copied().collect::<BTreeSet<_>>();
-    crate::timing_route::connected_chain(
-        nodes.len(),
-        starts.iter().copied(),
-        |i| sinks.contains(&i),
-        |i| {
-            nodes
-                .iter()
-                .enumerate()
-                .filter_map(move |(j, other)| (i != j && nodes[i].connects(other)).then_some(j))
-        },
+) -> chip_view_backend::timing_route::TimingRouteGraph {
+    use chip_view_backend::timing_route::{make_timing_route_graph, TimingRouteNode};
+    make_timing_route_graph(
+        nodes
+            .iter()
+            .map(|node| TimingRouteNode {
+                bounds: [node.bbox.lx, node.bbox.ly, node.bbox.hx, node.bbox.hy],
+                layer: node.layer_id,
+                via_id: node.via_id.unwrap_or(u64::MAX),
+                legacy_via: node.is_via && node.via_id.is_none(),
+            })
+            .collect(),
     )
-    .map(|indices| {
-        let mut seen = BTreeSet::new();
-        indices
-            .into_iter()
-            .map(|i| nodes[i].shape_id)
-            .filter(|id| seen.insert(*id))
-            .collect()
-    })
 }
 
-fn timing_stage_net_name(db: &ChipViewDb, stage: &TimingStage) -> Option<String> {
-    let local_pin = stage.local_pin_name();
-    let endpoints = if stage.instance.trim().is_empty() {
-        db.connectivity_for_pin(local_pin)
-    } else {
-        db.connectivity_for_instance(&stage.instance)
-    };
-    endpoints
-        .into_iter()
-        .find(|endpoint| timing_pin_matches(local_pin, &endpoint.pin_name))
-        .map(|endpoint| endpoint.net_name.clone())
-        .filter(|net_name| !net_name.trim().is_empty())
+fn timing_port(bounds: Rect32, layer: u64) -> TimingRouteNode {
+    TimingRouteNode {
+        bounds: [bounds.lx, bounds.ly, bounds.hx, bounds.hy],
+        layer,
+        via_id: u64::MAX,
+        legacy_via: false,
+    }
 }
 
 fn timing_stage_has_routed_incoming_connection(stage: &TimingStage) -> bool {
@@ -1476,15 +1993,6 @@ fn timing_stage_focus_bbox(
     Some(bbox)
 }
 
-fn timing_pin_matches(requested: &str, endpoint: &str) -> bool {
-    let requested = requested.trim();
-    let endpoint = endpoint.trim();
-    requested.eq_ignore_ascii_case(endpoint)
-        || requested
-            .rsplit_once('/')
-            .is_some_and(|(_, local)| local.eq_ignore_ascii_case(endpoint))
-}
-
 fn expand_bbox(bbox: &mut Option<Rect32>, value: Rect32) {
     *bbox = Some(match *bbox {
         Some(current) => Rect32 {
@@ -1509,6 +2017,7 @@ fn paint_timing_clock_endpoint_marker(
     center: egui::Pos2,
     color: egui::Color32,
     is_launch: bool,
+    label: &str,
 ) {
     let radius = 9.0;
     painter.circle_filled(
@@ -1542,29 +2051,22 @@ fn paint_timing_clock_endpoint_marker(
         egui::FontId::monospace(9.0),
         egui::Color32::from_rgb(8, 12, 18),
     );
-}
-
-fn timing_badge(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
-    egui::Frame::NONE
-        .fill(color.gamma_multiply(0.10))
-        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.55)))
-        .corner_radius(4)
-        .inner_margin(egui::Margin::symmetric(4, 1))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).small().strong().color(color));
-        });
+    painter.text(
+        center + egui::vec2(13.0, -11.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::monospace(9.0),
+        color,
+    );
 }
 
 fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
     let (status, color) = if path.is_violation() {
-        (
-            "VIOL",
-            super::theme_fonts::palette([255, 133, 146], [163, 31, 55]),
-        )
+        ("VIOL", egui::Color32::from_rgb(255, 92, 110))
     } else {
-        ("MET", super::success_color(ui))
+        ("MET", egui::Color32::from_rgb(74, 222, 128))
     };
-    timing_badge(ui, status, color);
+    ui.label(egui::RichText::new(status).small().strong().color(color));
     ui.label(
         egui::RichText::new(format!("{:+.precision$} ns", path.slack_ns))
             .strong()
@@ -1575,9 +2077,9 @@ fn timing_slack_status(ui: &mut egui::Ui, path: &TimingPath, precision: usize) {
 fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> bool {
     let color = timing_path_color(path.analysis_type);
     let response = egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
+        .fill(egui::Color32::from_rgb(30, 30, 34))
         .stroke(if selected {
-            egui::Stroke::new(1.5_f32, super::ecos_accent())
+            egui::Stroke::new(1.5_f32, egui::Color32::WHITE)
         } else {
             egui::Stroke::new(1.0_f32, ecos_border())
         })
@@ -1585,7 +2087,6 @@ fn timing_path_card(ui: &mut egui::Ui, path: &TimingPath, selected: bool) -> boo
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(path.analysis_type.label().to_ascii_uppercase())
@@ -1634,29 +2135,44 @@ fn timing_color_legend(ui: &mut egui::Ui, color: egui::Color32, label: &str) {
     );
 }
 
+fn timing_clock_endpoint_label(
+    ui: &mut egui::Ui,
+    color: egui::Color32,
+    role: &str,
+    pin_label: &str,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            egui::RichText::new(format!("◆ {role} endpoint"))
+                .small()
+                .strong()
+                .color(color),
+        );
+        ui.label(
+            egui::RichText::new(abbreviate_timing_name(pin_label, 56))
+                .small()
+                .color(ecos_text_secondary()),
+        )
+        .on_hover_text(pin_label);
+    });
+}
+
 fn timing_clock_labels(
     ui: &mut egui::Ui,
     endpoint: &TimingClockEndpointGeometry,
     color: egui::Color32,
     role: &str,
 ) {
-    let names = [
-        endpoint.source_pin_label.as_deref(),
-        endpoint.pin_label.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" → ");
-    if !names.is_empty() || endpoint.virtual_clock {
-        let kind = if endpoint.virtual_clock {
-            " (virtual)"
-        } else {
-            ""
-        };
-        let line = format!("{role}{kind} · {names}");
-        ui.add(egui::Label::new(egui::RichText::new(&line).small().color(color)).truncate())
-            .on_hover_text(line);
+    if endpoint.virtual_clock {
+        let label = endpoint.pin_label.as_deref().unwrap_or("virtual clock");
+        timing_clock_endpoint_label(ui, color, &format!("{role} (virtual)"), label);
+        return;
+    }
+    if let Some(label) = &endpoint.source_pin_label {
+        timing_clock_endpoint_label(ui, color, &format!("{role} source"), label);
+    }
+    if let Some(label) = &endpoint.pin_label {
+        timing_clock_endpoint_label(ui, color, role, label);
     }
 }
 
@@ -1853,23 +2369,28 @@ mod tests {
 
     #[test]
     fn timing_panel_falls_back_to_the_tightest_path_when_native_display_is_invalid() {
-        use crate::app::tests::{temp_snapshot_dir, write_empty_snapshot};
-
-        let directory = temp_snapshot_dir("clean_timing_panel");
-        write_empty_snapshot(&directory, false);
-        let manifest_path = directory.join("geometry.manifest");
-        let mut manifest = std::fs::read_to_string(&manifest_path).unwrap();
-        manifest.push_str("\ndisplay.broken=broken.gdisplay\n");
-        std::fs::write(&manifest_path, manifest).unwrap();
+        let directory = crate::app::tests::temp_snapshot_dir("clean_timing_panel");
+        let archive = directory.join("design.edb");
+        std::fs::write(
+            &archive,
+            include_bytes!("../../../tests/fixtures/analysis/empty.edb"),
+        )
+        .unwrap();
+        let session =
+            Arc::new(BackendSession::open_replay_snapshot(archive.to_str().unwrap()).unwrap());
+        std::fs::write(
+            directory.join(chipgeom_reader::DISPLAY_MANIFEST),
+            "dbu_per_micron=1000\ndisplay.0000=broken.gdisplay\n",
+        )
+        .unwrap();
         std::fs::write(directory.join("broken.gdisplay"), b"broken").unwrap();
-        let db = ChipViewDb::open(directory.join("geometry.manifest")).unwrap();
         let path = |id: &str, slack| {
             serde_json::json!({
                 "path_id": id,
                 "analysis_type": "setup",
-                "path_group": id,
+                "path_group": "clk",
                 "start_point": "in",
-                "end_point": format!("out_{id}"),
+                "end_point": "out",
                 "launch_clock": "clk",
                 "capture_clock": "clk",
                 "check_type": "setup",
@@ -1888,8 +2409,16 @@ mod tests {
         )
         .unwrap();
 
-        let mut state = TimingPanelState::load(&directory, &db);
-        assert!(crate::geometry_maps::assets(&manifest_path).is_err());
+        assert!(crate::geometry_maps::assets_with_authority(&archive, Some(&archive)).is_err());
+        let mut state = TimingPanelState::load(
+            &directory,
+            TimingSource {
+                session,
+                report_source: archive.clone(),
+                feature_source: None,
+                authority: Some(archive),
+            },
+        );
         assert!(state.has_paths());
         assert!(state.analysis.load_error.is_none());
         assert_eq!(state.analysis.corners.len(), 1);
@@ -1900,20 +2429,23 @@ mod tests {
             state.analysis.paths[state.selected_path.unwrap()].path_id,
             "tight"
         );
-        state.query = "OUT_WIDE".into();
-        assert_eq!(state.visible_path_indices().len(), 1);
-        assert_eq!(
-            state.analysis.paths[state.visible_path_indices()[0]].path_id,
-            "wide"
-        );
-        state.group = Some("tight".into());
-        assert!(state.visible_path_indices().is_empty());
-        state.query.clear();
-        assert_eq!(
-            state.analysis.paths[state.visible_path_indices()[0]].path_id,
-            "tight"
-        );
-        drop(db);
+        for (query, expected) in [("typical:wide", "wide"), ("", "wide"), ("tight", "tight")] {
+            state.select_ipc_path(query);
+            assert_eq!(
+                state.analysis.paths[state.selected_path.unwrap()].path_id,
+                expected
+            );
+        }
+        state.select_ipc_path("#0");
+        assert_eq!(state.selected_path, Some(0));
+        assert_eq!(state.select_ipc_path("#999"), None);
+        assert_eq!(state.selected_path, Some(0));
+        state.analysis.paths[1].path_id = "#0".into();
+        state.select_ipc_path("#0");
+        assert_eq!(state.selected_path, Some(1));
+        state.select_ipc_path("##0");
+        assert_eq!(state.selected_path, Some(0));
+        drop(state);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1981,13 +2513,105 @@ mod tests {
 
     fn route_shape(
         shape_id: u64,
-        layer_id: u16,
+        layer_id: u64,
         lx: i32,
         ly: i32,
         hx: i32,
         hy: i32,
     ) -> TimingRouteShape {
-        TimingRouteShape::wire(shape_id, layer_id, Rect32 { lx, ly, hx, hy })
+        TimingRouteShape {
+            shape_id,
+            layer_id,
+            bbox: Rect32 { lx, ly, hx, hy },
+            is_via: false,
+            via_id: None,
+        }
+    }
+
+    fn shortest_timing_route_shape_ids(
+        nodes: &[TimingRouteShape],
+        starts: &[usize],
+        sinks: &[usize],
+    ) -> Option<Vec<ShapeId>> {
+        let chain = make_timing_route_graph(nodes).chain(starts, sinks);
+        (!chain.is_empty()).then(|| chain.into_iter().map(|i| nodes[i].shape_id).collect())
+    }
+
+    #[test]
+    fn native_timing_route_seeds_only_on_endpoint_port_layers() {
+        let dir = crate::app::tests::temp_snapshot_dir("timing-port-layer");
+        let def = dir.join("route.def");
+        std::fs::write(
+            &def,
+            r#"
+VERSION 5.8 ;
+DESIGN timing_ports ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 10000 10000 ) ;
+PINS 2 ;
+- IN + NET n + DIRECTION INPUT + USE SIGNAL
+  + LAYER M1 ( -50 -50 ) ( 50 50 ) + PLACED ( 1000 1000 ) N ;
+- OUT + NET n + DIRECTION OUTPUT + USE SIGNAL
+  + LAYER M1 ( -50 -50 ) ( 50 50 ) + PLACED ( 5000 1000 ) N ;
+END PINS
+NETS 1 ;
+- n ( PIN IN ) ( PIN OUT ) + USE SIGNAL
+  + ROUTED M2 ( 1000 1000 ) ( 5000 1000 )
+  NEW M1 ( 1000 1000 ) ( 1000 2500 ) ( 5000 2500 ) ( 5000 1000 ) ;
+END NETS
+END DESIGN
+"#,
+        )
+        .unwrap();
+        let lef = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/chip-view-backend/tests/fixtures/placed_pin.lef");
+        let session = Arc::new(
+            BackendSession::open_lef_def(
+                &[lef.to_str().unwrap().to_owned()],
+                def.to_str().unwrap(),
+            )
+            .unwrap(),
+        );
+        let m1 = session
+            .layer_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.name == "M1")
+            .unwrap()
+            .id;
+        let source = TimingSource {
+            session,
+            report_source: def,
+            feature_source: None,
+            authority: None,
+        };
+        let mut query = TimingGeometryQuery::new(&source);
+        let endpoints = query.resolve_endpoint_pins(&[("", "IN"), ("", "OUT")]);
+        let ids = query.net_shapes("n");
+        let mut input = timing_stage("point");
+        input.pin = "IN".into();
+        input.instance.clear();
+        let mut output = input.clone();
+        output.pin = "OUT".into();
+        output.kind = "net_arc".into();
+        let trimmed = trim_net_route_shapes(
+            &mut query,
+            "n",
+            &ids,
+            (&input, endpoints[0].pin_bbox.unwrap()),
+            (&output, endpoints[1].pin_bbox.unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            trimmed.len(),
+            3,
+            "only the three physically connected M1 segments"
+        );
+        assert!(query
+            .route_nodes(&trimmed)
+            .iter()
+            .all(|node| node.layer_id == m1));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2007,22 +2631,17 @@ mod tests {
 
     #[test]
     fn shortest_route_crosses_layers_only_through_a_via() {
-        crate::v2_fixture::pair(|_, db| {
-            let mut nodes = vec![route_shape(1, 1, 400, 390, 430, 410)];
-            nodes.extend(db.shape_parts(3).map(TimingRouteShape::from));
-            nodes.push(route_shape(4, 3, 490, 460, 510, 490));
-            assert_eq!(
-                shortest_timing_route_shape_ids(&nodes, &[0], &[4]),
-                Some(vec![1, 3, 4])
-            );
+        let mut via = route_shape(2, 2, 8, -2, 12, 12);
+        via.is_via = true;
+        let nodes = vec![
+            route_shape(1, 1, 0, 0, 10, 10),
+            via,
+            route_shape(3, 3, 10, 0, 20, 10),
+        ];
 
-            // The top extends beyond the horizontal bottom metal. M1 cannot touch it.
-            nodes[0] = route_shape(1, 1, 490, 320, 510, 340);
-            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
-            // Inside the placement envelope, outside both arms of the cross.
-            nodes[0] = route_shape(1, 1, 400, 330, 435, 340);
-            assert_eq!(shortest_timing_route_shape_ids(&nodes, &[0], &[4]), None);
-        });
+        let route = shortest_timing_route_shape_ids(&nodes, &[0], &[2]).unwrap();
+
+        assert_eq!(route, vec![1, 2, 3]);
     }
 
     #[test]
@@ -2051,52 +2670,5 @@ mod tests {
         assert_eq!(endpoint.anchor_bbox, None);
         assert!(route.stages.is_empty());
         assert!(route.wire_shape_ids.is_empty());
-    }
-
-    #[test]
-    fn timing_route_trim_keeps_via_under_m2_pin_overlapping_m1_wire() {
-        crate::v2_fixture::pair(|_, db| {
-            let source = Rect32 {
-                lx: 800,
-                ly: 350,
-                hx: 850,
-                hy: 420,
-            };
-            let mut pin = db.query_endpoint_pin_primitives("U1", "A").pop().unwrap();
-            pin.layer_id = 3; // Move the pin to M2 without changing its XY projection.
-            let source = TimingStageGeometry::new(Some(source), vec![]);
-            let sink = TimingStageGeometry::new(Some(pin.bbox), vec![pin]);
-            assert_eq!(
-                trim_net_route_shapes(&db, &[2, 3], &source, &sink),
-                Some(vec![2, 3])
-            );
-        });
-    }
-
-    #[test]
-    fn timing_route_trim_keeps_three_layer_via_connection_in_v2() {
-        crate::v2_fixture::pair(|_v1, db| {
-            let nodes = db.shape_parts(3).collect::<Vec<_>>();
-            assert_eq!(
-                nodes
-                    .iter()
-                    .map(|part| part.layer_id)
-                    .collect::<BTreeSet<_>>(),
-                BTreeSet::from([1, 2, 3])
-            );
-            let anchor =
-                |lx, ly, hx, hy| TimingStageGeometry::new(Some(Rect32 { lx, ly, hx, hy }), vec![]);
-            let source = anchor(800, 350, 850, 420);
-            let top = anchor(490, 460, 510, 465);
-            let empty_corner = anchor(425, 335, 435, 340);
-            assert_eq!(
-                trim_net_route_shapes(&db, &[2, 3], &source, &top),
-                Some(vec![2, 3])
-            );
-            assert_eq!(
-                trim_net_route_shapes(&db, &[2, 3], &source, &empty_corner),
-                None
-            );
-        });
     }
 }

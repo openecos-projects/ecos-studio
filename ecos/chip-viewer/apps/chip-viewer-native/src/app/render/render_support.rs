@@ -4,6 +4,14 @@ use super::*;
 mod popup_heatmap;
 pub(super) use popup_heatmap::PopupHeatmap;
 
+#[derive(Clone, Copy)]
+pub(super) struct CanvasTransform {
+    pub world: Rect32,
+    pub canvas: egui::Rect,
+    pub zoom: f32,
+    pub pan: egui::Vec2,
+}
+
 pub(super) fn loading_canvas(ui: &mut egui::Ui, loading: &LoadingViewer) {
     let available = ui.available_size();
     let (rect, _) = ui.allocate_exact_size(available, egui::Sense::hover());
@@ -31,70 +39,93 @@ pub(super) fn color32(rgba: [u8; 4]) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
 }
 
+thread_local! {
+    static UI_THEME: std::cell::Cell<UiTheme> = const { std::cell::Cell::new(UiTheme::Dark) };
+}
+
 pub(super) fn ecos_canvas() -> egui::Color32 {
-    theme_fonts::palette([24, 24, 28], [250, 251, 253])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(244, 247, 251);
+    }
+    egui::Color32::from_rgb(24, 24, 28)
 }
 
 pub(super) fn ecos_panel() -> egui::Color32 {
-    theme_fonts::palette([34, 34, 38], [239, 242, 247])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(235, 240, 247);
+    }
+    egui::Color32::from_rgb(34, 34, 38)
 }
 
 pub(crate) fn ecos_border() -> egui::Color32 {
-    theme_fonts::palette([54, 54, 58], [177, 185, 198])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(203, 213, 225);
+    }
+    egui::Color32::from_rgb(54, 54, 58)
 }
 
 pub(super) fn ecos_text_primary() -> egui::Color32 {
-    theme_fonts::palette([227, 227, 232], [26, 34, 49])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(15, 23, 42);
+    }
+    egui::Color32::from_rgb(227, 227, 232)
 }
 
 pub(crate) fn ecos_text_secondary() -> egui::Color32 {
-    theme_fonts::palette([161, 161, 170], [74, 86, 104])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(51, 65, 85);
+    }
+    egui::Color32::from_rgb(161, 161, 170)
 }
 
 pub(super) fn ecos_info_text() -> egui::Color32 {
-    theme_fonts::palette([216, 216, 224], [40, 51, 70])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(15, 23, 42);
+    }
+    egui::Color32::from_rgb(216, 216, 224)
 }
 
 pub(crate) fn ecos_accent() -> egui::Color32 {
-    theme_fonts::palette([0, 191, 165], [0, 106, 92])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(2, 132, 119);
+    }
+    egui::Color32::from_rgb(0, 191, 165)
 }
 
 pub(crate) fn ecos_warning() -> egui::Color32 {
-    theme_fonts::palette([251, 191, 36], [143, 85, 0])
+    if UI_THEME.get() == UiTheme::Light {
+        return egui::Color32::from_rgb(145, 75, 0);
+    }
+    egui::Color32::from_rgb(251, 191, 36)
 }
 
 pub(super) fn apply_ecos_theme(ctx: &egui::Context, theme: UiTheme) {
-    theme_fonts::set_palette(theme);
-    ctx.set_theme(match theme {
-        UiTheme::Dark => egui::Theme::Dark,
-        UiTheme::Light => egui::Theme::Light,
-    });
-    let mut visuals = theme.visuals();
-    visuals.override_text_color = Some(ecos_text_primary());
-    visuals.panel_fill = ecos_panel();
-    visuals.window_fill = ecos_panel();
-    visuals.extreme_bg_color = ecos_canvas();
-    visuals.faint_bg_color = theme_fonts::palette([40, 40, 45], [230, 235, 242]);
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
-    visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.noninteractive.bg_fill = ecos_panel();
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.inactive.bg_fill = ecos_canvas();
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
-    visuals.widgets.hovered.bg_fill = theme_fonts::palette([39, 57, 57], [218, 237, 234]);
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    visuals.widgets.active.bg_fill = theme_fonts::palette([35, 72, 66], [195, 226, 220]);
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
-    for widgets in [
-        &mut visuals.widgets.inactive,
-        &mut visuals.widgets.hovered,
-        &mut visuals.widgets.active,
-    ] {
-        widgets.corner_radius = egui::CornerRadius::same(4);
+    UI_THEME.set(theme);
+    if theme == UiTheme::Light {
+        let mut visuals = egui::Visuals::light();
+        visuals.panel_fill = ecos_panel();
+        visuals.extreme_bg_color = ecos_canvas();
+        ctx.set_visuals(visuals);
+    } else {
+        let mut visuals = egui::Visuals::dark();
+        visuals.override_text_color = Some(ecos_text_primary());
+        visuals.panel_fill = ecos_panel();
+        visuals.window_fill = ecos_panel();
+        visuals.extreme_bg_color = ecos_canvas();
+        visuals.faint_bg_color = egui::Color32::from_rgb(40, 40, 45);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(0, 191, 165, 48);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        visuals.widgets.noninteractive.bg_fill = ecos_panel();
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.widgets.inactive.bg_fill = ecos_canvas();
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, ecos_border());
+        visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(39, 57, 57);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        visuals.widgets.active.bg_fill = egui::Color32::from_rgb(35, 72, 66);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, ecos_accent());
+        ctx.set_visuals(visuals);
     }
-    ctx.set_visuals(visuals);
-
     let mut style = (*ctx.style()).clone();
     style.spacing.button_padding = egui::vec2(8.0, 4.0);
     style.spacing.interact_size.y = 28.0;
@@ -112,8 +143,25 @@ pub(super) fn section_heading(ui: &mut egui::Ui, label: &str) {
 }
 
 pub(super) fn analysis_tab_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
-    let response =
-        ui.add(egui::Button::new(egui::RichText::new(label).small().strong()).selected(selected));
+    let width = match label {
+        "ANTENNA" => 64.0,
+        "CLOCK TREE" => 92.0,
+        _ => 52.0,
+    };
+    let response = ui.add_sized(
+        egui::vec2(width, 28.0),
+        egui::Button::new(
+            egui::RichText::new(label)
+                .strong()
+                .size(12.5)
+                .color(if selected {
+                    ecos_text_primary()
+                } else {
+                    ecos_text_secondary()
+                }),
+        )
+        .frame(false),
+    );
     if selected {
         ui.painter().line_segment(
             [
@@ -452,53 +500,112 @@ pub(super) fn info_panel_label(ui: &mut egui::Ui, text: impl Into<String>) {
     ui.label(egui::RichText::new(text).size(12.5).color(ecos_info_text()));
 }
 
-pub(super) fn success_color(ui: &egui::Ui) -> egui::Color32 {
-    if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(96, 222, 152)
-    } else {
-        egui::Color32::from_rgb(12, 111, 61)
-    }
-}
-
-pub(super) fn clean_card(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    let color = success_color(ui);
-    egui::Frame::group(ui.style())
-        .stroke(egui::Stroke::new(1.0, color))
-        .fill(color.gamma_multiply(0.09))
+pub(super) fn drc_type_card(ui: &mut egui::Ui, state: &mut DrcTypeState) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (icon, _) =
-                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                let point = |x, y| icon.min + egui::vec2(x, y);
-                ui.painter().add(egui::Shape::line(
-                    vec![point(1., 7.), point(5., 11.), point(13., 2.)],
-                    egui::Stroke::new(2., color),
-                ));
-                ui.colored_label(color, egui::RichText::new(text).strong());
+                ui.checkbox(&mut state.visible, "");
+                ui.label(
+                    egui::RichText::new(&state.name)
+                        .strong()
+                        .size(13.5)
+                        .color(ecos_text_primary()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(state.total_count.to_string())
+                            .size(12.5)
+                            .color(ecos_info_text()),
+                    );
+                });
             });
-        })
-        .response
+            let layer_summary = drc_layer_counts_summary(&state.layer_counts);
+            if !layer_summary.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(layer_summary)
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
+            }
+        });
 }
 
-pub(super) fn filter_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> bool {
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 20.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let cleared = ui.small_button("×").on_hover_text("Clear filter").clicked();
-            if cleared {
-                text.clear();
+pub(super) fn antenna_type_card(ui: &mut egui::Ui, state: &mut AntennaTypeState) {
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgb(30, 30, 34))
+        .stroke(egui::Stroke::new(1.0_f32, ecos_border()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut state.visible, "");
+                ui.label(
+                    egui::RichText::new(&state.name)
+                        .strong()
+                        .size(13.5)
+                        .color(ecos_text_primary()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(state.total_count.to_string())
+                            .size(12.5)
+                            .color(ecos_info_text()),
+                    );
+                });
+            });
+            let layer_summary = antenna_layer_counts_summary(&state.layer_counts);
+            if !layer_summary.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(layer_summary)
+                        .small()
+                        .color(ecos_text_secondary()),
+                );
             }
-            ui.add_sized(
-                [ui.available_width(), 20.0],
-                egui::TextEdit::singleline(text).hint_text(hint),
-            )
-            .changed()
-                || cleared
-        },
-    )
-    .inner
+        });
+}
+
+pub(super) fn drc_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
+    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
+    let mut parts = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .take(MAX_LAYER_SUMMARY_ITEMS)
+        .map(|(layer, count)| format!("{layer}: {count}"))
+        .collect::<Vec<_>>();
+    let omitted = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .count()
+        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
+    if omitted > 0 {
+        parts.push(format!("+{omitted} layers"));
+    }
+    parts.join("  ")
+}
+
+pub(super) fn antenna_layer_counts_summary(layer_counts: &BTreeMap<String, usize>) -> String {
+    const MAX_LAYER_SUMMARY_ITEMS: usize = 6;
+    let mut parts = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .take(MAX_LAYER_SUMMARY_ITEMS)
+        .map(|(layer, count)| format!("{layer}: {count}"))
+        .collect::<Vec<_>>();
+    let omitted = layer_counts
+        .iter()
+        .filter(|(_, count)| **count > 0)
+        .count()
+        .saturating_sub(MAX_LAYER_SUMMARY_ITEMS);
+    if omitted > 0 {
+        parts.push(format!("+{omitted} layers"));
+    }
+    parts.join("  ")
 }
 
 pub(super) fn single_line_query_text(text: &str) -> String {
@@ -513,17 +620,7 @@ pub(super) fn single_line_query_text(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn overview_tile_color(style: LayerStyle, shape_count: u32) -> egui::Color32 {
-    let [r, g, b, a] = gpu_overview::overview_tile_rgba(style, shape_count);
-    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-}
-
-pub(super) fn style_for_shape(
-    style: LayerStyle,
-    owner: Option<&OwnerRef>,
-    owner_category: Option<DrawingCategory>,
-) -> LayerStyle {
-    let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
+pub(super) fn style_for_owner_type(style: LayerStyle, owner_type: Option<OwnerType>) -> LayerStyle {
     let style = match owner_type {
         Some(OwnerType::Die | OwnerType::Core) => context_style(style, 170, 2),
         Some(OwnerType::Row) => context_style(style, 46, 1),
@@ -575,10 +672,6 @@ pub(super) fn style_for_shape(
     // above would otherwise mute it to dark gray.
     if owner_type == Some(OwnerType::InstanceHalo) {
         halo_texture_style(style)
-    } else if owner_type == Some(OwnerType::InstanceBBox) {
-        owner_category
-            .and_then(DrawingCategory::instance_class)
-            .map_or(style, |kind| kind.viewer_style_2d(style))
     } else {
         style
     }
@@ -699,14 +792,6 @@ pub(super) fn context_style(
     style
 }
 
-pub(super) fn layer_ui_states(
-    db: &ChipViewDb,
-    visibility: &BTreeMap<LayerId, bool>,
-    color_theme: chip_display::ColorTheme,
-) -> Vec<LayerUiState> {
-    layer_ui_states_from_summaries(db.layer_catalog(), visibility, color_theme)
-}
-
 pub(super) fn layer_ui_states_from_summaries(
     summaries: Vec<LayerSummary>,
     visibility: &BTreeMap<LayerId, bool>,
@@ -763,267 +848,6 @@ pub(super) enum ScreenShapePrimitive {
         center: egui::Pos2,
         radius: f32,
     },
-}
-
-#[cfg(test)]
-pub(super) fn paint_styled_shape_geometry(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    style: &LayerStyle,
-) -> usize {
-    let primitive = shape_screen_primitive(geometry, world, canvas, zoom, pan);
-    if !screen_primitive_bounds(primitive).intersects(canvas) {
-        return 0;
-    }
-
-    match primitive {
-        ScreenShapePrimitive::Rect(rect) => paint_styled_rect(painter, rect, canvas, *style),
-        ScreenShapePrimitive::Line { begin, end, width } => {
-            painter.line_segment(
-                [begin, end],
-                egui::Stroke::new(
-                    width.max(style.line_width_px as f32),
-                    color32(style.frame_rgba),
-                ),
-            );
-            1
-        }
-        ScreenShapePrimitive::Point { center, radius } => {
-            painter.circle_filled(center, radius, color32(style.frame_rgba));
-            1
-        }
-    }
-}
-
-#[cfg(test)]
-pub(super) fn paint_styled_rect(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    canvas: egui::Rect,
-    style: LayerStyle,
-) -> usize {
-    let visible_rect = rect.intersect(canvas);
-    if !visible_rect.is_positive() {
-        return 0;
-    }
-    let mut primitives = 0usize;
-    let can_pattern =
-        visible_rect.width() >= PATTERN_MIN_SIZE_PX && visible_rect.height() >= PATTERN_MIN_SIZE_PX;
-    let fill_color = color32(style.rgba);
-    match style.fill_pattern {
-        FillPattern::Hollow => {}
-        FillPattern::Solid => {
-            painter.rect_filled(visible_rect, 0.0, fill_color);
-            primitives += 1;
-        }
-        FillPattern::SparseDots if can_pattern => {
-            primitives += draw_pattern_dots(painter, visible_rect, fill_color, 9.0);
-        }
-        FillPattern::DenseDots if can_pattern => {
-            primitives += draw_pattern_dots(painter, visible_rect, fill_color, 5.0);
-        }
-        FillPattern::DiagonalHatch if can_pattern => {
-            primitives += draw_hatch(painter, visible_rect, fill_color, false);
-        }
-        FillPattern::CrossHatch if can_pattern => {
-            primitives += draw_hatch(painter, visible_rect, fill_color, true);
-        }
-        FillPattern::HorizontalHatch if can_pattern => {
-            primitives += draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Horizontal,
-                MAX_PATTERN_OPS_PER_SHAPE,
-            );
-        }
-        FillPattern::VerticalHatch if can_pattern => {
-            primitives += draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Vertical,
-                MAX_PATTERN_OPS_PER_SHAPE,
-            );
-        }
-        FillPattern::Grid if can_pattern => {
-            let first = draw_axis_hatch(
-                painter,
-                visible_rect,
-                fill_color,
-                HatchAxis::Horizontal,
-                MAX_PATTERN_OPS_PER_SHAPE / 2,
-            );
-            primitives += first
-                + draw_axis_hatch(
-                    painter,
-                    visible_rect,
-                    fill_color,
-                    HatchAxis::Vertical,
-                    MAX_PATTERN_OPS_PER_SHAPE - first.min(MAX_PATTERN_OPS_PER_SHAPE / 2),
-                );
-        }
-        FillPattern::XMark => {
-            painter.rect_filled(visible_rect, 0.0, fill_color);
-            primitives += 1;
-            if visible_rect.width() >= 6.0 && visible_rect.height() >= 6.0 {
-                primitives += draw_x_mark(
-                    painter,
-                    visible_rect,
-                    color32(style.frame_rgba),
-                    style.line_width_px.max(1) as f32,
-                );
-            }
-        }
-        _ => {}
-    }
-
-    if rect.width() >= MIN_SHAPE_SCREEN_SIZE || rect.height() >= MIN_SHAPE_SCREEN_SIZE {
-        let mut frame_rgba = style.frame_rgba;
-        if rect.width() < PATTERN_FRAME_FADE_SIZE_PX || rect.height() < PATTERN_FRAME_FADE_SIZE_PX {
-            frame_rgba[3] = frame_rgba[3].min(112);
-        }
-        painter.rect_stroke(
-            rect,
-            0.0,
-            egui::Stroke::new(style.line_width_px.max(1) as f32, color32(frame_rgba)),
-            egui::StrokeKind::Inside,
-        );
-        primitives += 1;
-    }
-    primitives
-}
-
-#[cfg(test)]
-pub(super) fn draw_pattern_dots(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    spacing: f32,
-) -> usize {
-    let x_start = rect.left() + 2.0;
-    let x_end = rect.right() - 2.0;
-    let y_start = rect.top() + 2.0;
-    let y_end = rect.bottom() - 2.0;
-    let x_source_count = pattern_sample_count(x_start, x_end, spacing);
-    let y_source_count = pattern_sample_count(y_start, y_end, spacing);
-    let (x_samples, y_samples) =
-        pattern_capped_grid(x_source_count, y_source_count, MAX_PATTERN_OPS_PER_SHAPE);
-    let mut count = 0usize;
-    for y_index in 0..y_samples {
-        let y =
-            pattern_sample_position(y_start, y_end, spacing, y_source_count, y_samples, y_index);
-        for x_index in 0..x_samples {
-            let x = pattern_sample_position(
-                x_start,
-                x_end,
-                spacing,
-                x_source_count,
-                x_samples,
-                x_index,
-            );
-            painter.circle_filled(egui::pos2(x, y), 0.8, color);
-            count += 1;
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn draw_hatch(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    cross: bool,
-) -> usize {
-    let first_limit = if cross {
-        MAX_PATTERN_OPS_PER_SHAPE / 2
-    } else {
-        MAX_PATTERN_OPS_PER_SHAPE
-    };
-    let mut count = draw_hatch_direction(painter, rect, color, false, first_limit);
-    if cross {
-        count += draw_hatch_direction(
-            painter,
-            rect,
-            color,
-            true,
-            MAX_PATTERN_OPS_PER_SHAPE - count.min(MAX_PATTERN_OPS_PER_SHAPE / 2),
-        );
-    }
-    count
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HatchAxis {
-    Horizontal,
-    Vertical,
-}
-
-#[cfg(test)]
-pub(super) fn draw_axis_hatch(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    axis: HatchAxis,
-    max_ops: usize,
-) -> usize {
-    let extent = match axis {
-        HatchAxis::Horizontal => rect.height(),
-        HatchAxis::Vertical => rect.width(),
-    };
-    let source_count = pattern_sample_count(4.0, extent, 10.0);
-    let sample_count = source_count.min(max_ops);
-    let mut count = 0usize;
-    for index in 0..sample_count {
-        let offset = pattern_sample_position(4.0, extent, 10.0, source_count, sample_count, index);
-        match axis {
-            HatchAxis::Horizontal => {
-                let y = rect.top() + offset;
-                if y <= rect.bottom() {
-                    painter.line_segment(
-                        [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                    count += 1;
-                }
-            }
-            HatchAxis::Vertical => {
-                let x = rect.left() + offset;
-                if x <= rect.right() {
-                    painter.line_segment(
-                        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                        egui::Stroke::new(1.0_f32, color),
-                    );
-                    count += 1;
-                }
-            }
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn draw_x_mark(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    width: f32,
-) -> usize {
-    let inset = 1.5_f32.min(rect.width() * 0.2).min(rect.height() * 0.2);
-    let rect = rect.shrink(inset);
-    if !rect.is_positive() {
-        return 0;
-    }
-    let stroke = egui::Stroke::new(width, color);
-    painter.line_segment([rect.left_top(), rect.right_bottom()], stroke);
-    painter.line_segment([rect.left_bottom(), rect.right_top()], stroke);
-    2
 }
 
 pub(super) fn paint_render_stats_overlay(
@@ -1128,124 +952,6 @@ pub(super) fn record_render_stats(stats: &CanvasRenderStats) {
     }
 }
 
-pub(super) fn shape_label_info(
-    geometry: &ShapeGeometry,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    shape_id: ShapeId,
-) -> Option<GpuCachedLabel> {
-    let ShapeGeometry::Rect(_) = geometry else {
-        return None;
-    };
-    let owner = owner?;
-    let owner_type = OwnerType::from_raw(owner.owner_type)?;
-    let owner_name = owner_name?.trim();
-    let kind = shape_label_kind(owner_type, owner)?;
-    let text = shape_label_text(kind, owner_type, owner, owner_name)?;
-    let key = shape_label_key(kind, owner, owner_name);
-
-    Some(GpuCachedLabel {
-        shape_id,
-        key,
-        text,
-        kind,
-    })
-}
-
-pub(super) fn shape_label_kind(owner_type: OwnerType, owner: &OwnerRef) -> Option<ShapeLabelKind> {
-    Some(match owner_type {
-        OwnerType::IoPinPortShape => ShapeLabelKind::IoPin,
-        OwnerType::PinPortShape if owner.path0 == 0 => ShapeLabelKind::IoPin,
-        OwnerType::PinPortShape | OwnerType::InstancePinPortShape => ShapeLabelKind::Pin,
-        OwnerType::NetWireSegment => ShapeLabelKind::Net,
-        OwnerType::SpecialWireSegment => ShapeLabelKind::Pdn,
-        OwnerType::InstanceBBox => ShapeLabelKind::Instance,
-        _ => return None,
-    })
-}
-
-pub(super) fn shape_label_candidate(
-    geometry: ShapeGeometry,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    selected: bool,
-    highlighted: bool,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> Option<ShapeLabelCandidate> {
-    let ShapeGeometry::Rect(rect) = geometry else {
-        return None;
-    };
-    let screen_rect = shape_screen_rect(rect, world, canvas, zoom, pan);
-    let visible_rect = screen_rect.intersect(canvas);
-    if !screen_rect.is_positive() || !visible_rect.is_positive() {
-        return None;
-    }
-
-    let owner = owner?;
-    let owner_type = OwnerType::from_raw(owner.owner_type)?;
-    let owner_name = owner_name?.trim();
-    let kind = shape_label_kind(owner_type, owner)?;
-    let text = shape_label_text(kind, owner_type, owner, owner_name)?;
-    let key = shape_label_key(kind, owner, owner_name);
-
-    Some(ShapeLabelCandidate {
-        key,
-        anchor_rect: screen_rect,
-        text,
-        kind,
-        rank_area: visible_rect.area(),
-        selected,
-        highlighted,
-    })
-}
-
-pub(super) fn shape_label_text(
-    kind: ShapeLabelKind,
-    owner_type: OwnerType,
-    owner: &OwnerRef,
-    owner_name: &str,
-) -> Option<String> {
-    let text = match kind {
-        ShapeLabelKind::Pin
-            if matches!(
-                owner_type,
-                OwnerType::PinPortShape | OwnerType::InstancePinPortShape
-            ) && owner.path0 != 0 =>
-        {
-            local_shape_label_name(owner_name)
-        }
-        _ => owner_name,
-    }
-    .trim();
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-pub(super) fn local_shape_label_name(name: &str) -> &str {
-    name.rsplit_once('/')
-        .map(|(_, local_name)| local_name)
-        .unwrap_or(name)
-}
-
-pub(super) fn shape_label_key(
-    kind: ShapeLabelKind,
-    owner: &OwnerRef,
-    owner_name: &str,
-) -> ShapeLabelKey {
-    match kind {
-        ShapeLabelKind::IoPin | ShapeLabelKind::Net | ShapeLabelKind::Pdn => ShapeLabelKey::Named {
-            kind,
-            text: owner_name.trim().to_string(),
-        },
-        ShapeLabelKind::Pin | ShapeLabelKind::Instance => ShapeLabelKey::Owner {
-            owner_type: owner.owner_type,
-            owner_id: owner.owner_id,
-        },
-    }
-}
-
 pub(super) fn paint_shape_label_overlay(
     painter: &egui::Painter,
     overlay: &ShapeLabelOverlay,
@@ -1277,13 +983,6 @@ pub(super) fn paint_shape_label_overlay(
 
     let font = egui::FontId::proportional(overlay.font_size);
     let clipped = painter.with_clip_rect(clip_rect);
-    if overlay.kind.is_pin() {
-        clipped.rect_filled(
-            overlay.rect.expand(2.0),
-            4.0,
-            egui::Color32::from_rgba_unmultiplied(6, 10, 18, 225),
-        );
-    }
     let galley = painter.layout_no_wrap(overlay.text.clone(), font, color);
     let angle = if overlay.vertical {
         std::f32::consts::FRAC_PI_2
@@ -1308,104 +1007,6 @@ pub(super) fn paint_shape_label_overlay(
     true
 }
 
-#[cfg(test)]
-pub(super) fn draw_hatch_direction(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    color: egui::Color32,
-    reverse: bool,
-    max_ops: usize,
-) -> usize {
-    let width = rect.width().floor();
-    let height = rect.height().floor();
-    let offset_start = -height;
-    let offset_end = (width - 3.0).max(offset_start);
-    let source_count = pattern_sample_count(offset_start, offset_end, 8.0);
-    let sample_count = source_count.min(max_ops);
-    let mut count = 0usize;
-    for index in 0..sample_count {
-        let offset = pattern_sample_position(
-            offset_start,
-            offset_end,
-            8.0,
-            source_count,
-            sample_count,
-            index,
-        );
-        let begin = (-offset).max(0.0).min(height);
-        let end = (width - offset).min(height);
-        if end - begin >= 3.0 {
-            let x0 = rect.left() + offset + begin;
-            let x1 = rect.left() + offset + end;
-            let (y0, y1) = if reverse {
-                (rect.bottom() - begin, rect.bottom() - end)
-            } else {
-                (rect.top() + begin, rect.top() + end)
-            };
-            painter.line_segment(
-                [egui::pos2(x0, y0), egui::pos2(x1, y1)],
-                egui::Stroke::new(1.0_f32, color),
-            );
-            count += 1;
-        }
-    }
-    count
-}
-
-#[cfg(test)]
-pub(super) fn pattern_sample_count(start: f32, end: f32, spacing: f32) -> usize {
-    if !start.is_finite() || !end.is_finite() || !spacing.is_finite() || spacing <= 0.0 {
-        return 0;
-    }
-    if end < start {
-        return 0;
-    }
-    ((end - start) / spacing).floor() as usize + 1
-}
-
-#[cfg(test)]
-pub(super) fn pattern_sample_position(
-    start: f32,
-    end: f32,
-    spacing: f32,
-    source_count: usize,
-    samples: usize,
-    index: usize,
-) -> f32 {
-    if source_count <= samples || samples <= 1 {
-        return start + index as f32 * spacing;
-    }
-    start + (end - start) * index as f32 / (samples - 1) as f32
-}
-
-#[cfg(test)]
-pub(super) fn pattern_capped_grid(
-    horizontal: usize,
-    vertical: usize,
-    max_ops: usize,
-) -> (usize, usize) {
-    if horizontal == 0 || vertical == 0 || max_ops == 0 {
-        return (0, 0);
-    }
-    if horizontal.saturating_mul(vertical) <= max_ops {
-        return (horizontal, vertical);
-    }
-
-    let aspect = horizontal as f32 / vertical as f32;
-    let mut horizontal_samples = ((max_ops as f32 * aspect).sqrt() as usize)
-        .max(1)
-        .min(horizontal);
-    let mut vertical_samples = (max_ops / horizontal_samples).max(1).min(vertical);
-    while horizontal_samples.saturating_mul(vertical_samples) > max_ops {
-        if horizontal_samples >= vertical_samples {
-            horizontal_samples = horizontal_samples.saturating_sub(1).max(1);
-        } else {
-            vertical_samples = vertical_samples.saturating_sub(1).max(1);
-        }
-    }
-    (horizontal_samples, vertical_samples)
-}
-
 pub(super) fn shape_screen_primitive(
     geometry: ShapeGeometry,
     world: Rect32,
@@ -1414,7 +1015,7 @@ pub(super) fn shape_screen_primitive(
     pan: egui::Vec2,
 ) -> ScreenShapePrimitive {
     match geometry {
-        ShapeGeometry::Rect(rect) => {
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => {
             ScreenShapePrimitive::Rect(shape_screen_rect(rect, world, canvas, zoom, pan))
         }
         ShapeGeometry::Line(line) => {
@@ -1468,29 +1069,6 @@ pub(super) fn paint_shape_overlay(
         }
     }
     true
-}
-
-pub(super) fn search_highlight_outer_stroke() -> egui::Stroke {
-    egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(255, 64, 192))
-}
-
-pub(super) fn search_highlight_inner_stroke() -> egui::Stroke {
-    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 248, 210))
-}
-
-pub(super) fn clock_tree_highlight_strokes(
-    role: clock_tree::ClockTreeHighlightRole,
-) -> (egui::Stroke, egui::Stroke) {
-    match role {
-        clock_tree::ClockTreeHighlightRole::Parent => (
-            egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(74, 222, 128)),
-            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(226, 255, 238)),
-        ),
-        clock_tree::ClockTreeHighlightRole::Child => (
-            egui::Stroke::new(4.0_f32, egui::Color32::from_rgb(255, 166, 64)),
-            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 244, 220)),
-        ),
-    }
 }
 
 pub(super) fn clock_tree_node_marker_vertices(
@@ -1550,49 +1128,6 @@ pub(super) fn paint_clock_tree_node_markers(
             stroke,
         ));
     }
-}
-
-pub(super) fn paint_clock_tree_highlight_overlay(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    role: clock_tree::ClockTreeHighlightRole,
-) -> bool {
-    let (outer, inner) = clock_tree_highlight_strokes(role);
-    paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, outer)
-        | paint_shape_overlay(painter, geometry, world, canvas, zoom, pan, inner)
-}
-
-pub(super) fn paint_search_highlight_overlay(
-    painter: &egui::Painter,
-    geometry: ShapeGeometry,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> bool {
-    let outer = paint_shape_overlay(
-        painter,
-        geometry,
-        world,
-        canvas,
-        zoom,
-        pan,
-        search_highlight_outer_stroke(),
-    );
-    let inner = paint_shape_overlay(
-        painter,
-        geometry,
-        world,
-        canvas,
-        zoom,
-        pan,
-        search_highlight_inner_stroke(),
-    );
-    outer || inner
 }
 
 pub(super) fn drc_overlay_primary_color() -> egui::Color32 {
@@ -1774,12 +1309,16 @@ pub(super) fn paint_parameterized_grid_overlay(
     visibility: ObjectVisibility,
     viewport: Rect32,
     grid_bounds: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
+    transform: CanvasTransform,
 ) -> usize {
+    let CanvasTransform {
+        world,
+        canvas,
+        zoom,
+        pan,
+    } = transform;
     let mut drawn = 0usize;
+    let scale = world_to_screen_scale(world, canvas, zoom);
     for grid in grids {
         if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
             continue;
@@ -1788,6 +1327,11 @@ pub(super) fn paint_parameterized_grid_overlay(
             continue;
         };
         let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        // Repeated strokes blend over the entire canvas when the pitch is
+        // smaller than a stroke and its antialiasing fringe.
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
         let Some(grid_viewport) = intersect_rect(viewport, grid_bounds) else {
             continue;
         };
@@ -1811,15 +1355,77 @@ pub(super) fn paint_parameterized_grid_overlay(
     drawn
 }
 
-#[path = "flyline_dashes.rs"]
-mod flyline_dashes;
-use flyline_dashes::FlylineDashes;
+pub(super) fn paint_native_grid_overlay(
+    painter: &egui::Painter,
+    scene: &native_canvas::NativeCanvasScene,
+    layers: &[LayerUiState],
+    visibility: ObjectVisibility,
+    viewport: Rect32,
+    transform: CanvasTransform,
+) -> usize {
+    let CanvasTransform {
+        world,
+        canvas,
+        zoom,
+        pan,
+    } = transform;
+    let scale = world_to_screen_scale(world, canvas, zoom);
+    let mut ids = Vec::new();
+    let mut strokes = std::collections::HashMap::new();
+    for (id, grid) in scene.styled_grid_definitions() {
+        if !parameterized_grid_is_visible(grid, layers, visibility, zoom) {
+            continue;
+        }
+        let Some(owner_type) = grid_owner_type(grid) else {
+            continue;
+        };
+        let stroke = parameterized_grid_stroke(grid, layers, owner_type);
+        if grid.step as f64 * f64::from(scale) < f64::from(stroke.width + 1.0) {
+            continue;
+        }
+        ids.push(id);
+        strokes.insert(id, stroke);
+    }
+    if ids.is_empty() {
+        return 0;
+    }
+    let bounds = chip_view_backend::QueryRect {
+        ll_x: viewport.lx,
+        ll_y: viewport.ly,
+        ur_x: viewport.hx,
+        ur_y: viewport.hy,
+    };
+    match scene.session().query_grid_lines(&bounds, &ids) {
+        Ok(lines) => {
+            for line in &lines {
+                let begin = Point32 {
+                    x: line.x1,
+                    y: line.y1,
+                };
+                let end = Point32 {
+                    x: line.x2,
+                    y: line.y2,
+                };
+                painter.line_segment(
+                    [
+                        world_to_screen_point(begin, world, canvas, zoom, pan),
+                        world_to_screen_point(end, world, canvas, zoom, pan),
+                    ],
+                    strokes[&line.grid_id],
+                );
+            }
+            lines.len()
+        }
+        Err(error) => {
+            log::warn!("native grid viewport query failed: {error}");
+            0
+        }
+    }
+}
 
 /// Flylines collapse into visual noise below this on-screen span, so they
 /// are skipped entirely (most valuable at extreme zoom-out).
 const FLYLINE_MIN_SCREEN_SPAN_PX: f32 = 6.0;
-const FLYLINE_SINK_MIN_LENGTH_PX: f32 = 14.0;
-const FLYLINE_SINK_RADIUS_PX: f32 = 1.5;
 /// Per-frame caps for flyline painting. Without them, a full-chip view of a
 /// multi-million-pin design pushes hundreds of thousands of dashed segments
 /// into the painter every frame, which exhausts memory while zooming.
@@ -1831,30 +1437,16 @@ pub(super) fn paint_unrouted_net_guides(
     guides: &[UnroutedNetGuide],
     visibility: ObjectVisibility,
     viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
+    transform: CanvasTransform,
 ) -> usize {
-    paint_unrouted_net_guides_with_overrides(
-        painter, guides, visibility, viewport, world, canvas, zoom, pan, None,
-    )
-}
-
-pub(super) fn paint_unrouted_net_guides_with_overrides(
-    painter: &egui::Painter,
-    guides: &[UnroutedNetGuide],
-    visibility: ObjectVisibility,
-    viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    overrides: Option<&BTreeMap<String, bool>>,
-) -> usize {
-    let selected = select_guide_lines(
-        guides, visibility, viewport, world, canvas, zoom, pan, overrides,
-    );
+    let CanvasTransform {
+        world,
+        canvas,
+        zoom,
+        pan,
+    } = transform;
+    let selected =
+        select_unrouted_net_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan);
     let clip = painter.clip_rect();
     let cull = clip != canvas
         && painter.ctx().tessellation_options(|options| {
@@ -1870,23 +1462,21 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
         if painted_hub_for != Some(guide_index) {
             painted_hub_for = Some(guide_index);
             if canvas.contains(hub) {
-                let radius = if guide.directed { 3.0 } else { 2.5 };
-                painter.circle_filled(hub, radius, stroke.color);
+                painter.circle_filled(hub, 2.5, stroke.color);
             }
         }
         let endpoint =
             world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
-        let clip_margin = flyline_clip_margin(guide);
-        let dashes = FlylineDashes::clipped(hub, endpoint, canvas.expand(clip_margin));
-        drawn += usize::from(dashes.as_ref().is_some_and(|dashes| dashes.len() != 0));
+        let mut segments = dash_segments(hub, endpoint, 8.0, 5.0).peekable();
+        drawn += usize::from(segments.peek().is_some());
         if cull
             && !screen_line_bounds(hub, endpoint)
-                .expand(clip_margin)
+                .expand(stroke.width)
                 .intersects(clip)
         {
             continue;
         }
-        for [begin, end] in dashes.iter().flat_map(FlylineDashes::segments) {
+        for [begin, end] in segments {
             if !cull
                 || screen_line_bounds(begin, end)
                     .expand(stroke.width)
@@ -1894,11 +1484,6 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
             {
                 painter.line_segment([begin, end], stroke);
             }
-        }
-        if flyline_has_sink_marker(guide, hub, endpoint, canvas)
-            && (!cull || clip.expand(FLYLINE_SINK_RADIUS_PX).contains(endpoint))
-        {
-            painter.circle_filled(endpoint, FLYLINE_SINK_RADIUS_PX, stroke.color);
         }
     }
     drawn
@@ -1911,7 +1496,6 @@ pub(super) fn paint_unrouted_net_guides_with_overrides(
 /// within `FLYLINE_MAX_LINES_PER_FRAME` and a segment budget within
 /// `FLYLINE_MAX_SEGMENTS_PER_FRAME`, so panning and zooming paint a bounded
 /// amount of work instead of every flyline in the design.
-#[cfg(test)]
 pub(super) fn select_unrouted_net_guide_lines(
     guides: &[UnroutedNetGuide],
     visibility: ObjectVisibility,
@@ -1921,46 +1505,10 @@ pub(super) fn select_unrouted_net_guide_lines(
     zoom: f32,
     pan: egui::Vec2,
 ) -> Vec<(usize, usize)> {
-    select_guide_lines(guides, visibility, viewport, world, canvas, zoom, pan, None)
-}
-
-fn select_guide_lines(
-    guides: &[UnroutedNetGuide],
-    visibility: ObjectVisibility,
-    viewport: Rect32,
-    world: Rect32,
-    canvas: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-    overrides: Option<&BTreeMap<String, bool>>,
-) -> Vec<(usize, usize)> {
-    let expanded_viewport = union_rect(
-        viewport,
-        screen_to_world_rect(
-            canvas.expand(FLYLINE_SINK_RADIUS_PX),
-            world,
-            canvas,
-            zoom,
-            pan,
-        ),
-    );
-    let visible_pin_end = |hub, hub_world, pin, line_clip| {
-        if pin == hub_world {
-            return None;
-        }
-        let end = world_to_screen_point(pin, world, canvas, zoom, pan);
-        screen_line_bounds(hub, end)
-            .intersects(line_clip)
-            .then_some(end)
-    };
     let mut total_lines = 0usize;
     let mut visible_guides = Vec::new();
     for (guide_index, guide) in guides.iter().enumerate() {
-        let visible = match overrides.and_then(|overrides| overrides.get(&guide.net_name)) {
-            Some(shown) => *shown && guide.bbox.intersects(expanded_viewport),
-            None => unrouted_net_guide_is_visible(guide, visibility, expanded_viewport),
-        };
-        if !visible {
+        if !unrouted_net_guide_is_visible(guide, visibility, viewport) {
             continue;
         }
         if flyline_screen_span_px(guide.bbox, world, canvas, zoom, pan) < FLYLINE_MIN_SCREEN_SPAN_PX
@@ -1968,16 +1516,18 @@ fn select_guide_lines(
             continue;
         }
         let hub = world_to_screen_point(guide.hub, world, canvas, zoom, pan);
-        let line_clip = canvas.expand(flyline_clip_margin(guide));
-        let line_count = guide
+        let pin_hits: Vec<usize> = guide
             .pin_centers
             .iter()
-            .filter(|&&pin| visible_pin_end(hub, guide.hub, pin, line_clip).is_some())
-            .count();
-        if line_count != 0 {
-            total_lines += line_count;
-            visible_guides.push((guide_index, hub));
-        }
+            .enumerate()
+            .filter(|(_, pin)| {
+                screen_line_bounds(hub, world_to_screen_point(**pin, world, canvas, zoom, pan))
+                    .intersects(canvas)
+            })
+            .map(|(pin_index, _)| pin_index)
+            .collect();
+        total_lines += pin_hits.len();
+        visible_guides.push((guide_index, guide, hub, pin_hits));
     }
     if total_lines == 0 {
         return Vec::new();
@@ -1986,22 +1536,15 @@ fn select_guide_lines(
     let mut selected = Vec::new();
     let mut line_no = 0usize;
     let mut segments_left = FLYLINE_MAX_SEGMENTS_PER_FRAME;
-    for (guide_index, hub) in visible_guides {
-        let guide = &guides[guide_index];
-        let line_clip = canvas.expand(flyline_clip_margin(guide));
-        for (pin_index, &pin) in guide.pin_centers.iter().enumerate() {
-            let Some(end) = visible_pin_end(hub, guide.hub, pin, line_clip) else {
-                continue;
-            };
+    for (guide_index, guide, hub, pin_hits) in visible_guides {
+        for pin_index in pin_hits {
             let take_line = line_no.is_multiple_of(stride);
             line_no += 1;
             if !take_line {
                 continue;
             }
-            let segment_count = FlylineDashes::clipped(hub, end, line_clip)
-                .as_ref()
-                .map_or(0, FlylineDashes::len)
-                + usize::from(flyline_has_sink_marker(guide, hub, end, canvas));
+            let end = world_to_screen_point(guide.pin_centers[pin_index], world, canvas, zoom, pan);
+            let segment_count = dashed_line_segment_count(hub, end, 8.0, 5.0);
             if segment_count > segments_left {
                 continue;
             }
@@ -2010,23 +1553,6 @@ fn select_guide_lines(
         }
     }
     selected
-}
-
-fn flyline_clip_margin(guide: &UnroutedNetGuide) -> f32 {
-    unrouted_net_guide_stroke(net_kind_drawing_category(Some(&guide.net_kind)))
-        .width
-        .max(FLYLINE_SINK_RADIUS_PX)
-}
-
-fn flyline_has_sink_marker(
-    guide: &UnroutedNetGuide,
-    hub: egui::Pos2,
-    sink: egui::Pos2,
-    canvas: egui::Rect,
-) -> bool {
-    guide.directed
-        && canvas.expand(FLYLINE_SINK_RADIUS_PX).contains(sink)
-        && (sink - hub).length_sq() >= FLYLINE_SINK_MIN_LENGTH_PX.powi(2)
 }
 
 pub(super) fn flyline_screen_span_px(
@@ -2040,8 +1566,7 @@ pub(super) fn flyline_screen_span_px(
     screen.width().hypot(screen.height())
 }
 
-/// Segment count of an unclipped dashed line without allocating.
-#[cfg(test)]
+/// Segment count of a dashed line without allocating.
 pub(super) fn dashed_line_segment_count(
     begin: egui::Pos2,
     end: egui::Pos2,
@@ -2399,13 +1924,16 @@ pub(super) fn layout_canvas_rect(frame: egui::Rect) -> egui::Rect {
 pub(super) fn paint_coordinate_rulers(
     painter: &egui::Painter,
     frame: egui::Rect,
-    canvas: egui::Rect,
-    world: Rect32,
-    zoom: f32,
-    pan: egui::Vec2,
+    transform: CanvasTransform,
     unit: CoordinateUnit,
     dbu_per_micron: Option<u32>,
 ) {
+    let CanvasTransform {
+        world,
+        canvas,
+        zoom,
+        pan,
+    } = transform;
     let scale = world_to_screen_scale(world, canvas, zoom);
     if !scale.is_finite() || scale <= 0.0 || !canvas.is_positive() {
         return;
@@ -2416,8 +1944,8 @@ pub(super) fn paint_coordinate_rulers(
         frame.right_bottom(),
     );
     let vertical = egui::Rect::from_min_max(frame.left_top(), canvas.left_bottom());
-    let background = theme_fonts::palette([34, 35, 39], [232, 237, 242]);
-    let tick_color = theme_fonts::palette([91, 94, 101], [121, 133, 147]);
+    let background = egui::Color32::from_rgb(34, 35, 39);
+    let tick_color = egui::Color32::from_rgb(91, 94, 101);
     let text_color = ecos_text_secondary();
     painter.rect_filled(horizontal, 0.0, background);
     painter.rect_filled(vertical, 0.0, background);
@@ -2598,12 +2126,14 @@ pub(super) fn orthogonal_ruler_point(anchor: Point32, pointer: Point32) -> Point
     }
 }
 
-pub(super) fn nearest_ruler_edge_snap(
-    anchor: Option<Point32>,
+pub(super) fn nearest_orthogonal_edge_snap(
+    anchor: Point32,
     pointer: Point32,
     rects: &[Rect32],
     radius: i32,
 ) -> Option<Point32> {
+    let locked = orthogonal_ruler_point(anchor, pointer);
+    let horizontal = locked.y == anchor.y;
     let max_distance_squared = i128::from(radius.max(0)).pow(2);
     let mut nearest: Option<(i128, Point32)> = None;
     let mut consider = |point: Point32| {
@@ -2618,23 +2148,6 @@ pub(super) fn nearest_ruler_edge_snap(
     };
 
     for rect in rects {
-        if rect.lx > rect.hx || rect.ly > rect.hy {
-            continue;
-        }
-        let Some(anchor) = anchor else {
-            let x = pointer.x.clamp(rect.lx, rect.hx);
-            let y = pointer.y.clamp(rect.ly, rect.hy);
-            for point in [
-                Point32 { x, y: rect.ly },
-                Point32 { x, y: rect.hy },
-                Point32 { x: rect.lx, y },
-                Point32 { x: rect.hx, y },
-            ] {
-                consider(point);
-            }
-            continue;
-        };
-        let horizontal = orthogonal_ruler_point(anchor, pointer).y == anchor.y;
         if horizontal && (rect.ly..=rect.hy).contains(&anchor.y) {
             consider(Point32 {
                 x: rect.lx,
@@ -2656,6 +2169,122 @@ pub(super) fn nearest_ruler_edge_snap(
         }
     }
     nearest.map(|(_, point)| point)
+}
+
+pub(super) fn ruler_distances(points: &[Point32], preview: Option<Point32>) -> (i64, i64) {
+    let mut x_distance = 0i64;
+    let mut y_distance = 0i64;
+    let mut add_segment = |begin: Point32, end: Point32| {
+        x_distance += (i64::from(end.x) - i64::from(begin.x)).abs();
+        y_distance += (i64::from(end.y) - i64::from(begin.y)).abs();
+    };
+    for pair in points.windows(2) {
+        add_segment(pair[0], pair[1]);
+    }
+    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
+        add_segment(begin, end);
+    }
+    (x_distance, y_distance)
+}
+
+pub(super) fn ruler_status_line(
+    points: &[Point32],
+    preview: Option<Point32>,
+    active: bool,
+    unit: CoordinateUnit,
+    dbu_per_micron: Option<u32>,
+) -> Option<String> {
+    (!points.is_empty()).then(|| {
+        let (x_distance, y_distance) = ruler_distances(points, preview);
+        format!(
+            "ruler{}: X {}, Y {}",
+            if active { "" } else { " done" },
+            format_distance_i64(x_distance, unit, dbu_per_micron),
+            format_distance_i64(y_distance, unit, dbu_per_micron)
+        )
+    })
+}
+
+pub(super) fn paint_orthogonal_ruler(
+    painter: &egui::Painter,
+    points: &[Point32],
+    preview: Option<Point32>,
+    snap_point: Option<Point32>,
+    transform: CanvasTransform,
+    unit: CoordinateUnit,
+    dbu_per_micron: Option<u32>,
+) {
+    let CanvasTransform {
+        world,
+        canvas,
+        zoom,
+        pan,
+    } = transform;
+    if points.is_empty() {
+        return;
+    }
+    let color = egui::Color32::from_rgb(240, 197, 78);
+    let stroke = egui::Stroke::new(1.75, color);
+    let paint_segment = |begin: Point32, end: Point32, pending: bool| {
+        let begin_screen = world_to_screen_point(begin, world, canvas, zoom, pan);
+        let end_screen = world_to_screen_point(end, world, canvas, zoom, pan);
+        if pending {
+            paint_dashed_line(painter, begin_screen, end_screen, stroke, 6.0, 4.0);
+        } else {
+            painter.line_segment([begin_screen, end_screen], stroke);
+        }
+        if begin == end {
+            return;
+        }
+        let horizontal = begin.y == end.y;
+        let distance = if horizontal {
+            (i64::from(end.x) - i64::from(begin.x)).abs()
+        } else {
+            (i64::from(end.y) - i64::from(begin.y)).abs()
+        };
+        let label = format!(
+            "{} {}",
+            if horizontal { "X" } else { "Y" },
+            format_distance_i64(distance, unit, dbu_per_micron)
+        );
+        let midpoint = begin_screen + (end_screen - begin_screen) * 0.5;
+        let (position, align) = if horizontal {
+            (
+                midpoint + egui::vec2(0.0, -5.0),
+                egui::Align2::CENTER_BOTTOM,
+            )
+        } else {
+            (midpoint + egui::vec2(5.0, 0.0), egui::Align2::LEFT_CENTER)
+        };
+        painter.text(
+            position + egui::vec2(1.0, 1.0),
+            align,
+            &label,
+            egui::FontId::monospace(11.0),
+            egui::Color32::from_black_alpha(220),
+        );
+        painter.text(position, align, label, egui::FontId::monospace(11.0), color);
+    };
+
+    for pair in points.windows(2) {
+        paint_segment(pair[0], pair[1], false);
+    }
+    if let (Some(begin), Some(end)) = (points.last().copied(), preview) {
+        paint_segment(begin, end, true);
+    }
+    for point in points {
+        let screen = world_to_screen_point(*point, world, canvas, zoom, pan);
+        painter.circle_filled(screen, 3.25, color);
+        painter.circle_stroke(screen, 4.25, egui::Stroke::new(1.0, ecos_canvas()));
+    }
+    if let Some(point) = preview {
+        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
+        painter.circle_stroke(screen, 3.5, egui::Stroke::new(1.5, color));
+    }
+    if let Some(point) = snap_point {
+        let screen = world_to_screen_point(point, world, canvas, zoom, pan);
+        painter.circle_stroke(screen, 6.5, egui::Stroke::new(1.5, color));
+    }
 }
 
 pub(super) fn paint_ruler_tool_icon(
@@ -2707,16 +2336,9 @@ pub(super) fn screen_primitive_bounds(primitive: ScreenShapePrimitive) -> egui::
     }
 }
 
-pub(super) fn world_center_dbu(world: Rect32) -> [f64; 2] {
-    [
-        (f64::from(world.lx) + f64::from(world.hx)) * 0.5,
-        (f64::from(world.ly) + f64::from(world.hy)) * 0.5,
-    ]
-}
-
 pub(super) fn world_to_screen_scale(world: Rect32, canvas: egui::Rect, zoom: f32) -> f32 {
-    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
-    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
+    let world_width = (world.hx - world.lx).max(1) as f32;
+    let world_height = (world.hy - world.ly).max(1) as f32;
     let base_scale = (canvas.width() / world_width).min(canvas.height() / world_height);
     base_scale * zoom.max(0.001)
 }
@@ -2729,11 +2351,12 @@ pub(super) fn world_to_screen_point(
     pan: egui::Vec2,
 ) -> egui::Pos2 {
     let scale = world_to_screen_scale(world, canvas, zoom);
-    let [world_cx, world_cy] = world_center_dbu(world);
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
     let center = canvas.center() + pan;
     egui::pos2(
-        center.x + (f64::from(point.x) - world_cx) as f32 * scale,
-        center.y - (f64::from(point.y) - world_cy) as f32 * scale,
+        center.x + (point.x as f32 - world_cx) * scale,
+        center.y - (point.y as f32 - world_cy) * scale,
     )
 }
 
@@ -2797,15 +2420,14 @@ pub(super) fn screen_to_world_rect(
 ) -> Rect32 {
     // Large DBU extents can legitimately render below 0.001 pixels per DBU.
     // Invert the actual drawing scale so the viewport still covers the canvas.
-    let scale = f64::from(world_to_screen_scale(world, canvas, zoom));
-    let [world_cx, world_cy] = world_center_dbu(world);
-    let center = canvas.center();
+    let scale = world_to_screen_scale(world, canvas, zoom);
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let center = canvas.center() + pan;
     let to_world = |pos: egui::Pos2| -> (i32, i32) {
-        let x = f64::from(pos.x) - f64::from(center.x) - f64::from(pan.x);
-        let y = f64::from(pos.y) - f64::from(center.y) - f64::from(pan.y);
         (
-            (world_cx + x / scale).round() as i32,
-            (world_cy - y / scale).round() as i32,
+            (world_cx + (pos.x - center.x) / scale).round() as i32,
+            (world_cy - (pos.y - center.y) / scale).round() as i32,
         )
     };
     let (x0, y0) = to_world(rect.left_bottom());
@@ -2865,7 +2487,7 @@ pub(super) fn cursor_status_line(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("cursor: {} {} DBU", point.x, point.y),
         CoordinateUnit::Micron => format!(
-            "cursor: {} {} µm",
+            "cursor: {} {} um",
             format_micron(point.x, dbu_per_micron),
             format_micron(point.y, dbu_per_micron)
         ),
@@ -2888,7 +2510,7 @@ pub(super) fn hover_status_line_into(
         CoordinateUnit::Micron => {
             let _ = write!(
                 buf,
-                "cursor: {} {} µm",
+                "cursor: {} {} um",
                 format_micron(point.x, dbu_per_micron),
                 format_micron(point.y, dbu_per_micron)
             );
@@ -2938,16 +2560,6 @@ pub(super) fn edit_pick_tolerance_dbu(world: Rect32, canvas: egui::Rect, zoom: f
     (EDIT_PICK_TOLERANCE_PX / scale).ceil().max(0.0) as i32
 }
 
-/// Chebyshev distance from a point to a rectangle: 0 while inside, otherwise
-/// the gap to the nearest horizontal or vertical edge.
-pub(super) fn rect_edge_distance_dbu(rect: Rect32, point: Point32) -> i32 {
-    rect.lx
-        .saturating_sub(point.x)
-        .max(point.x.saturating_sub(rect.hx))
-        .max(rect.ly.saturating_sub(point.y))
-        .max(point.y.saturating_sub(rect.hy))
-}
-
 pub(super) fn ruler_edge_snap_radius_dbu(world: Rect32, canvas: egui::Rect, zoom: f32) -> i32 {
     let scale = world_to_screen_scale(world, canvas, zoom);
     if !scale.is_finite() || scale <= 0.0 {
@@ -2972,7 +2584,7 @@ pub(super) fn format_distance_i64(
     match effective_coordinate_unit(unit, dbu_per_micron) {
         CoordinateUnit::Dbu => format!("{distance_dbu} DBU"),
         CoordinateUnit::Micron => {
-            format!("{} µm", format_micron_i64(distance_dbu, dbu_per_micron))
+            format!("{} um", format_micron_i64(distance_dbu, dbu_per_micron))
         }
     }
 }
@@ -3031,8 +2643,8 @@ pub(super) fn zoom_at_screen_pos(
     zoom_factor: f32,
     cursor: egui::Pos2,
 ) -> (f32, egui::Vec2) {
-    let world_width = (i64::from(world.hx) - i64::from(world.lx)).max(1) as f32;
-    let world_height = (i64::from(world.hy) - i64::from(world.ly)).max(1) as f32;
+    let world_width = (world.hx - world.lx).max(1) as f32;
+    let world_height = (world.hy - world.ly).max(1) as f32;
     let base_scale = (canvas.width() / world_width)
         .min(canvas.height() / world_height)
         .max(0.001);
@@ -3040,13 +2652,20 @@ pub(super) fn zoom_at_screen_pos(
     let new_zoom = (zoom * zoom_factor).clamp(0.05, 50_000.0);
     let old_scale = base_scale * old_zoom;
     let new_scale = base_scale * new_zoom;
-    let cursor_offset = cursor - canvas.center();
-    let world_offset = (cursor_offset - pan) / old_scale;
-    let new_pan = cursor_offset - world_offset * new_scale;
+    let world_cx = (world.lx + world.hx) as f32 * 0.5;
+    let world_cy = (world.ly + world.hy) as f32 * 0.5;
+    let old_center = canvas.center() + pan;
+    let cursor_world_x = world_cx + (cursor.x - old_center.x) / old_scale;
+    let cursor_world_y = world_cy - (cursor.y - old_center.y) / old_scale;
+    let new_pan = egui::vec2(
+        cursor.x - canvas.center().x - (cursor_world_x - world_cx) * new_scale,
+        cursor.y - canvas.center().y + (cursor_world_y - world_cy) * new_scale,
+    );
 
     (new_zoom, new_pan)
 }
 
+#[cfg(test)]
 pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
     Rect32 {
         lx: rect.lx.saturating_add(dx),
@@ -3056,83 +2675,8 @@ pub(super) fn translate_rect(rect: Rect32, dx: i32, dy: i32) -> Rect32 {
     }
 }
 
-pub(super) fn overview_lod_candidates(preferred_lod: u8) -> [u8; 4] {
-    match preferred_lod {
-        3 => [3, 2, 1, 0],
-        2 => [2, 1, 0, 3],
-        1 => [1, 0, 2, 3],
-        _ => [0, 1, 2, 3],
-    }
-}
-
-pub(super) fn tile_is_useful_overview(
-    tile: &chipgeom_format::GeometryViewTileRecord,
-    world: Rect32,
-) -> bool {
-    tile.shape_count > 0 && !crate::canvas_gpu3d::tile_is_full_die(tile.bbox, world)
-}
-
-pub(super) fn select_overview_lod(
-    db: &ChipViewDb,
-    layer_ids: &[LayerId],
-    viewport: Rect32,
-    world: Rect32,
-) -> Option<u8> {
-    crate::canvas_gpu3d::choose_overview_lod(
-        [0_u8, 1, 2, 3].into_iter().map(|lod| {
-            let mut total = 0usize;
-            let mut useful = 0usize;
-            for layer_id in layer_ids {
-                for tile in db.query_view_tiles(lod, *layer_id, viewport) {
-                    total += 1;
-                    if tile_is_useful_overview(tile, world) {
-                        useful += 1;
-                    }
-                }
-            }
-            (lod, total, useful)
-        }),
-        crate::canvas_gpu3d::OVERVIEW_INSTANCE_BUDGET,
-    )
-}
-
-pub(super) fn overview_tiles_for_layer(
-    db: &ChipViewDb,
-    preferred_lod: u8,
-    layer_id: LayerId,
-    viewport: Rect32,
-    world: Rect32,
-) -> Vec<&chipgeom_format::GeometryViewTileRecord> {
-    for lod in overview_lod_candidates(preferred_lod) {
-        let tiles: Vec<_> = db
-            .query_view_tiles(lod, layer_id, viewport)
-            .into_iter()
-            .filter(|tile| tile_is_useful_overview(tile, world))
-            .collect();
-        if !tiles.is_empty() {
-            return tiles;
-        }
-    }
-    Vec::new()
-}
-
-pub(super) fn can_start_edit_command(
-    has_draft: bool,
-    has_pending_edit: bool,
-    has_pending_session_action: bool,
-) -> bool {
-    !has_draft && !has_pending_edit && !has_pending_session_action
-}
-
 pub(super) fn edit_poll_repaint_interval(has_pending_command: bool) -> Option<Duration> {
     has_pending_command.then_some(Duration::from_millis(100))
-}
-
-pub(super) fn snapshot_signature_for_db(db: &ChipViewDb) -> SnapshotFileSignature {
-    let manifest = db.snapshot().manifest();
-    snapshot_file_signature(
-        std::iter::once(manifest.path.clone()).chain(manifest.side_files().map(Path::to_path_buf)),
-    )
 }
 
 pub(super) fn snapshot_file_signature(
@@ -3150,9 +2694,16 @@ pub(super) fn snapshot_file_signature(
 }
 
 pub(super) fn snapshot_file_stamp(path: &Path) -> Option<SnapshotFileStamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
     fs::metadata(path).ok().map(|metadata| SnapshotFileStamp {
         modified: metadata.modified().ok(),
         len: metadata.len(),
+        #[cfg(unix)]
+        device: metadata.dev(),
+        #[cfg(unix)]
+        inode: metadata.ino(),
     })
 }
 
@@ -3161,183 +2712,6 @@ pub(super) fn snapshot_file_signature_changed(
     current: &SnapshotFileSignature,
 ) -> bool {
     previous != current
-}
-
-pub(super) fn edit_result_action(result: &GeometryEditResult) -> EditResultAction {
-    // A staging revision acknowledges an in-memory placement before publication.
-    let reload_accepted = result.staging_revision.is_none();
-    let (reload_snapshot, message) = match result.status {
-        GeometryEditStatus::Accepted => (reload_accepted, accepted_edit_result_message(result)),
-        GeometryEditStatus::AdjustedAccepted => {
-            let staging_revision = result
-                .staging_revision
-                .map(|revision| format!(" staging revision {revision}"))
-                .unwrap_or_default();
-            (
-                reload_accepted,
-                format!(
-                    "edit adjusted: shape {} version {} bbox {} {} {} {}{}",
-                    result.shape_id,
-                    result.new_version,
-                    result.committed_bbox.lx,
-                    result.committed_bbox.ly,
-                    result.committed_bbox.hx,
-                    result.committed_bbox.hy,
-                    staging_revision
-                ),
-            )
-        }
-        GeometryEditStatus::Rejected => (
-            false,
-            format!(
-                "edit rejected: shape {} restored to original geometry",
-                result.shape_id
-            ),
-        ),
-        GeometryEditStatus::Conflict => (
-            result.staging_revision.is_none(),
-            format!("edit conflict: shape {}; retry the edit", result.shape_id),
-        ),
-    };
-
-    EditResultAction {
-        reload_snapshot,
-        selected_shape_id: Some(result.shape_id),
-        message: append_edit_diagnostic(message, result),
-    }
-}
-
-pub(super) fn accepted_edit_result_message(result: &GeometryEditResult) -> String {
-    let source_version = result.source_version.unwrap_or(result.new_version);
-    if result.shape_id == 0 {
-        return match result.staging_revision {
-            Some(staging_revision) => format!(
-                "edit accepted: staged macro source version {} staging revision {}",
-                source_version, staging_revision
-            ),
-            None => format!("edit accepted: staged macro version {source_version}"),
-        };
-    }
-    match result.staging_revision {
-        Some(staging_revision) => format!(
-            "edit accepted: shape {} source version {} staging revision {}",
-            result.shape_id, source_version, staging_revision
-        ),
-        None => format!(
-            "edit accepted: shape {} version {}",
-            result.shape_id, result.new_version
-        ),
-    }
-}
-
-pub(super) fn append_edit_diagnostic(mut message: String, result: &GeometryEditResult) -> String {
-    let Some(diagnostic) = result.message.as_deref().map(str::trim) else {
-        return message;
-    };
-    if diagnostic.is_empty() {
-        return message;
-    }
-
-    message.push_str(": ");
-    message.push_str(diagnostic);
-    message
-}
-
-pub(super) fn diagnostics_lines(
-    memory: &ChipViewMemoryStats,
-    delta: &DeltaStats,
-    view_tile_count: usize,
-    exact_cache: RenderCacheStats,
-    tile_cache: RenderCacheStats,
-) -> Vec<String> {
-    let mut lines = vec![
-        format!("mmap bytes: {}", memory.mapped_bytes.total()),
-        format!("decoded heap bytes: {}", memory.decoded_heap_bytes),
-        format!("index bytes: {}", memory.index_bytes.total_bytes),
-        format!(
-            "total memory: {}",
-            memory.mapped_plus_index_bytes + memory.decoded_heap_bytes
-        ),
-        format!("view tiles: {view_tile_count}"),
-        cache_stats_line("exact cache", exact_cache),
-        cache_stats_line("tile cache", tile_cache),
-        format!("delta records: {}", delta.record_count),
-    ];
-
-    lines.push(match (
-        delta.latest_sequence_id,
-        delta.latest_command_id,
-        delta.latest_shape_id,
-        delta.latest_old_version,
-        delta.latest_new_version,
-    ) {
-        (Some(sequence_id), Some(command_id), Some(shape_id), Some(old_version), Some(new_version)) => {
-            format!("latest delta: seq {sequence_id} cmd {command_id} shape {shape_id} v{old_version}->{new_version}")
-        }
-        _ => "latest delta: none".to_string(),
-    });
-
-    lines
-}
-
-pub(super) fn design_metadata_lines(manifest: &chip_view_db::GeometryManifest) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(name) = manifest.design_name.as_deref() {
-        lines.push(format!("design: {name}"));
-    }
-    if let Some(version) = manifest.design_version.as_deref() {
-        lines.push(format!("design version: {version}"));
-    }
-    if let Some(dbu_per_micron) = manifest.dbu_per_micron {
-        lines.push(format!("dbu per micron: {dbu_per_micron}"));
-    }
-    if let Some(manufacture_grid) = manifest.manufacture_grid {
-        lines.push(format!("manufacture grid: {manufacture_grid}"));
-    }
-    if let Some(dirty_lod_tile_count) = manifest.dirty_lod_tile_count {
-        lines.push(format!("dirty LOD tiles: {dirty_lod_tile_count}"));
-    }
-    if let Some(dirty_lod_rebuild_candidate_count) = manifest.dirty_lod_rebuild_candidate_count {
-        lines.push(format!(
-            "dirty LOD candidates: {dirty_lod_rebuild_candidate_count}"
-        ));
-    }
-    if let Some(written_side_file_count) = manifest.written_side_file_count {
-        lines.push(format!("written side files: {written_side_file_count}"));
-    }
-    if let Some(reused_side_file_count) = manifest.reused_side_file_count {
-        lines.push(format!("reused side files: {reused_side_file_count}"));
-    }
-    lines
-}
-
-pub(super) fn semantic_metadata_lines(
-    site_count: usize,
-    master_count: usize,
-    via_count: usize,
-    grid_count: usize,
-    connectivity_count: usize,
-    net_count: usize,
-    bus_count: usize,
-    group_count: usize,
-) -> Vec<String> {
-    vec![
-        format!("sites: {site_count}"),
-        format!("masters: {master_count}"),
-        format!("via definitions: {via_count}"),
-        format!("grid definitions: {grid_count}"),
-        format!("connectivity endpoints: {connectivity_count}"),
-        format!("net definitions: {net_count}"),
-        format!("buses: {bus_count}"),
-        format!("groups: {group_count}"),
-    ]
-}
-
-pub(super) fn cache_stats_line(label: &str, stats: RenderCacheStats) -> String {
-    format!(
-        "{label}: {} entries, {} hits, {} misses",
-        stats.entries, stats.hits, stats.misses
-    )
 }
 
 #[cfg(test)]
@@ -3401,121 +2775,6 @@ pub(super) fn canvas_cursor_icon(hovered: bool, pan_active: bool) -> Option<egui
     }
 }
 
-pub(super) fn instance_move_is_allowed(owner_type: u8) -> bool {
-    OwnerType::from_raw(owner_type) == Some(OwnerType::InstanceBBox)
-}
-
-/// Picks the editable instance bbox under (or within `tolerance_dbu` of) the
-/// point. Exact containment wins over near-misses; within each group the
-/// later candidate in iteration order wins, preserving the previous
-/// topmost-shape behavior. `tolerance_dbu` is 0 for an exact hit test.
-pub(super) trait EditableInstanceCandidate {
-    fn candidate(self) -> (Rect32, ShapeId, u8, bool);
-}
-
-impl EditableInstanceCandidate for (&ShapeRecord, &OwnerRef) {
-    fn candidate(self) -> (Rect32, ShapeId, u8, bool) {
-        (
-            self.0.bbox,
-            self.0.id,
-            self.1.owner_type,
-            self.0.state == ShapeState::Alive as u8 && self.0.kind == ShapeKind::Rect as u8,
-        )
-    }
-}
-
-impl EditableInstanceCandidate for chip_view_db::ResolvedPrimitive {
-    fn candidate(self) -> (Rect32, ShapeId, u8, bool) {
-        (self.bbox, self.shape_id, self.owner_type as u8, true)
-    }
-}
-
-pub(super) fn pick_top_editable_instance_bbox(
-    candidates: impl IntoIterator<Item = impl EditableInstanceCandidate>,
-    point: Point32,
-    tolerance_dbu: i32,
-) -> Option<ShapeId> {
-    let mut best: Option<(i64, std::cmp::Reverse<usize>, ShapeId)> = None;
-    for (index, candidate) in candidates.into_iter().enumerate() {
-        let (bbox, shape_id, owner_type, rect_alive) = candidate.candidate();
-        if !(rect_alive && OwnerType::from_raw(owner_type) == Some(OwnerType::InstanceBBox)) {
-            continue;
-        }
-        let distance = i64::from(rect_edge_distance_dbu(bbox, point));
-        if distance > i64::from(tolerance_dbu) {
-            continue;
-        }
-        let key = (distance, std::cmp::Reverse(index));
-        if best
-            .as_ref()
-            .is_none_or(|(best_distance, best_index, _)| key < (*best_distance, *best_index))
-        {
-            best = Some((distance, std::cmp::Reverse(index), shape_id));
-        }
-    }
-    best.map(|(_, _, shape_id)| shape_id)
-}
-
-pub(super) fn edit_capability_lines(
-    shape: &ShapeRecord,
-    owner: Option<&OwnerRef>,
-    edit_enabled: bool,
-) -> Vec<String> {
-    if !edit_enabled {
-        return vec!["edit: view-only session".to_string()];
-    }
-    if shape.state != ShapeState::Alive as u8 {
-        return vec!["edit: read-only, shape is not alive".to_string()];
-    }
-    if shape.kind != ShapeKind::Rect as u8 {
-        return vec!["edit: read-only, only rect shapes are editable".to_string()];
-    }
-
-    let Some(owner) = owner else {
-        return vec!["edit: read-only, owner unavailable".to_string()];
-    };
-
-    if !instance_move_is_allowed(owner.owner_type) {
-        return vec![format!(
-            "edit: read-only, {} is not editable",
-            ChipViewDb::owner_type_label(owner.owner_type)
-        )];
-    }
-
-    vec![
-        "edit: move".to_string(),
-        "edit note: instance resize is rejected; move preserves master size".to_string(),
-    ]
-}
-
-pub(super) fn is_context_owner_type(owner_type: u8) -> bool {
-    matches!(
-        OwnerType::from_raw(owner_type),
-        Some(OwnerType::TrackGrid | OwnerType::GCellGrid | OwnerType::Obs)
-    )
-}
-
-pub(super) fn owner_uses_layer_visibility(owner_type: Option<OwnerType>) -> bool {
-    !matches!(
-        owner_type,
-        Some(
-            OwnerType::Die
-                | OwnerType::Core
-                | OwnerType::Row
-                | OwnerType::InstanceBBox
-                | OwnerType::InstanceHalo
-                | OwnerType::Region
-        )
-    )
-}
-
-pub(super) fn shape_uses_layer_visibility(
-    shape: &ShapeRecord,
-    owner_type: Option<OwnerType>,
-) -> bool {
-    shape.layer_id != LAYOUT_GEOMETRY_LAYER && owner_uses_layer_visibility(owner_type)
-}
-
 pub(super) fn object_visibility_needs_layout_layer(visibility: ObjectVisibility) -> bool {
     visibility.instances.any_visible()
         || visibility.fill
@@ -3525,14 +2784,6 @@ pub(super) fn object_visibility_needs_layout_layer(visibility: ObjectVisibility)
         || visibility.gcells
         || visibility.obstructions
         || visibility.regions
-}
-
-pub(super) fn is_renderable_shape(shape: &chipgeom_format::ShapeRecord) -> bool {
-    shape.state == ShapeState::Alive as u8 && is_renderable_shape_kind(shape.kind)
-}
-
-pub(super) fn is_renderable_shape_kind(kind: u8) -> bool {
-    kind == ShapeKind::Rect as u8 || kind == ShapeKind::Line as u8 || kind == ShapeKind::Point as u8
 }
 
 pub(super) fn overlay_shape_ids(
@@ -3546,202 +2797,94 @@ pub(super) fn overlay_shape_ids(
     overlay
 }
 
-pub(super) fn selection_detail_lines(
-    shape: &ShapeRecord,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-    owner_local_name: Option<&str>,
-) -> Vec<String> {
-    let mut lines = vec![
-        format!("shape: {}", shape.id),
-        format!("kind: {}", shape_kind_label(shape.kind)),
-        format!("state: {}", shape_state_label(shape.state)),
-        format!("version: {}", shape.version),
-        format!("flags: 0x{:04x}", shape.flags),
-    ];
-
-    if let Some(owner) = owner {
-        lines.push(format!(
-            "owner: {} {}",
-            ChipViewDb::owner_type_label(owner.owner_type),
-            owner.owner_id
-        ));
-        lines.push(format!("owner flags: 0x{:04x}", owner.flags));
-        if let Some(name) = owner_name {
-            lines.push(format!("name: {name}"));
-        }
-        if let Some(local_name) = owner_local_name {
-            lines.push(format!("local name: {local_name}"));
-            if let Some(local_info) = OwnerLocalInfo::parse(local_name) {
-                lines.extend(owner_local_info_lines(&local_info));
+pub(super) fn shape_xy_rect(geometry: ShapeGeometry) -> Option<Rect32> {
+    match geometry {
+        ShapeGeometry::Rect(rect) | ShapeGeometry::Polygon { bbox: rect, .. } => Some(rect),
+        ShapeGeometry::Line(line) => {
+            let width = line.width.abs().max(80);
+            let half = (width / 2).max(40);
+            if line.begin.y == line.end.y {
+                Some(Rect32 {
+                    lx: line.begin.x.min(line.end.x),
+                    ly: line.begin.y.saturating_sub(half),
+                    hx: line.begin.x.max(line.end.x),
+                    hy: line.begin.y.saturating_add(half),
+                })
+            } else if line.begin.x == line.end.x {
+                Some(Rect32 {
+                    lx: line.begin.x.saturating_sub(half),
+                    ly: line.begin.y.min(line.end.y),
+                    hx: line.begin.x.saturating_add(half),
+                    hy: line.begin.y.max(line.end.y),
+                })
+            } else {
+                Some(Rect32 {
+                    lx: line.begin.x.min(line.end.x).saturating_sub(half),
+                    ly: line.begin.y.min(line.end.y).saturating_sub(half),
+                    hx: line.begin.x.max(line.end.x).saturating_add(half),
+                    hy: line.begin.y.max(line.end.y).saturating_add(half),
+                })
             }
         }
-        lines.push(format!(
-            "path: {} {} {} {}",
-            owner.path0, owner.path1, owner.path2, owner.path3
-        ));
-    } else {
-        lines.push("owner: unavailable".to_string());
+        ShapeGeometry::Point(point) => Some(Rect32 {
+            lx: point.point.x.saturating_sub(80),
+            ly: point.point.y.saturating_sub(80),
+            hx: point.point.x.saturating_add(80),
+            hy: point.point.y.saturating_add(80),
+        }),
     }
-
-    lines
 }
 
-pub(super) fn owner_local_info_lines(local_info: &OwnerLocalInfo) -> Vec<String> {
-    if local_info.kind == "via" {
-        return via_local_info_lines(local_info);
-    }
-
+pub(super) fn native_via_detail_lines(detail: &chip_view_backend::EntityDetail) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(master) = local_info.field("master") {
-        lines.push(format!("master: {master}"));
-    }
-    if let Some(site) = local_info.field("site") {
-        lines.push(format!("site: {site}"));
-    }
-    lines
-}
-
-pub(super) fn via_local_info_lines(local_info: &OwnerLocalInfo) -> Vec<String> {
-    let mut lines = Vec::new();
-    if let Some(via) = local_info.field("via") {
-        lines.push(format!("via: {via}"));
-    }
-    if let Some(master) = local_info.field("master") {
-        lines.push(format!("via master: {master}"));
-    }
-    if let Some(via_type) = local_info.field("type") {
-        lines.push(format!("via type: {via_type}"));
-    }
-    if let Some(rule) = local_info.field("rule") {
-        lines.push(format!("via rule: {rule}"));
-    }
-
-    let bottom = local_info.field("bottom");
-    let cut = local_info.field("cut");
-    let top = local_info.field("top");
-    if bottom.is_some() || cut.is_some() || top.is_some() {
-        lines.push(format!(
-            "via layers: {} / {} / {}",
-            bottom.unwrap_or("?"),
-            cut.unwrap_or("?"),
-            top.unwrap_or("?")
-        ));
-    }
-
-    let cut_size = local_info.field("cut_size");
-    let cut_spacing = local_info.field("cut_spacing");
-    if cut_size.is_some() || cut_spacing.is_some() {
-        lines.push(format!(
-            "via cut: size {} spacing {}",
-            cut_size.unwrap_or("?"),
-            cut_spacing.unwrap_or("?")
-        ));
-    }
-
-    let enclosure_bottom = local_info.field("enclosure_bottom");
-    let enclosure_top = local_info.field("enclosure_top");
-    if enclosure_bottom.is_some() || enclosure_top.is_some() {
-        lines.push(format!(
-            "via enclosure: bottom {} top {}",
-            enclosure_bottom.unwrap_or("?"),
-            enclosure_top.unwrap_or("?")
-        ));
-    }
-
-    if let Some(rowcol) = local_info.field("rowcol") {
-        lines.push(format!("via row/col: {rowcol}"));
-    }
-    if local_info.field("default") == Some("true") {
-        lines.push("via default: true".to_string());
-    }
-    lines
-}
-
-pub(super) fn selection_connectivity_lines(endpoints: &[&ConnectivityMetadata]) -> Vec<String> {
-    let mut lines = selection_connectivity_header_lines(endpoints);
-    for endpoint in endpoints.iter().take(MAX_SELECTION_ENDPOINT_LINES) {
-        lines.push(selection_connectivity_endpoint_line(endpoint));
-    }
-    if let Some(line) = selection_connectivity_omitted_line(endpoints) {
-        lines.push(line);
-    }
-    lines
-}
-
-pub(super) fn selection_connectivity_header_lines(
-    endpoints: &[&ConnectivityMetadata],
-) -> Vec<String> {
-    if endpoints.is_empty() {
-        return Vec::new();
-    }
-
-    vec![format!("connectivity endpoints: {}", endpoints.len())]
-}
-
-pub(super) fn selection_connectivity_endpoint_line(endpoint: &ConnectivityMetadata) -> String {
-    format!(
-        "endpoint: {} {} {} master:{}",
-        empty_label(&endpoint.endpoint_type),
-        empty_label(&endpoint.instance_name),
-        empty_label(&endpoint.pin_name),
-        empty_label(&endpoint.master_name)
-    )
-}
-
-pub(super) fn selection_connectivity_omitted_line(
-    endpoints: &[&ConnectivityMetadata],
-) -> Option<String> {
-    (endpoints.len() > MAX_SELECTION_ENDPOINT_LINES).then(|| {
-        format!(
-            "endpoints omitted: {}",
-            endpoints.len() - MAX_SELECTION_ENDPOINT_LINES
-        )
-    })
-}
-
-pub(super) fn selection_connectivity_endpoints<'a>(
-    db: &'a ChipViewDb,
-    owner: Option<&OwnerRef>,
-    owner_name: Option<&str>,
-) -> Vec<&'a ConnectivityMetadata> {
-    let Some(owner_name) = owner_name else {
-        return Vec::new();
-    };
-    match owner.and_then(|owner| OwnerType::from_raw(owner.owner_type)) {
-        Some(OwnerType::InstanceBBox | OwnerType::InstanceHalo) => {
-            db.connectivity_for_instance(owner_name)
+    let pair = |[x, y]: [i32; 2]| format!("{x},{y}");
+    for via in &detail.vias {
+        lines.push(format!("via: {}", via.name));
+        let source = if via.from_design {
+            "design"
+        } else {
+            "technology"
+        };
+        let via_type = if via.generated { "generated" } else { "fixed" };
+        lines.push(format!("via type: {source} {via_type}"));
+        if !via.layers.is_empty() {
+            lines.push(format!("via layers: {}", via.layers.join(" / ")));
         }
-        Some(
-            OwnerType::PinPortShape | OwnerType::InstancePinPortShape | OwnerType::IoPinPortShape,
-        ) => db.connectivity_for_pin(owner_name),
-        _ => db.connectivity_for_net(owner_name),
+        if via.generated {
+            if !via.rule.is_empty() {
+                lines.push(format!("via rule: {}", via.rule));
+            }
+            lines.push(format!(
+                "via cut: size {} spacing {}",
+                pair(via.cut_size),
+                pair(via.cut_spacing)
+            ));
+            lines.push(format!(
+                "via enclosure: bottom {} top {}",
+                pair(via.bottom_enclosure),
+                pair(via.top_enclosure)
+            ));
+            lines.push(format!("via row/col: {},{}", via.rows, via.columns));
+        }
+        if via.is_default {
+            lines.push("via default: true".to_owned());
+        }
+        if !via.placement_orientation.is_empty() {
+            lines.push(format!("via orientation: {}", via.placement_orientation));
+        }
+        if via.placement_masks.iter().any(|&mask| mask != 0) {
+            let [top, cut, bottom] = via.placement_masks;
+            lines.push(format!("via masks (top/cut/bottom): {top}/{cut}/{bottom}"));
+        }
+        if via.array_rows > 0 && via.array_columns > 0 {
+            lines.push(format!(
+                "via placement rows/columns: {},{}",
+                via.array_rows, via.array_columns
+            ));
+            lines.push(format!("via placement step: {}", pair(via.array_step)));
+        }
     }
-}
-
-pub(super) fn empty_label(value: &str) -> &str {
-    if value.is_empty() {
-        "-"
-    } else {
-        value
-    }
-}
-
-pub(super) fn shape_kind_label(kind: u8) -> &'static str {
-    match kind {
-        value if value == ShapeKind::Point as u8 => "point",
-        value if value == ShapeKind::Line as u8 => "line",
-        value if value == ShapeKind::Rect as u8 => "rect",
-        _ => "other",
-    }
-}
-
-pub(super) fn shape_state_label(state: u8) -> &'static str {
-    match state {
-        value if value == ShapeState::Alive as u8 => "alive",
-        value if value == ShapeState::Deleted as u8 => "deleted",
-        _ => "other",
-    }
+    lines
 }
 
 pub(super) fn first_existing_shape_id<F>(
@@ -3830,20 +2973,22 @@ pub(super) fn focus_view_on_bbox(
     let canvas_width = canvas.width().max(1.0);
     let canvas_height = canvas.height().max(1.0);
     let base_scale = world_to_screen_scale(world, canvas, 1.0).max(f32::MIN_POSITIVE);
-    let target_width = (i64::from(target.hx) - i64::from(target.lx)).max(1) as f32;
-    let target_height = (i64::from(target.hy) - i64::from(target.ly)).max(1) as f32;
+    let target_width = target.hx.abs_diff(target.lx).max(1) as f32;
+    let target_height = target.hy.abs_diff(target.ly).max(1) as f32;
     let target_scale =
         (canvas_width / target_width).min(canvas_height / target_height) * FOCUS_VIEWPORT_FILL;
     let zoom = (target_scale / base_scale).clamp(1.0, 50_000.0);
     let scale = base_scale * zoom;
-    let [world_cx, world_cy] = world_center_dbu(world);
-    let [target_cx, target_cy] = world_center_dbu(target);
+    let world_cx = (i64::from(world.lx) + i64::from(world.hx)) as f32 * 0.5;
+    let world_cy = (i64::from(world.ly) + i64::from(world.hy)) as f32 * 0.5;
+    let target_cx = (i64::from(target.lx) + i64::from(target.hx)) as f32 * 0.5;
+    let target_cy = (i64::from(target.ly) + i64::from(target.hy)) as f32 * 0.5;
 
     (
         zoom,
         egui::vec2(
-            ((world_cx - target_cx) * f64::from(scale)) as f32,
-            ((target_cy - world_cy) * f64::from(scale)) as f32,
+            (world_cx - target_cx) * scale,
+            (target_cy - world_cy) * scale,
         ),
     )
 }
@@ -3903,14 +3048,21 @@ pub(super) fn reduced_motion_requested(value: Option<&str>) -> bool {
     env_flag_requested(value)
 }
 
-pub(super) fn retain_existing_shape_id<F>(
-    shape_id: Option<ShapeId>,
-    mut exists: F,
-) -> Option<ShapeId>
-where
-    F: FnMut(ShapeId) -> bool,
-{
-    shape_id.filter(|shape_id| exists(*shape_id))
+pub(super) fn sidebar_section_heights(available_height: f32) -> SidebarSectionHeights {
+    let available_height = available_height.max(360.0);
+    let view = (available_height / 13.0).clamp(54.0, 78.0);
+    let interaction = (available_height * 2.0 / 13.0).clamp(136.0, 180.0);
+    let list_total =
+        (available_height - view - interaction - SIDEBAR_SECTION_RESERVE_HEIGHT).max(220.0);
+    let physical_layers = (list_total * 0.5).clamp(120.0, 420.0);
+    let drawing_data = (list_total - physical_layers).clamp(120.0, 420.0);
+
+    SidebarSectionHeights {
+        view,
+        interaction,
+        physical_layers,
+        drawing_data,
+    }
 }
 
 pub(super) fn next_native_command_id(counter: &mut u32) -> u64 {
@@ -3989,22 +3141,20 @@ pub(super) fn render_query_layer_ids(
 }
 
 #[cfg(test)]
-pub(super) fn visible_style_for_shape(
+pub(super) fn visible_style_for_shape<'a>(
     shape: &ShapeRecord,
     owner: Option<&OwnerRef>,
-    owner_category: Option<DrawingCategory>,
-    visible_layers: &BTreeMap<LayerId, LayerStyle>,
-    all_layers: &BTreeMap<LayerId, LayerStyle>,
-) -> Option<LayerStyle> {
+    visible_layers: &'a BTreeMap<LayerId, LayerStyle>,
+    all_layers: &'a BTreeMap<LayerId, LayerStyle>,
+) -> Option<&'a LayerStyle> {
     let owner_type = owner.and_then(|owner| OwnerType::from_raw(owner.owner_type));
-    let style = if shape_uses_layer_visibility(shape, owner_type) {
+    if shape_uses_layer_visibility(shape, owner_type) {
         visible_layers.get(&shape.layer_id)
     } else {
         all_layers
             .get(&shape.layer_id)
             .or_else(|| visible_layers.get(&shape.layer_id))
-    }?;
-    Some(style_for_shape(*style, owner, owner_category))
+    }
 }
 
 pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {
@@ -4037,7 +3187,8 @@ pub(super) fn layer_hover_text(layer: &LayerUiState) -> String {
     text
 }
 
-pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: i32) {
+pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: impl Into<i64>) {
+    let value = value.into();
     if value > 0 {
         text.push_str(&format!("\n{label}: {value}"));
     }
@@ -4046,30 +3197,34 @@ pub(super) fn append_positive_layer_rule(text: &mut String, label: &str, value: 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CanvasDragMode {
     Pan,
-    Edit,
+    Orbit,
     MacroMove,
+    RouteMove { source: u64, revision: u64 },
     MacroMarquee,
+    NativeMarquee,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PanDragState {
     mode: Option<CanvasDragMode>,
-    accumulated_delta: egui::Vec2,
-}
-
-impl Default for PanDragState {
-    fn default() -> Self {
-        Self {
-            mode: None,
-            accumulated_delta: egui::Vec2::ZERO,
-        }
-    }
+    press_origin: Option<egui::Pos2>,
 }
 
 impl PanDragState {
     pub(super) fn start(&mut self, mode: CanvasDragMode) {
+        self.press_origin = None;
         self.mode = Some(mode);
-        self.accumulated_delta = egui::Vec2::ZERO;
+    }
+
+    pub(super) fn start_at(&mut self, mode: CanvasDragMode, origin: egui::Pos2) {
+        self.start(mode);
+        self.press_origin = Some(origin);
+    }
+
+    // Per-frame deltas omit motion below egui's initial drag threshold and
+    // the last motion if it arrives in the same frame as the release.
+    pub(super) fn displacement(&self, point: egui::Pos2) -> Option<egui::Vec2> {
+        Some(point - self.press_origin?)
     }
 
     pub(super) fn mode(&self) -> Option<CanvasDragMode> {
@@ -4080,18 +3235,16 @@ impl PanDragState {
         pan + frame_delta
     }
 
-    pub(super) fn accumulate(&mut self, frame_delta: egui::Vec2) -> egui::Vec2 {
-        self.accumulated_delta += frame_delta;
-        self.accumulated_delta
-    }
-
     pub(super) fn reset(&mut self) {
         self.mode = None;
-        self.accumulated_delta = egui::Vec2::ZERO;
+        self.press_origin = None;
     }
 }
 
-pub(super) fn write_bridge_json(path: &Path, command: &impl Serialize) -> std::io::Result<()> {
+pub(super) fn write_session_action_command(
+    path: &Path,
+    command: &SessionActionCommand,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

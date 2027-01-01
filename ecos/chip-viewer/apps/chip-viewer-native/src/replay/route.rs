@@ -1,24 +1,34 @@
 //! Frame-local router observations, separate from completion-only analysis.
-use chipgeom_format::replay::{Frame, Object, Scene};
+use chip_view_backend::replay_reveal::is_reroute_pass;
+use chip_view_backend::replay_route::{
+    build_replay_route_index, project_replay_route, ReplayRouteEntry, ReplayRouteHotspot,
+    ReplayRouteIndex, ReplayRouteKind, ReplayRoutePlane, ReplayRouteRegion, ReplayRouteSample,
+    ReplayRouteViolations,
+};
+use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Painter, Pos2, Rect, Stroke};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const REROUTE_CONTEXT_OPACITY: f32 = 0.42;
+const METRICS: [&str; 3] = ["overflow", "demand", "capacity"];
+pub(super) const HOTSPOT_PAINT_MARGIN: f32 = 12.0;
 
-pub(super) fn is_reroute_pass(frame: &Frame) -> bool {
-    frame.phase == "detailed_route_iteration"
-        && frame
-            .metrics
-            .get("iteration")
-            .and_then(serde_json::Value::as_u64)
-            .is_some_and(|n| n >= 2)
+fn visible_slots(slots: Option<&[usize]>, count: usize) -> impl Iterator<Item = usize> + '_ {
+    slots
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(0..if slots.is_none() { count } else { 0 })
 }
 
 #[derive(Default)]
 pub struct RouteOverlay {
-    layers: BTreeMap<String, Vec<Arc<Object>>>,
-    regions: Vec<Arc<Object>>,
-    violations: Vec<Arc<Object>>,
+    objects: Vec<Arc<Object>>,
+    index: Option<ReplayRouteIndex>,
+    layers: BTreeMap<String, Vec<ReplayRouteSample>>,
+    regions: Vec<ReplayRouteRegion>,
+    active_regions: usize,
+    violations: Option<ReplayRouteViolations>,
     layer: String,
     mode: usize,
     manual_metric: bool,
@@ -27,58 +37,67 @@ pub struct RouteOverlay {
 
 impl RouteOverlay {
     pub fn from_scene(scene: &Scene) -> Self {
-        let mut layers: BTreeMap<String, Vec<Arc<Object>>> = BTreeMap::new();
-        let mut regions = Vec::new();
-        let mut violations = Vec::new();
+        let mut objects = Vec::new();
+        let mut entries = Vec::new();
         for object in scene.objects.values() {
-            match object.kind.as_str() {
-                "route_region" => regions.push(object.clone()),
-                "route_violation" => violations.push(object.clone()),
-                "route_congestion" => layers
-                    .entry(object.layer.clone())
-                    .or_default()
-                    .push(object.clone()),
-                _ => {}
-            }
-        }
-        let layer = ["overflow", "demand", "capacity"]
-            .iter()
-            .find_map(|field| {
-                layers
-                    .iter()
-                    .find(|(_, objects)| {
-                        objects.iter().any(|object| {
-                            object
-                                .attributes
-                                .get(*field)
-                                .and_then(|v| v.as_f64())
-                                .is_some_and(|v| v > 0.0)
-                        })
-                    })
-                    .map(|(layer, _)| layer.clone())
-            })
-            .or_else(|| layers.keys().next().cloned())
-            .unwrap_or_default();
-        let mode = ["overflow", "demand", "capacity"]
-            .iter()
-            .position(|field| {
-                layers.get(&layer).is_some_and(|objects| {
-                    objects.iter().any(|object| {
+            let (kind, layer, values, flag) = match object.kind.as_str() {
+                "route_region" => (ReplayRouteKind::Region, String::new(), [0.0; 3], "active"),
+                "route_violation" => (
+                    ReplayRouteKind::Violation,
+                    object.layer.clone(),
+                    [0.0; 3],
+                    "",
+                ),
+                "route_congestion" => (
+                    ReplayRouteKind::Congestion,
+                    object.layer.clone(),
+                    METRICS.map(|field| {
                         object
                             .attributes
-                            .get(*field)
-                            .and_then(|v| v.as_f64())
-                            .is_some_and(|v| v > 0.0)
-                    })
-                })
-            })
-            .unwrap_or(0);
+                            .get(field)
+                            .and_then(|value| value.as_f64())
+                            .unwrap_or(0.0)
+                    }),
+                    "blocked",
+                ),
+                _ => continue,
+            };
+            entries.push(ReplayRouteEntry {
+                kind,
+                layer,
+                bounds: object.bbox,
+                values,
+                flagged: object
+                    .attributes
+                    .get(flag)
+                    .and_then(|value| value.as_bool())
+                    == Some(true),
+            });
+            objects.push(object.clone());
+        }
+        if entries.is_empty() {
+            return Self::default();
+        }
+        let projection = project_replay_route(&entries);
+        let index = build_replay_route_index(&entries, &projection);
+        let layer = projection
+            .layers
+            .get(projection.default_layer)
+            .map(|layer| layer.name.clone())
+            .unwrap_or_default();
         Self {
-            layers,
-            regions,
-            violations,
+            objects,
+            index: Some(index),
+            layers: projection
+                .layers
+                .into_iter()
+                .map(|layer| (layer.name, layer.samples))
+                .collect(),
+            regions: projection.regions,
+            active_regions: projection.active_regions,
+            violations: (projection.violations.count != 0).then_some(projection.violations),
             layer,
-            mode,
+            mode: projection.default_metric,
             manual_metric: false,
             visible: true,
         }
@@ -96,29 +115,83 @@ impl RouteOverlay {
     }
 
     fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.regions.is_empty() && self.violations.is_empty()
+        self.objects.is_empty()
     }
 
-    pub fn paint_violations(
+    pub fn paint_violations_3d(
         &self,
         painter: &Painter,
         progress: f32,
+        mut viewport_on_layer: impl FnMut(&str) -> Option<[i64; 4]>,
         project: impl Fn(&Object, i64, i64) -> Option<Pos2>,
     ) {
-        if !self.visible {
+        let Some(violations) = self.violations.as_ref().filter(|_| self.visible) else {
             return;
-        }
-        const LIMIT: usize = 512;
-        let count = self.violations.len();
-        // Spread the cap across the deterministic scene order in large captures.
-        for i in 0..count.min(LIMIT) {
-            let index = i * count / count.min(LIMIT);
-            let object = &self.violations[index];
+        };
+        let Some(index) = self.index.as_ref().and_then(ReplayRouteIndex::as_ref) else {
+            return;
+        };
+        let planes: Vec<_> = violations
+            .layers
+            .iter()
+            .map(|layer| {
+                let bounds = viewport_on_layer(layer);
+                ReplayRoutePlane {
+                    bounded: bounds.is_some(),
+                    bounds: bounds.unwrap_or_default(),
+                }
+            })
+            .collect();
+        let hits = index.hotspots_in_planes(&planes);
+        self.paint_hotspots(
+            painter,
+            progress,
+            hits.iter().map(|&slot| &violations.hotspots[slot]),
+            project,
+        );
+    }
+
+    pub fn paint_violations_2d(
+        &self,
+        painter: &Painter,
+        progress: f32,
+        viewport: [i64; 4],
+        project: impl Fn(&Object, i64, i64) -> Option<Pos2>,
+    ) {
+        let Some(violations) = self.violations.as_ref().filter(|_| self.visible) else {
+            return;
+        };
+        let Some(index) = self.index.as_ref().and_then(ReplayRouteIndex::as_ref) else {
+            return;
+        };
+        let slots = index.hotspots(&viewport);
+        self.paint_hotspots(
+            painter,
+            progress,
+            slots.iter().map(|&slot| &violations.hotspots[slot]),
+            project,
+        );
+    }
+
+    fn paint_hotspots<'a>(
+        &self,
+        painter: &Painter,
+        progress: f32,
+        hotspots: impl IntoIterator<Item = &'a ReplayRouteHotspot>,
+        project: impl Fn(&Object, i64, i64) -> Option<Pos2>,
+    ) {
+        for hotspot in hotspots {
+            let object = &self.objects[hotspot.slot];
+            let index = hotspot.ordinal;
             let [lx, ly, hx, hy] = object.bbox;
             let Some(at) = project(object, lx.midpoint(hx), ly.midpoint(hy)) else {
                 continue;
             };
-            if !painter.clip_rect().expand(12.0).contains(at) {
+            if !painter
+                .clip_rect()
+                .expand(HOTSPOT_PAINT_MARGIN)
+                .contains(at)
+            {
                 continue;
             }
             let phase = (progress * 2.0 + (index % 7) as f32 * 0.07) * std::f32::consts::TAU;
@@ -157,21 +230,16 @@ impl RouteOverlay {
         ui.checkbox(&mut self.visible, "Routing process overlay");
         ui.small("Captured at this frame · router observations, not signoff");
         if !self.regions.is_empty() {
-            let active = self
-                .regions
-                .iter()
-                .filter(|r| r.attributes.get("active").and_then(|v| v.as_bool()) == Some(true))
-                .count();
             ui.small(format!(
                 "Partition: {} boxes · {} active in this batch",
                 self.regions.len(),
-                active
+                self.active_regions
             ));
         }
-        if !self.violations.is_empty() {
+        if let Some(violations) = &self.violations {
             ui.small(format!(
                 "{} violation hotspots across all layers",
-                self.violations.len()
+                violations.count
             ));
         }
         if self.layers.is_empty() {
@@ -194,15 +262,24 @@ impl RouteOverlay {
         }
     }
 
-    pub fn visit_3d(&self, mut emit: impl FnMut(&Object, Color32, bool)) {
+    pub(super) fn visit_3d(
+        &self,
+        regions_viewport: Option<[i64; 4]>,
+        samples_viewport: impl FnOnce(&str) -> Option<[i64; 4]>,
+        mut emit: impl FnMut(&Object, Color32, bool),
+    ) {
         if !self.visible {
             return;
         }
-        for object in &self.regions {
-            let active = object.attributes.get("active").and_then(|v| v.as_bool()) == Some(true);
+        let Some(index) = self.index.as_ref().and_then(ReplayRouteIndex::as_ref) else {
+            return;
+        };
+        let regions = regions_viewport.map(|bounds| index.regions(&bounds));
+        for slot in visible_slots(regions.as_deref(), self.regions.len()) {
+            let region = &self.regions[slot];
             emit(
-                object,
-                if active {
+                &self.objects[region.slot],
+                if region.active {
                     Color32::from_rgb(90, 220, 245)
                 } else {
                     Color32::from_rgba_unmultiplied(160, 190, 210, 90)
@@ -213,26 +290,19 @@ impl RouteOverlay {
         let Some(objects) = self.layers.get(&self.layer) else {
             return;
         };
-        let field = ["overflow", "demand", "capacity"][self.mode];
-        let max = objects
-            .iter()
-            .filter_map(|o| o.attributes.get(field)?.as_f64())
-            .fold(1.0, f64::max);
-        for object in objects {
-            if object.attributes.get("blocked").and_then(|v| v.as_bool()) == Some(true) {
+        let samples =
+            samples_viewport(&self.layer).map(|bounds| index.samples(&bounds, &self.layer));
+        for slot in visible_slots(samples.as_deref(), objects.len()) {
+            let sample = &objects[slot];
+            let object = &self.objects[sample.slot];
+            if sample.blocked {
                 emit(
                     object,
                     Color32::from_rgba_unmultiplied(140, 140, 140, 40),
                     true,
                 );
             } else {
-                let ratio = (object
-                    .attributes
-                    .get(field)
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0)
-                    / max)
-                    .clamp(0.0, 1.0) as f32;
+                let ratio = sample.levels[self.mode];
                 if ratio > 0.0 {
                     emit(
                         object,
@@ -249,17 +319,28 @@ impl RouteOverlay {
         }
     }
 
-    pub fn paint(&self, painter: &Painter, project: &impl Fn(i64, i64) -> Pos2) {
-        if !self.visible {
+    pub fn paint(
+        &self,
+        painter: &Painter,
+        viewport: [i64; 4],
+        project: &impl Fn(i64, i64) -> Pos2,
+    ) {
+        let Some(index) = self
+            .index
+            .as_ref()
+            .and_then(ReplayRouteIndex::as_ref)
+            .filter(|_| self.visible)
+        else {
             return;
-        }
-        for region in &self.regions {
-            let [lx, ly, hx, hy] = region.bbox;
+        };
+        for slot in index.regions(&viewport) {
+            let region = &self.regions[slot];
+            let [lx, ly, hx, hy] = self.objects[region.slot].bbox;
             let rect = Rect::from_two_pos(project(lx, ly), project(hx, hy));
             if !rect.intersects(painter.clip_rect()) {
                 continue;
             }
-            let active = region.attributes.get("active").and_then(|v| v.as_bool()) == Some(true);
+            let active = region.active;
             if active {
                 painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(70, 205, 240, 22));
             }
@@ -280,12 +361,9 @@ impl RouteOverlay {
         let Some(objects) = self.layers.get(&self.layer) else {
             return;
         };
-        let field = ["overflow", "demand", "capacity"][self.mode];
-        let max = objects
-            .iter()
-            .filter_map(|o| o.attributes.get(field)?.as_f64())
-            .fold(1.0, f64::max);
-        for object in objects {
+        for slot in index.samples(&viewport, &self.layer) {
+            let sample = &objects[slot];
+            let object = &self.objects[sample.slot];
             let [lx, ly, hx, hy] = object.bbox;
             let rect = Rect::from_two_pos(project(lx, ly), project(hx, hy));
             if !rect.intersects(painter.clip_rect()) {
@@ -299,19 +377,14 @@ impl RouteOverlay {
                     egui::StrokeKind::Inside,
                 );
             }
-            if object.attributes.get("blocked").and_then(|v| v.as_bool()) == Some(true) {
+            if sample.blocked {
                 painter.rect_filled(
                     rect,
                     0.0,
                     Color32::from_rgba_unmultiplied(140, 140, 140, 40),
                 );
             } else {
-                let value = object
-                    .attributes
-                    .get(field)
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
-                let ratio = (value / max).clamp(0.0, 1.0) as f32;
+                let ratio = sample.levels[self.mode];
                 if ratio > 0.0 {
                     painter.rect_filled(
                         rect,
@@ -382,8 +455,11 @@ mod tests {
         assert_eq!(
             overlay
                 .violations
+                .as_ref()
+                .unwrap()
+                .hotspots
                 .iter()
-                .map(|o| o.layer.as_str())
+                .map(|item| overlay.objects[item.slot].layer.as_str())
                 .collect::<Vec<_>>(),
             ["V1", "M1", "M3"]
         );
@@ -399,8 +475,41 @@ mod tests {
         })).unwrap(), ..Default::default() };
         let overlay = RouteOverlay::from_scene(&scene);
         assert_eq!(
-            (overlay.regions.len(), overlay.layer.as_str(), overlay.mode),
-            (1, "M2", 2)
+            (
+                overlay.regions.len(),
+                overlay.active_regions,
+                overlay.layer.as_str(),
+                overlay.mode
+            ),
+            (1, 1, "M2", 2)
+        );
+    }
+
+    #[test]
+    fn projection_prioritizes_metrics_and_keeps_blocked_samples_in_the_scale() {
+        let scene = Scene {
+            objects: serde_json::from_value(serde_json::json!({
+                "cap":{"kind":"route_congestion","layer":"M1","bbox":[0,0,10,10],"capacity":20},
+                "first":{"kind":"route_congestion","layer":"M2","bbox":[0,0,10,10],"overflow":0.5},
+                "max":{"kind":"route_congestion","layer":"M2","bbox":[10,0,20,10],"overflow":2,"blocked":true},
+                "tie":{"kind":"route_congestion","layer":"M3","bbox":[0,0,10,10],"overflow":12}
+            })).unwrap(),
+            ..Default::default()
+        };
+        let mut overlay = RouteOverlay::from_scene(&scene);
+        assert_eq!((overlay.layer.as_str(), overlay.mode), ("M2", 0));
+        let m2 = &overlay.layers["M2"];
+        assert_eq!(m2[0].levels, [0.25, 0.0, 0.0]);
+        assert!(m2[1].blocked);
+        overlay.layer = "M3".into();
+        overlay.mode = 2;
+        overlay.manual_metric = true;
+        overlay.visible = false;
+        let mut next = RouteOverlay::from_scene(&scene);
+        next.inherit_selection(&overlay);
+        assert_eq!(
+            (next.layer.as_str(), next.mode, next.visible),
+            ("M3", 2, false)
         );
     }
 }

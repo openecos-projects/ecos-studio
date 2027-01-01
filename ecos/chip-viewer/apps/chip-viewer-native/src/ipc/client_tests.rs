@@ -14,7 +14,12 @@ fn loopback_hello_wakeup_bad_lines_and_clean_close() {
     let (wake, woken) = mpsc::channel();
     let client = Client::start(
         listener.local_addr().unwrap().port(),
-        ViewerEvent::hello("session".into(), ViewerMode::Edit, UiTheme::Light),
+        ViewerEvent::hello(
+            "session".into(),
+            ViewerMode::Edit,
+            UiTheme::Light,
+            Some("macro"),
+        ),
         Arc::new(move || {
             let _ = wake.send(());
         }),
@@ -27,7 +32,12 @@ fn loopback_hello_wakeup_bad_lines_and_clean_close() {
         || serde_json::from_str::<ViewerEvent>(&events.next().unwrap().unwrap()).unwrap();
     assert_eq!(
         event(),
-        ViewerEvent::hello("session".into(), ViewerMode::Edit, UiTheme::Light)
+        ViewerEvent::hello(
+            "session".into(),
+            ViewerMode::Edit,
+            UiTheme::Light,
+            Some("macro")
+        )
     );
 
     peer.write_all(
@@ -78,7 +88,7 @@ fn peer_disconnect_wakes_the_viewer_and_closes_command_queue() {
     let (wake, woken) = mpsc::channel();
     let client = Client::start(
         listener.local_addr().unwrap().port(),
-        ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark),
+        ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark, None),
         Arc::new(move || {
             let _ = wake.send(());
         }),
@@ -115,7 +125,7 @@ fn failed_connection_closes_the_command_queue() {
     let (wake, woken) = mpsc::channel();
     let client = Client::start(
         0,
-        ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark),
+        ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark, None),
         Arc::new(move || {
             let _ = wake.send(());
         }),
@@ -131,7 +141,7 @@ fn failed_connection_closes_the_command_queue() {
 }
 
 #[test]
-fn terminal_ack_precedes_and_does_not_drop_latest_telemetry() {
+fn terminal_ack_follows_latest_coalesced_state_and_selection() {
     let (client, _, outgoing) = Client::test_channels();
     let status = |epoch| {
         ViewerEvent::StateChanged(State {
@@ -144,6 +154,7 @@ fn terminal_ack_precedes_and_does_not_drop_latest_telemetry() {
             busy: false,
             snapshot_updating: false,
             snapshot_epoch: epoch,
+            revision: 0,
         })
     };
     let selection = |id| {
@@ -158,7 +169,7 @@ fn terminal_ack_precedes_and_does_not_drop_latest_telemetry() {
     }
     let ack = || ViewerEvent::ack("must-deliver".into(), Ok(()));
     assert!(client.send(ack()));
-    for expected in [ack(), selection(1000), status(1000)] {
+    for expected in [status(1000), selection(1000), ack()] {
         assert_eq!(outgoing.recv_timeout(Duration::ZERO), Ok(expected));
     }
     assert_eq!(
@@ -210,4 +221,17 @@ fn close_waits_for_writer_completion() {
     client.close();
     assert!(flushed.load(Ordering::Acquire));
     writer.join().unwrap();
+}
+
+#[test]
+fn disconnected_client_drops_commands_queued_before_disconnect() {
+    let (client, incoming, outgoing) = Client::test_channels();
+    incoming
+        .send(Command {
+            request_id: Some("late".into()),
+            action: StudioCommand::ClearSnapshotUpdating,
+        })
+        .unwrap();
+    outgoing.abort();
+    assert_eq!(client.try_command(), Err(mpsc::TryRecvError::Disconnected));
 }

@@ -1,9 +1,11 @@
 //! Display-only translation between captured Place samples. Never mutates Scene.
-use chipgeom_format::replay::{Frame, Scene};
+#[cfg(test)]
+use chip_view_backend::replay_frames::plan_replay_motion;
+use chip_view_backend::replay_frames::ReplayMotionPlan;
+#[cfg(test)]
+use chipgeom_format::replay::Frame;
+use chipgeom_format::replay::Scene;
 use std::collections::BTreeMap;
-
-const TRAIL_LIMIT: usize = 128;
-const LONGEST_TRAILS: usize = TRAIL_LIMIT / 2;
 
 #[derive(Default)]
 pub struct Motion {
@@ -36,57 +38,15 @@ impl Motion {
         self.progress = fraction.clamp(0.0, 1.0);
     }
 
+    #[cfg(test)]
     pub fn begin(&mut self, before: &Scene, after: &Scene, frames: &[Frame]) {
-        self.clear();
-        let (Some(a), Some(b)) = (before.revision, after.revision) else {
-            return;
-        };
-        if b != a + 1 {
-            return;
-        }
-        let (a, b) = (&frames[a], &frames[b]);
-        if !compatible_frames(a, b) {
-            return;
-        }
-        for (id, new) in after.objects.iter() {
-            let Some(old) = before.objects.get(id) else {
-                continue;
-            };
-            if compatible_objects(old, new) && old.bbox != new.bbox {
-                self.starts.insert(id.clone(), old.bbox);
-            }
-        }
-        let mut distances = self
-            .starts
-            .iter()
-            .map(|(id, b)| {
-                let target = after.objects[id].bbox;
-                let distance = ((i128::from(target[0]) - i128::from(b[0])) as f64)
-                    .hypot((i128::from(target[1]) - i128::from(b[1])) as f64);
-                (id.clone(), distance)
-            })
-            .collect::<Vec<_>>();
-        distances.sort_unstable_by(|a, b| b.1.total_cmp(&a.1));
-        let max = distances
-            .first()
-            .map_or(1.0, |(_, distance)| *distance)
-            .max(1.0);
-        let count = distances.len();
-        let remaining = count.saturating_sub(LONGEST_TRAILS);
-        let mut ranks = (0..LONGEST_TRAILS)
-            .map(|stratum| LONGEST_TRAILS + stratum * remaining / LONGEST_TRAILS)
-            .peekable();
-        self.trails = distances
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, (id, distance))| {
-                if count <= TRAIL_LIMIT || i < LONGEST_TRAILS || ranks.next_if_eq(&i).is_some() {
-                    Some((id, (distance / max) as f32))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        self.install(plan_replay_motion(before, after, frames, &|| true).unwrap());
+    }
+
+    pub(super) fn install(&mut self, plan: ReplayMotionPlan) {
+        self.progress = 0.0;
+        self.starts = plan.starts;
+        self.trails = plan.trails;
     }
 
     pub fn trails<'a>(
@@ -134,34 +94,6 @@ pub(super) fn paint_trail(painter: &egui::Painter, start: egui::Pos2, tip: egui:
     painter.line_segment([start, tip], Stroke::new(1.35, color));
     painter.circle_filled(tip, 4.0, color.gamma_multiply(0.30));
     painter.circle_filled(tip, 1.75, color);
-}
-
-pub fn compatible_frames(a: &Frame, b: &Frame) -> bool {
-    matches!(
-        (a.phase.as_str(), b.phase.as_str()),
-        (
-            "initial_working_state" | "pre_optimizer_step",
-            "pre_optimizer_step" | "after_legalization"
-        ) | ("after_legalization", "after_detailed_placement")
-            | ("after_detailed_placement", "placement_end")
-    ) && a.subflow == b.subflow
-        && a.state_domain == "algorithm_state"
-        && b.state_domain == a.state_domain
-}
-
-pub fn compatible_objects(
-    old: &chipgeom_format::replay::Object,
-    new: &chipgeom_format::replay::Object,
-) -> bool {
-    matches!(new.kind.as_str(), "instance" | "macro")
-        && old.kind == new.kind
-        && old.master == new.master
-        && old.orient == new.orient
-        && old.layer == new.layer
-        && i128::from(old.bbox[2]) - i128::from(old.bbox[0])
-            == i128::from(new.bbox[2]) - i128::from(new.bbox[0])
-        && i128::from(old.bbox[3]) - i128::from(old.bbox[1])
-            == i128::from(new.bbox[3]) - i128::from(new.bbox[1])
 }
 
 #[cfg(test)]

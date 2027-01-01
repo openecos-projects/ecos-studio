@@ -1,5 +1,4 @@
 //! Compact completion metrics attached to the existing 2D explanation.
-use crate::replay::console_style as palette;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Stroke};
 use serde_json::Value;
 
@@ -8,16 +7,10 @@ pub fn height(metrics: &[Value]) -> f32 {
 }
 pub fn paint(ui: &egui::Ui, rect: Rect, metrics: &[Value]) {
     let painter = ui.painter().with_clip_rect(rect);
-    let accent = palette::themed(Color32::from_rgb(111, 223, 209), palette::teal());
+    let accent = Color32::from_rgb(111, 223, 209);
     painter.line_segment(
         [rect.left_top(), rect.right_top()],
-        Stroke::new(
-            1.0,
-            palette::themed(
-                Color32::from_rgba_unmultiplied(111, 223, 209, 85),
-                palette::border(),
-            ),
-        ),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(111, 223, 209, 85)),
     );
     painter.text(
         rect.min + egui::vec2(0.0, 7.0),
@@ -46,17 +39,12 @@ pub fn paint(ui: &egui::Ui, rect: Rect, metrics: &[Value]) {
             let galley = ui.fonts(|f| f.layout_job(job));
             painter.galley(pos, galley, color);
         };
-        text(
-            at,
-            name,
-            10.0,
-            palette::themed(Color32::from_rgb(165, 184, 199), palette::muted()),
-        );
+        text(at, name, 10.0, Color32::from_rgb(165, 184, 199));
         text(
             at + egui::vec2(0.0, 13.0),
             &value(metric),
             13.0,
-            palette::themed(Color32::from_rgb(235, 243, 248), palette::text()),
+            Color32::from_rgb(235, 243, 248),
         );
         if let Some((delta, _)) = crate::replay::metrics::comparison(metric) {
             text(

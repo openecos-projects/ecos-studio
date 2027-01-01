@@ -1,6 +1,5 @@
 //! Concise descriptions of what is actually visible at the current sample.
 use super::{clock_evolution::ClockCompareView, ReplayApp};
-use crate::replay::console_style as palette;
 use egui::{Color32, FontId, Rect};
 
 #[path = "caption_metrics.rs"]
@@ -136,20 +135,20 @@ impl ReplayApp {
                     }
                 ),
                 FontId::proportional(13.0),
-                palette::themed(Color32::from_rgb(180, 198, 215), palette::muted()),
+                Color32::from_rgb(180, 198, 215),
                 max_width - 20.0,
             )
         });
         let phase = painter.layout(
             self.current_phase(),
             FontId::proportional(if compact_hud { 15.5 } else { 17.0 }),
-            palette::themed(Color32::from_rgb(229, 236, 244), palette::text()),
+            Color32::from_rgb(229, 236, 244),
             max_width - 20.0,
         );
         let detail = painter.layout(
             text,
             FontId::proportional(if compact_hud { 11.5 } else { 12.0 }),
-            palette::themed(Color32::from_rgb(111, 223, 209), palette::teal()),
+            Color32::from_rgb(111, 223, 209),
             max_width - 20.0,
         );
         let sizing = self.sizing_frame().and_then(sizing_badge);
@@ -158,20 +157,11 @@ impl ReplayApp {
             .or_else(|| self.routing_frame().and_then(routing_badge))
             .map(|(text, clean)| {
                 let (ink, fill) = if clean {
-                    (
-                        palette::report_success(),
-                        palette::themed(Color32::from_rgb(12, 48, 43), palette::glass()),
-                    )
+                    (super::report_stage::EMERALD, Color32::from_rgb(12, 48, 43))
                 } else if sizing_badge {
-                    (
-                        palette::amber(),
-                        palette::themed(Color32::from_rgb(55, 38, 22), palette::glass()),
-                    )
+                    (super::report_stage::AMBER, Color32::from_rgb(55, 38, 22))
                 } else {
-                    (
-                        palette::amber(),
-                        palette::themed(Color32::from_rgb(75, 32, 30), palette::glass()),
-                    )
+                    (super::report_stage::AMBER, Color32::from_rgb(75, 32, 30))
                 };
                 let padding = if clean { 34.0 } else { 18.0 };
                 (
@@ -239,19 +229,12 @@ impl ReplayApp {
             painter.rect(
                 card,
                 7.0,
-                palette::themed(
-                    Color32::from_rgba_unmultiplied(11, 17, 24, 175),
-                    palette::glass(),
-                ),
-                egui::Stroke::new(1.0, super::console_style::border()),
+                Color32::from_rgba_unmultiplied(11, 17, 24, 175),
+                egui::Stroke::new(1.0, super::console_style::BORDER),
                 egui::StrokeKind::Inside,
             );
         } else {
-            painter.rect_filled(
-                card,
-                6.0,
-                palette::themed(Color32::from_black_alpha(155), palette::glass()),
-            );
+            painter.rect_filled(card, 6.0, Color32::from_black_alpha(155));
         }
         let mut at = origin + egui::vec2(10.0, 6.0);
         for galley in title.into_iter().chain([phase, detail]) {
@@ -291,7 +274,7 @@ impl ReplayApp {
                     egui::Align2::LEFT_BOTTOM,
                     "Capacitance",
                     FontId::proportional(11.0),
-                    super::console_style::text(),
+                    super::console_style::TEXT,
                 );
             }
             for step in 0..32 {
@@ -326,7 +309,7 @@ impl ReplayApp {
                 egui::Align2::CENTER_TOP,
                 endpoints,
                 FontId::monospace(11.0),
-                super::console_style::text(),
+                super::console_style::TEXT,
             );
         }
         if show_metrics {
@@ -341,28 +324,35 @@ impl ReplayApp {
             );
         }
         if let Some(badge) = self.signoff_gate() {
-            let ink = palette::report_success();
-            let text = painter.layout_no_wrap(badge.into(), FontId::proportional(16.0), ink);
+            let text = painter.layout_no_wrap(
+                badge.into(),
+                FontId::proportional(16.0),
+                super::report_stage::EMERALD,
+            );
             let size = text.size() + egui::vec2(44.0, 12.0);
             let gate = Rect::from_min_size(egui::pos2(card.left(), card.bottom() + 10.0), size);
-            painter.rect_filled(gate.expand(3.0), 14, ink.gamma_multiply(0.19));
             painter.rect_filled(
-                gate,
-                12,
-                palette::themed(Color32::from_rgb(12, 48, 43), palette::glass()),
+                gate.expand(3.0),
+                14,
+                super::report_stage::EMERALD.gamma_multiply(0.19),
             );
+            painter.rect_filled(gate, 12, Color32::from_rgb(12, 48, 43));
             painter.rect_stroke(
                 gate,
                 12,
-                egui::Stroke::new(1.0, ink),
+                egui::Stroke::new(1.0, super::report_stage::EMERALD),
                 egui::StrokeKind::Inside,
             );
             let icon = Rect::from_center_size(
                 egui::pos2(gate.left() + 16.0, gate.center().y),
                 egui::Vec2::splat(15.0),
             );
-            super::report_stage::paint_check(&painter, icon, ink);
-            painter.galley(gate.min + egui::vec2(29.0, 6.0), text, ink);
+            super::report_stage::paint_check(&painter, icon, super::report_stage::EMERALD);
+            painter.galley(
+                gate.min + egui::vec2(29.0, 6.0),
+                text,
+                super::report_stage::EMERALD,
+            );
         }
         card.intersect(rect)
     }

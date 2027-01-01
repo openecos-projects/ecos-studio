@@ -1,102 +1,16 @@
 use super::*;
 use crate::app::session_close::{session_action_recovery_actions, SessionActionRecoveryActions};
-
-use std::io::Write;
-
-#[test]
-fn gpu_tile_counts_follow_visibility_without_rebuilding() {
-    let signal = DrawingCategory::NetSignal as u8;
-    let cell = DrawingCategory::InstanceLogic as u8;
-    let tile = GpuTileData {
-        instances: Arc::new(Vec::new()),
-        labels: Vec::new(),
-        visibility_counts: BTreeMap::from([
-            ((0, signal, false), 2),
-            ((32, cell, false), 3),
-            ((127, signal, true), 4),
-            (
-                (
-                    128,
-                    crate::canvas_gpu::UNCATEGORIZED_DRAWING_CATEGORY,
-                    false,
-                ),
-                1,
-            ),
-        ]),
-        byte_size: 0,
-    };
-    let mut uniform = crate::canvas_gpu::CanvasUniform {
-        layer_visibility_mask: [u32::MAX; 4],
-        visibility_mask: u32::MAX,
-        show_context: 1,
-        ..bytemuck::Zeroable::zeroed()
-    };
-
-    assert_eq!(tile.visible_count(&uniform), 10);
-    uniform.visibility_mask &= !(1 << signal);
-    assert_eq!(tile.visible_count(&uniform), 4);
-    uniform.visibility_mask |= 1 << signal;
-    uniform.show_context = 0;
-    assert_eq!(tile.visible_count(&uniform), 6);
-    uniform.layer_visibility_mask[1] = 0;
-    assert_eq!(tile.visible_count(&uniform), 3);
-}
-
-#[test]
-fn gpu_tile_worker_returns_current_geometry_without_blocking_ui() {
-    let dir = temp_snapshot_dir("gpu-tile-worker");
-    write_empty_snapshot(&dir, false);
-    let db = std::sync::Arc::new(ChipViewDb::open(dir.join("geometry.manifest")).unwrap());
-    let mut worker = GpuTileWorker::new(db, Arc::default());
-    let key = crate::canvas_gpu::GpuBufferKey {
-        geometry_epoch: 1,
-        tile_x: 0,
-        tile_y: 0,
-        zoom_tier: 0,
-        layer_visibility_hash: 3,
-        object_visibility_bits: 0,
-    };
-    worker.set_view_state(1, 3);
-    worker.set_active_tiles(std::collections::HashSet::from([key]));
-    worker
-        .request(
-            key,
-            Rect32 {
-                lx: 0,
-                ly: 0,
-                hx: 600_000,
-                hy: 600_000,
-            },
-            &[],
-            &LayerRenderIndex::default(),
-        )
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let result = loop {
-        if let Some(result) = worker.poll().pop() {
-            break result;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "tile worker did not return a result"
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
-    assert_eq!(result.0, key);
-    assert!(result.1.instances.is_empty());
-    drop(worker);
-    let _ = fs::remove_dir_all(dir);
-}
+use crate::instance_visibility::is_filler_instance;
 
 #[test]
 fn world_to_screen_rect_flips_y_and_fits_canvas() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 50,
     };
-    let shape = chipgeom_format::Rect32 {
+    let shape = chip_model::Rect32 {
         lx: 10,
         ly: 10,
         hx: 30,
@@ -114,14 +28,14 @@ fn world_to_screen_rect_flips_y_and_fits_canvas() {
 
 #[test]
 fn shape_screen_primitive_for_line_uses_payload_endpoints_not_bbox() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let line = chipgeom_format::LinePayload {
+    let line = chip_model::LinePayload {
         begin: Point32 { x: 10, y: 20 },
         end: Point32 { x: 80, y: 90 },
         width: 3,
@@ -208,7 +122,7 @@ fn drc_json_parser_extracts_violations_and_counts() {
     assert_eq!(violations[0].nets, vec!["clk"]);
     assert_eq!(violations[0].insts, vec!["u0"]);
     assert_eq!(counts["MetalShort"].total_count, 2);
-    assert_eq!(counts["MetalShort"].layer_counts["MET1"], 2);
+    assert_eq!(counts["MetalShort"].layer_counts["met1"], 2);
 }
 
 #[test]
@@ -233,10 +147,10 @@ fn drc_statis_csv_parser_extracts_type_layer_counts() {
     );
 
     assert_eq!(counts["MetalShort"].total_count, 5);
-    assert_eq!(counts["MetalShort"].layer_counts["MET1"], 2);
-    assert_eq!(counts["MetalShort"].layer_counts["MET2"], 3);
+    assert_eq!(counts["MetalShort"].layer_counts["met1"], 2);
+    assert_eq!(counts["MetalShort"].layer_counts["met2"], 3);
     assert_eq!(counts["Spacing"].total_count, 1);
-    assert_eq!(counts["Spacing"].layer_counts["VIA1"], 1);
+    assert_eq!(counts["Spacing"].layer_counts["via1"], 1);
     assert!(!counts.contains_key("total"));
 }
 
@@ -349,14 +263,14 @@ fn drc_detail_lines_include_core_violation_context() {
 
 #[test]
 fn shape_screen_primitive_for_point_uses_payload_point() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let point = chipgeom_format::PointPayload {
+    let point = chip_model::PointPayload {
         point: Point32 { x: 25, y: 75 },
         symbol_id: 0,
         flags: 0,
@@ -382,14 +296,14 @@ fn shape_screen_primitive_for_point_uses_payload_point() {
 
 #[test]
 fn shape_overlay_primitive_uses_line_payload_geometry() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
         hy: 100,
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
-    let line = chipgeom_format::LinePayload {
+    let line = chip_model::LinePayload {
         begin: Point32 { x: 10, y: 20 },
         end: Point32 { x: 80, y: 90 },
         width: 1,
@@ -409,7 +323,7 @@ fn shape_overlay_primitive_uses_line_payload_geometry() {
 
 #[test]
 fn screen_to_world_delta_flips_y() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -424,6 +338,18 @@ fn screen_to_world_delta_flips_y() {
 }
 
 #[test]
+fn orthogonal_ruler_commits_points_and_calculates_distances() {
+    let mut ruler = OrthogonalRuler::default();
+    ruler.start(Point32 { x: 100, y: 200 });
+    ruler.commit(Point32 { x: 400, y: 200 });
+    ruler.finish();
+
+    let (dx, dy) = ruler_distances(&ruler.points, None);
+    assert_eq!(dx, 300);
+    assert_eq!(dy, 0);
+}
+
+#[test]
 fn format_distance_i64_handles_dbu_and_microns() {
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Dbu, Some(2000)),
@@ -431,13 +357,13 @@ fn format_distance_i64_handles_dbu_and_microns() {
     );
     assert_eq!(
         format_distance_i64(2500, CoordinateUnit::Micron, Some(2000)),
-        "1.250 µm"
+        "1.250 um"
     );
 }
 
 #[test]
 fn screen_to_world_rect_inverts_canvas_transform() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -453,7 +379,7 @@ fn screen_to_world_rect_inverts_canvas_transform() {
 
 #[test]
 fn screen_to_world_point_inverts_canvas_transform() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -483,7 +409,7 @@ fn cursor_status_line_uses_selected_coordinate_unit() {
     );
     assert_eq!(
         cursor_status_line(point, CoordinateUnit::Micron, Some(2000)),
-        "cursor: 1.500 -0.250 µm"
+        "cursor: 1.500 -0.250 um"
     );
 }
 
@@ -505,13 +431,13 @@ fn hover_status_line_appends_nearest_shape_when_available() {
     );
     assert_eq!(
         hover_status_line(point, CoordinateUnit::Micron, Some(2000), None),
-        "cursor: 1.500 -0.250 µm"
+        "cursor: 1.500 -0.250 um"
     );
 }
 
 #[test]
 fn hover_nearest_radius_uses_screen_pixel_distance() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
@@ -557,7 +483,7 @@ fn scroll_zoom_factor_keeps_directional_zoom() {
 
 #[test]
 fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 100,
@@ -565,7 +491,7 @@ fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
     };
     let canvas = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
     let cursor = egui::pos2(150.0, 50.0);
-    let marker = chipgeom_format::Rect32 {
+    let marker = chip_model::Rect32 {
         lx: 75,
         ly: 75,
         hx: 75,
@@ -581,7 +507,7 @@ fn zoom_at_screen_pos_keeps_cursor_world_position_fixed() {
 
 #[test]
 fn translate_rect_moves_all_edges() {
-    let rect = chipgeom_format::Rect32 {
+    let rect = chip_model::Rect32 {
         lx: 1,
         ly: 2,
         hx: 3,
@@ -590,7 +516,7 @@ fn translate_rect_moves_all_edges() {
 
     assert_eq!(
         translate_rect(rect, 10, -2),
-        chipgeom_format::Rect32 {
+        chip_model::Rect32 {
             lx: 11,
             ly: 0,
             hx: 13,
@@ -602,23 +528,14 @@ fn translate_rect_moves_all_edges() {
 #[test]
 fn small_fitted_view_uses_exact_shapes() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
         hy: 1000,
     };
     assert!(!gpu_overview::should_use_view_tiles_for_state(
-        16,
-        false,
-        false,
-        1.0,
-        0,
-        world,
-        world,
-        canvas,
-        1.0,
-        gpu_overview::CameraActivity::Settled,
+        gpu_overview::OverviewState::for_test(world, canvas, 1.0, 0)
     ));
 }
 
@@ -699,54 +616,44 @@ fn canvas_cursor_icon_uses_hand_at_rest_and_move_while_panning() {
 #[test]
 fn edit_mode_keeps_precise_shapes_at_far_zoom() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
         hy: 1000,
     };
-    let overview_viewport = chipgeom_format::Rect32 {
+    let overview_viewport = chip_model::Rect32 {
         lx: -1000,
         ly: -1000,
         hx: 2000,
         hy: 2000,
     };
     assert!(!gpu_overview::should_use_view_tiles_for_state(
-        16,
-        false,
-        true,
-        0.25,
-        0,
-        overview_viewport,
-        world,
-        canvas,
-        1.0,
-        gpu_overview::CameraActivity::Settled,
+        gpu_overview::OverviewState {
+            edit_enabled: true,
+            viewport: overview_viewport,
+            ..gpu_overview::OverviewState::for_test(world, canvas, 0.25, 0)
+        }
     ));
     assert!(!gpu_overview::should_use_view_tiles_for_state(
-        16,
-        true,
-        false,
-        0.25,
-        0,
-        overview_viewport,
-        world,
-        canvas,
-        1.0,
-        gpu_overview::CameraActivity::Settled,
+        gpu_overview::OverviewState {
+            has_draft: true,
+            viewport: overview_viewport,
+            ..gpu_overview::OverviewState::for_test(world, canvas, 0.25, 0)
+        }
     ));
 }
 
 #[test]
 fn overview_uses_view_tiles_when_far_even_with_exact_overlay() {
     let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1000.0, 800.0));
-    let world = chipgeom_format::Rect32 {
+    let world = chip_model::Rect32 {
         lx: 0,
         ly: 0,
         hx: 1000,
         hy: 1000,
     };
-    let overview_viewport = chipgeom_format::Rect32 {
+    let overview_viewport = chip_model::Rect32 {
         lx: -1000,
         ly: -1000,
         hx: 2000,
@@ -755,184 +662,11 @@ fn overview_uses_view_tiles_when_far_even_with_exact_overlay() {
     // Highlights and selection render as exact overlays on top of the
     // tile summary, so they never block the overview path.
     assert!(gpu_overview::should_use_view_tiles_for_state(
-        16,
-        false,
-        false,
-        0.25,
-        0,
-        overview_viewport,
-        world,
-        canvas,
-        1.0,
-        gpu_overview::CameraActivity::Settled,
+        gpu_overview::OverviewState {
+            viewport: overview_viewport,
+            ..gpu_overview::OverviewState::for_test(world, canvas, 0.25, 0)
+        }
     ));
-}
-
-#[test]
-fn overview_tile_query_falls_back_when_preferred_lod_is_missing() {
-    let dir = temp_snapshot_dir("3d-overview-lod-fallback");
-    write_empty_snapshot(&dir, false);
-    let tile = chipgeom_format::GeometryViewTileRecord {
-        lod_level: 2,
-        layer_id: 4,
-        shape_count: 12,
-        bbox: Rect32 {
-            lx: 10,
-            ly: 20,
-            hx: 110,
-            hy: 220,
-        },
-        ..chipgeom_format::GeometryViewTileRecord::default()
-    };
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
-        any_as_bytes(&tile),
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let viewport = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 1_000,
-        hy: 1_000,
-    };
-    let tiles = overview_tiles_for_layer(&db, 3, 4, viewport, viewport);
-    assert_eq!(tiles.len(), 1);
-    assert_eq!(tiles[0].lod_level, 2);
-    assert_eq!(tiles[0].bbox.lx, 10);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn three_d_overview_extrudes_snapshot_tiles_instead_of_full_die_slabs() {
-    let dir = temp_snapshot_dir("3d-overview-tiles");
-    write_empty_snapshot(&dir, false);
-    let tile = chipgeom_format::GeometryViewTileRecord {
-        lod_level: 3,
-        layer_id: 1,
-        shape_count: 32,
-        bbox: Rect32 {
-            lx: 100,
-            ly: 200,
-            hx: 1_400,
-            hy: 1_800,
-        },
-        ..chipgeom_format::GeometryViewTileRecord::default()
-    };
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
-        any_as_bytes(&tile),
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let mut loaded = LoadedViewer::new(
-        chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
-        analysis_loader::AnalysisPaths::default(),
-        wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
-    );
-    loaded.layers = vec![layer_state(1, true)];
-    loaded.rebuild_layer_stack();
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 10_000,
-        hy: 8_000,
-    };
-    loaded.camera_ctrl_3d.fit_world(
-        crate::camera3d::Vec3::new(world.lx as f32, world.ly as f32, 0.0),
-        crate::camera3d::Vec3::new(world.hx as f32, world.hy as f32, 0.0),
-        loaded.layer_stack.height(),
-    );
-    loaded.camera_ctrl_3d.snap_to_target();
-    let instances = loaded.build_3d_instances(world, world, &[1], true);
-    let tile_inst = instances
-        .iter()
-        .find(|i| (i.flags & crate::canvas_gpu3d::FLAG_GROUND_GRID) == 0)
-        .unwrap();
-    assert_eq!(
-        tile_inst.rect_dbu,
-        [tile.bbox.lx, tile.bbox.ly, tile.bbox.hx, tile.bbox.hy]
-    );
-    assert_ne!(tile_inst.rect_dbu, [world.lx, world.ly, world.hx, world.hy]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn three_d_fit_prefers_detailed_tiles_over_full_die_panels() {
-    let dir = temp_snapshot_dir("3d-fit-detailed-tiles");
-    write_empty_snapshot(&dir, false);
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 10_000,
-        hy: 8_000,
-    };
-    let coarse = chipgeom_format::GeometryViewTileRecord {
-        lod_level: 3,
-        layer_id: 1,
-        shape_count: 80,
-        bbox: world,
-        ..chipgeom_format::GeometryViewTileRecord::default()
-    };
-    let fine = chipgeom_format::GeometryViewTileRecord {
-        lod_level: 0,
-        layer_id: 1,
-        shape_count: 6,
-        bbox: Rect32 {
-            lx: 200,
-            ly: 300,
-            hx: 900,
-            hy: 1_100,
-        },
-        ..chipgeom_format::GeometryViewTileRecord::default()
-    };
-    let mut payload = Vec::new();
-    payload.extend_from_slice(any_as_bytes(&coarse));
-    payload.extend_from_slice(any_as_bytes(&fine));
-    write_empty_geometry_file(
-        &dir.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
-        &payload,
-    );
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let mut loaded = LoadedViewer::new(
-        chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
-        analysis_loader::AnalysisPaths::default(),
-        wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
-    );
-    loaded.layers = vec![layer_state(1, true)];
-    loaded.rebuild_layer_stack();
-    loaded.camera_ctrl_3d.fit_world_with_aspect(
-        crate::camera3d::Vec3::new(world.lx as f32, world.ly as f32, 0.0),
-        crate::camera3d::Vec3::new(world.hx as f32, world.hy as f32, 0.0),
-        loaded.layer_stack.height(),
-        1.2,
-    );
-    loaded.camera_ctrl_3d.snap_to_target();
-    let instances = loaded.build_3d_instances(world, world, &[1], true);
-    let tile_inst = instances
-        .iter()
-        .find(|i| (i.flags & crate::canvas_gpu3d::FLAG_GROUND_GRID) == 0)
-        .unwrap();
-    assert_eq!(tile_inst.rect_dbu, [200, 300, 900, 1_100]);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -984,31 +718,49 @@ fn clock_tree_markers_point_toward_parent_and_child_semantics() {
     assert!(downward[2].y > center.y);
 }
 
+fn write_native_companion(dir: &Path) -> PathBuf {
+    let archive = dir.join("archive");
+    let session = native_test_viewer_source(false).native_canvas.unwrap();
+    session
+        .session()
+        .save_placement_snapshot(session.session().revision(), archive.to_str().unwrap())
+        .unwrap();
+    let geometry = archive.join("geometry");
+    fs::create_dir(&geometry).unwrap();
+    let manifest = geometry.join("geometry.manifest");
+    fs::write(&manifest, "dbu_per_micron=1000\n").unwrap();
+    manifest
+}
+
 #[test]
 fn viewer_installs_analysis_after_geometry_loads() {
     let dir = temp_snapshot_dir("background-analysis");
-    write_empty_snapshot(&dir, false);
+    let manifest = write_native_companion(&dir);
     let report = dir.join("drc.json");
     fs::write(&report, r#"{"drc":{"number":0,"distribution":{}}}"#).unwrap();
-    let mut app = ChipViewerApp::open(
-        dir.join("geometry.manifest"),
-        crate::EditDomain::None,
-        false,
-        None,
-        None,
-        false,
-        None,
-        Some(report),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::EguiOnly,
-        None,
-    );
+    let mut app = ChipViewerApp::open(ViewerOptions {
+        manifest,
+        explicit_eccdb: false,
+        mode: "view".into(),
+        edit_command_dir: None,
+        edit_result_dir: None,
+        initial_session_dirty: false,
+        macro_staging_path: None,
+        drc_data_path: Some(report),
+        drc_statis_path: None,
+        antenna_data_path: None,
+        antenna_statis_path: None,
+        lvs_data_path: None,
+        map_root_path: None,
+        sta_feature_dir: None,
+        target_format: wgpu::TextureFormat::Bgra8Unorm,
+        render_mode: crate::RenderMode::EguiOnly,
+        native_canvas_source: None,
+        native_save_snapshot: None,
+        manifest_bus_metadata: None,
+        geometry_companion: None,
+        visual_ipc: None,
+    });
     let deadline = Instant::now() + Duration::from_secs(5);
     while matches!(app.state, ViewerState::Loading(_)) {
         app.poll_loading();
@@ -1036,8 +788,8 @@ fn viewer_installs_analysis_after_geometry_loads() {
 }
 
 #[test]
-fn selection_detail_lines_include_shape_and_owner_context() {
-    let shape = chipgeom_format::ShapeRecord {
+fn selection_detail_lines_include_shape_bbox_and_owner_context() {
+    let shape = chip_model::ShapeRecord {
         id: 42,
         version: 3,
         layer_id: 7,
@@ -1056,7 +808,7 @@ fn selection_detail_lines_include_shape_and_owner_context() {
             hy: 40,
         },
     };
-    let owner = chipgeom_format::OwnerRef {
+    let owner = chip_model::OwnerRef {
         owner_type: OwnerType::NetWireSegment as u8,
         flags: 0x0020,
         owner_id: 123,
@@ -1065,7 +817,7 @@ fn selection_detail_lines_include_shape_and_owner_context() {
         path2: 3,
         path3: 4,
         name_id: 8,
-        ..chipgeom_format::OwnerRef::default()
+        ..chip_model::OwnerRef::default()
     };
 
     assert_eq!(
@@ -1075,7 +827,9 @@ fn selection_detail_lines_include_shape_and_owner_context() {
             "kind: line",
             "state: alive",
             "version: 3",
+            "layer: 7",
             "flags: 0x0010",
+            "bbox: 10 20 30 40",
             "owner: net_wire_segment 123",
             "owner flags: 0x0020",
             "name: clk",
@@ -1088,22 +842,22 @@ fn selection_detail_lines_include_shape_and_owner_context() {
 
 #[test]
 fn selection_detail_lines_expand_rich_via_local_info() {
-    let shape = chipgeom_format::ShapeRecord {
+    let shape = chip_model::ShapeRecord {
         id: 42,
         version: 3,
         layer_id: 7,
-        kind: chipgeom_format::ShapeKind::Rect as u8,
-        state: chipgeom_format::ShapeState::Alive as u8,
+        kind: chip_model::ShapeKind::Rect as u8,
+        state: chip_model::ShapeState::Alive as u8,
         flags: 0x0010,
-        bbox: chipgeom_format::Rect32 {
+        bbox: chip_model::Rect32 {
             lx: 10,
             ly: 20,
             hx: 30,
             hy: 40,
         },
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
-    let owner = chipgeom_format::OwnerRef {
+    let owner = chip_model::OwnerRef {
         owner_type: OwnerType::Via as u8,
         flags: 0x0020,
         owner_id: 123,
@@ -1112,7 +866,7 @@ fn selection_detail_lines_expand_rich_via_local_info() {
         path2: 3,
         path3: 4,
         name_id: 8,
-        ..chipgeom_format::OwnerRef::default()
+        ..chip_model::OwnerRef::default()
     };
     let lines = selection_detail_lines(
         &shape,
@@ -1137,8 +891,8 @@ fn selection_detail_lines_expand_rich_via_local_info() {
 
 #[test]
 fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
-    let memory = chip_view_db::ChipViewMemoryStats {
-        mapped_bytes: chip_view_db::GeometryMappedBytes {
+    let memory = chip_model::ChipViewMemoryStats {
+        mapped_bytes: chip_model::GeometryMappedBytes {
             meta: 10,
             shapes: 20,
             owners: 30,
@@ -1148,9 +902,8 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
             sidmap: 70,
             delta: 80,
             view: 90,
-            ..Default::default()
         },
-        index_bytes: chip_view_db::ChipViewIndexMemoryStats {
+        index_bytes: chip_model::ChipViewIndexMemoryStats {
             layer_index_bytes: 100,
             shape_index_bytes: 200,
             view_index_bytes: 300,
@@ -1159,10 +912,9 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
             connectivity_index_bytes: 0,
             total_bytes: 1000,
         },
-        decoded_heap_bytes: 48,
         mapped_plus_index_bytes: 1450,
     };
-    let delta = chip_view_db::DeltaStats {
+    let delta = chip_model::DeltaStats {
         record_count: 3,
         latest_sequence_id: Some(11),
         latest_command_id: Some(22),
@@ -1185,9 +937,8 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
         diagnostics_lines(&memory, &delta, 12, exact_cache, tile_cache),
         vec![
             "mmap bytes: 450",
-            "decoded heap bytes: 48",
             "index bytes: 1000",
-            "total memory: 1498",
+            "total memory: 1450",
             "view tiles: 12",
             "exact cache: 2 entries, 7 hits, 8 misses",
             "tile cache: 4 entries, 9 hits, 10 misses",
@@ -1199,8 +950,8 @@ fn diagnostics_lines_include_memory_cache_tile_and_delta_context() {
 
 #[test]
 fn diagnostics_lines_report_empty_delta_log_without_latest_record() {
-    let memory = chip_view_db::ChipViewMemoryStats::default();
-    let delta = chip_view_db::DeltaStats::default();
+    let memory = chip_model::ChipViewMemoryStats::default();
+    let delta = chip_model::DeltaStats::default();
 
     assert_eq!(
         diagnostics_lines(
@@ -1212,7 +963,6 @@ fn diagnostics_lines_report_empty_delta_log_without_latest_record() {
         ),
         vec![
             "mmap bytes: 0",
-            "decoded heap bytes: 0",
             "index bytes: 0",
             "total memory: 0",
             "view tiles: 0",
@@ -1226,7 +976,7 @@ fn diagnostics_lines_report_empty_delta_log_without_latest_record() {
 
 #[test]
 fn design_metadata_lines_report_manifest_context_when_available() {
-    let manifest = chip_view_db::GeometryManifest {
+    let manifest = chip_model::DesignMetadata {
         design_name: Some("uart_top".to_string()),
         design_version: Some("5.8".to_string()),
         dbu_per_micron: Some(2000),
@@ -1235,7 +985,7 @@ fn design_metadata_lines_report_manifest_context_when_available() {
         dirty_lod_rebuild_candidate_count: Some(11),
         written_side_file_count: Some(13),
         reused_side_file_count: Some(5),
-        ..chip_view_db::GeometryManifest::default()
+        ..chip_model::DesignMetadata::default()
     };
 
     assert_eq!(
@@ -1251,13 +1001,13 @@ fn design_metadata_lines_report_manifest_context_when_available() {
             "reused side files: 5",
         ]
     );
-    assert!(design_metadata_lines(&chip_view_db::GeometryManifest::default()).is_empty());
+    assert!(design_metadata_lines(&chip_model::DesignMetadata::default()).is_empty());
 }
 
 #[test]
 fn semantic_metadata_lines_report_site_and_master_counts() {
     assert_eq!(
-        semantic_metadata_lines(2, 3, 4, 5, 6, 7, 8, 9),
+        semantic_metadata_lines([2, 3, 4, 5, 6, 7, 8, 9]),
         vec![
             "sites: 2".to_string(),
             "masters: 3".to_string(),
@@ -1274,21 +1024,21 @@ fn semantic_metadata_lines_report_site_and_master_counts() {
 #[test]
 fn selection_connectivity_lines_report_endpoint_context() {
     let endpoints = [
-        chip_view_db::ConnectivityMetadata {
+        chip_model::ConnectivityMetadata {
             net_name: "clk".to_string(),
             net_kind: "clock".to_string(),
             endpoint_type: "instance".to_string(),
             instance_name: "u0".to_string(),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
-            ..chip_view_db::ConnectivityMetadata::default()
+            pin_direction: String::new(),
         },
-        chip_view_db::ConnectivityMetadata {
+        chip_model::ConnectivityMetadata {
             net_name: "clk".to_string(),
             net_kind: "clock".to_string(),
             endpoint_type: "io".to_string(),
             pin_name: "CLK".to_string(),
-            ..chip_view_db::ConnectivityMetadata::default()
+            ..chip_model::ConnectivityMetadata::default()
         },
     ];
     let endpoint_refs = endpoints.iter().collect::<Vec<_>>();
@@ -1307,14 +1057,14 @@ fn selection_connectivity_lines_report_endpoint_context() {
 #[test]
 fn selection_connectivity_lines_limit_verbose_endpoint_lists() {
     let endpoints = (0..8)
-        .map(|index| chip_view_db::ConnectivityMetadata {
+        .map(|index| chip_model::ConnectivityMetadata {
             net_name: "data".to_string(),
             net_kind: "signal".to_string(),
             endpoint_type: "instance".to_string(),
             instance_name: format!("u{index}"),
             pin_name: "A".to_string(),
             master_name: "INVX1".to_string(),
-            ..chip_view_db::ConnectivityMetadata::default()
+            pin_direction: String::new(),
         })
         .collect::<Vec<_>>();
     let endpoint_refs = endpoints.iter().collect::<Vec<_>>();
@@ -1462,6 +1212,27 @@ fn focus_view_on_bbox_centers_target_bbox() {
     assert!((screen.center().x - canvas.center().x).abs() <= 0.5);
     assert!((screen.center().y - canvas.center().y).abs() <= 0.5);
     assert!(zoom >= 1.0);
+}
+
+#[test]
+fn focus_view_centers_routes_on_large_designs_with_a_narrow_canvas() {
+    let world = Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 1_000_000,
+        hy: 1_000_000,
+    };
+    let target = Rect32 {
+        lx: 961_400,
+        ly: 408_800,
+        hx: 964_000,
+        hy: 414_400,
+    };
+    let canvas = egui::Rect::from_min_size(egui::pos2(300.0, 8.0), egui::vec2(506.0, 520.0));
+    let (zoom, pan) = focus_view_on_bbox(world, target, canvas);
+    let projected = world_to_screen_rect(target, world, canvas, zoom, pan);
+    assert!(canvas.contains_rect(projected));
+    assert!((projected.center() - canvas.center()).length() < 0.5);
 }
 
 #[test]
@@ -1838,29 +1609,7 @@ fn retain_existing_shape_id_clears_stale_selection() {
 }
 
 #[test]
-fn search_mode_filters_net_and_instance_owner_types() {
-    assert_eq!(SearchMode::All.owner_types(), None);
-    assert_eq!(
-        SearchMode::Net.owner_types(),
-        Some(
-            &[
-                chipgeom_format::OwnerType::NetWireSegment,
-                chipgeom_format::OwnerType::SpecialWireSegment,
-            ][..]
-        )
-    );
-    assert_eq!(
-        SearchMode::Instance.owner_types(),
-        Some(
-            &[
-                chipgeom_format::OwnerType::InstanceBBox,
-                chipgeom_format::OwnerType::InstanceHalo,
-            ][..]
-        )
-    );
-    assert_eq!(SearchMode::Bus.owner_types(), None);
-    assert_eq!(SearchMode::Group.owner_types(), None);
-    assert_eq!(SearchMode::Pin.owner_types(), None);
+fn search_modes_have_display_labels() {
     assert_eq!(SearchMode::Pin.label(), "Pin");
     assert_eq!(SearchMode::Bus.label(), "Bus");
     assert_eq!(SearchMode::Group.label(), "Group");
@@ -1894,48 +1643,15 @@ fn object_visibility_default_matches_startup_drawing_data() {
         enabled,
         vec![
             DrawingCategory::InstanceMacro,
-            DrawingCategory::InstanceIo,
-            DrawingCategory::InstanceClock,
-            DrawingCategory::InstanceBuffer,
-            DrawingCategory::InstanceSequential,
-            DrawingCategory::InstanceLogic,
-            DrawingCategory::InstanceTapTie,
-            DrawingCategory::InstanceDecap,
+            DrawingCategory::InstanceStdCell,
             DrawingCategory::InstanceFiller,
             DrawingCategory::Halo,
-            DrawingCategory::NetSignal,
-            DrawingCategory::NetClock,
-            DrawingCategory::NetOther,
             DrawingCategory::Placement,
             DrawingCategory::Boundaries,
             DrawingCategory::Fill,
-            DrawingCategory::PdnPower,
-            DrawingCategory::PdnGround,
         ]
     );
     assert!(!visibility.is_all_visible());
-}
-
-#[test]
-fn default_object_visibility_allows_view_tiles_until_a_category_is_hidden() {
-    let default = ObjectVisibility::default();
-    assert!(default.allows_view_tiles());
-    assert!(!ObjectVisibility {
-        net_signal: false,
-        ..default
-    }
-    .allows_view_tiles());
-    let mut without_std_cells = default;
-    without_std_cells.instances.logic = false;
-    assert!(!without_std_cells.allows_view_tiles());
-
-    let mut visibility = default;
-    visibility.set_category_visible(DrawingCategory::Vias, true);
-    assert!(visibility.allows_view_tiles());
-    visibility.set_category_visible(DrawingCategory::Vias, false);
-    assert!(!visibility.allows_view_tiles());
-    visibility.set_category_visible(DrawingCategory::Vias, true);
-    assert!(visibility.allows_view_tiles());
 }
 
 #[test]
@@ -1943,13 +1659,7 @@ fn object_visibility_hides_only_the_requested_owner_categories() {
     let visibility = ObjectVisibility {
         instances: crate::instance_visibility::InstanceClassVisibility {
             macro_: false,
-            io_cell: false,
-            clock: false,
-            buffer: false,
-            sequential: false,
-            logic: false,
-            tap_tie: false,
-            decap: false,
+            stdcell: false,
             filler: false,
         },
         fill: false,
@@ -1998,8 +1708,8 @@ fn instance_class_categories_toggle_independently() {
         crate::instance_visibility::TriState::All
     );
 
-    visibility.set_category_visible(DrawingCategory::InstanceLogic, false);
-    assert!(!visibility.is_category_visible(DrawingCategory::InstanceLogic));
+    visibility.set_category_visible(DrawingCategory::InstanceStdCell, false);
+    assert!(!visibility.is_category_visible(DrawingCategory::InstanceStdCell));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceMacro));
     assert!(visibility.is_category_visible(DrawingCategory::InstanceFiller));
     assert_eq!(
@@ -2008,7 +1718,8 @@ fn instance_class_categories_toggle_independently() {
     );
     assert!(visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
 
-    visibility.instances.set_all(false);
+    visibility.set_category_visible(DrawingCategory::InstanceMacro, false);
+    visibility.set_category_visible(DrawingCategory::InstanceFiller, false);
     assert!(!visibility.includes_owner_type(OwnerType::InstanceBBox as u8));
     assert_eq!(
         visibility.instances.tri_state(),
@@ -2143,46 +1854,46 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         ..OwnerRef::default()
     };
 
-    let track_style = style_for_shape(base, Some(&track), None);
+    let track_style = style_for_shape(base, Some(&track));
     assert_layer_color(track_style);
     assert_eq!(track_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(track_style.fill_alpha, 0);
     assert_eq!(track_style.frame_alpha, 82);
     assert_eq!(track_style.line_width_px, 1);
 
-    let gcell_style = style_for_shape(base, Some(&gcell), None);
+    let gcell_style = style_for_shape(base, Some(&gcell));
     assert_layer_color(gcell_style);
     assert_eq!(gcell_style.fill_pattern, FillPattern::Hollow);
     assert_eq!(gcell_style.line_width_px, 2);
 
-    let instance_style = style_for_shape(base, Some(&instance), None);
+    let instance_style = style_for_shape(base, Some(&instance));
     assert_layer_color(instance_style);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
     assert_eq!(instance_style.fill_alpha, 64);
     assert_eq!(instance_style.frame_alpha, 172);
     assert_eq!(instance_style.line_width_px, 1);
 
-    let net_style = style_for_shape(base, Some(&net), None);
+    let net_style = style_for_shape(base, Some(&net));
     assert_layer_color(net_style);
     assert_eq!(net_style.fill_pattern, FillPattern::DiagonalHatch);
     assert!(net_style.fill_alpha >= 56);
 
-    let pdn_style = style_for_shape(base, Some(&pdn), None);
+    let pdn_style = style_for_shape(base, Some(&pdn));
     assert_layer_color(pdn_style);
     assert_eq!(pdn_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pdn_style.line_width_px, 2);
 
-    let pin_style = style_for_shape(base, Some(&pin), None);
+    let pin_style = style_for_shape(base, Some(&pin));
     assert_layer_color(pin_style);
     assert_eq!(pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(pin_style.line_width_px, 2);
 
-    let instance_pin_style = style_for_shape(base, Some(&instance_pin), None);
+    let instance_pin_style = style_for_shape(base, Some(&instance_pin));
     assert_layer_color(instance_pin_style);
     assert_eq!(instance_pin_style.fill_pattern, FillPattern::Grid);
     assert_eq!(instance_pin_style.line_width_px, 2);
 
-    let io_pin_style = style_for_shape(base, Some(&io_pin), None);
+    let io_pin_style = style_for_shape(base, Some(&io_pin));
     assert_eq!(&io_pin_style.rgba[..3], &[245, 190, 32]);
     assert_eq!(&io_pin_style.frame_rgba[..3], &[255, 222, 89]);
     assert_eq!(io_pin_style.fill_pattern, FillPattern::CrossHatch);
@@ -2192,7 +1903,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::InstanceHalo as u8,
         ..OwnerRef::default()
     };
-    let halo_style = style_for_shape(base, Some(&halo), None);
+    let halo_style = style_for_shape(base, Some(&halo));
     assert_eq!(&halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&halo_style.frame_rgba[..3], &[255, 140, 0]);
     assert_eq!(halo_style.fill_pattern, FillPattern::HorizontalHatch);
@@ -2200,12 +1911,12 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
     // The fixed orange must not follow the owning layer's color.
     let other_base =
         LayerStyle::default_for_metadata(9, "MET3", 0, chip_display::ColorTheme::Vivid);
-    let other_halo_style = style_for_shape(other_base, Some(&halo), None);
+    let other_halo_style = style_for_shape(other_base, Some(&halo));
     assert_eq!(&other_halo_style.rgba[..3], &[255, 140, 0]);
     assert_eq!(&other_halo_style.frame_rgba[..3], &[255, 140, 0]);
     // Real halo shapes live on the layout-geometry layer; the fixed orange
     // must survive that layer's transparent-gray conversion.
-    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo), None);
+    let layout_halo_style = style_for_shape(layout_geometry_layer_style(), Some(&halo));
     assert_eq!(&layout_halo_style.rgba, &[255, 140, 0, 38]);
     assert_eq!(&layout_halo_style.frame_rgba, &[255, 140, 0, 156]);
 
@@ -2213,7 +1924,7 @@ fn owner_styles_preserve_layer_color_and_use_distinct_textures() {
         owner_type: OwnerType::Via as u8,
         ..OwnerRef::default()
     };
-    let via_style = style_for_shape(base, Some(&via), None);
+    let via_style = style_for_shape(base, Some(&via));
     assert_layer_color(via_style);
     assert_eq!(via_style.fill_pattern, FillPattern::XMark);
     assert_eq!(via_style.line_width_px, 1);
@@ -2229,21 +1940,19 @@ fn layout_geometry_layer_uses_transparent_gray_styles() {
         owner_type: OwnerType::InstanceBBox as u8,
         ..OwnerRef::default()
     };
-    let instance_style = style_for_shape(layout, Some(&instance), None);
+    let instance_style = style_for_shape(layout, Some(&instance));
     assert_eq!(instance_style.rgba, [148, 148, 148, 48]);
     assert_eq!(instance_style.frame_rgba, [148, 148, 148, 128]);
     assert_eq!(instance_style.fill_pattern, FillPattern::Solid);
 
-    for owner_type in [OwnerType::Die, OwnerType::Core, OwnerType::Row] {
-        let owner = OwnerRef {
-            owner_type: owner_type as u8,
-            ..OwnerRef::default()
-        };
-        let style = style_for_shape(layout, Some(&owner), None);
-        assert_eq!(&style.rgba[..3], &[148; 3]);
-        assert_eq!(&style.frame_rgba[..3], &[148; 3]);
-        assert_eq!(style.fill_pattern, FillPattern::Hollow);
-    }
+    let die = OwnerRef {
+        owner_type: OwnerType::Die as u8,
+        ..OwnerRef::default()
+    };
+    let die_style = style_for_shape(layout, Some(&die));
+    assert_eq!(die_style.rgba, [148, 148, 148, 0]);
+    assert_eq!(die_style.frame_rgba, [148, 148, 148, 128]);
+    assert_eq!(die_style.fill_pattern, FillPattern::Hollow);
 }
 
 #[test]
@@ -2268,7 +1977,7 @@ fn shape_label_kind_maps_supported_owners() {
 }
 
 #[test]
-fn cpu_and_gpu_pin_candidates_share_kind_name_and_key() {
+fn pin_label_uses_local_pin_name() {
     let world = Rect32 {
         lx: 0,
         ly: 0,
@@ -2289,27 +1998,23 @@ fn cpu_and_gpu_pin_candidates_share_kind_name_and_key() {
         ..OwnerRef::default()
     };
 
-    let gpu = shape_label_info(&geometry, Some(&owner), Some("BNDRY_CAP_143/VSS"), 42)
-        .expect("gpu pin candidate");
     let cpu = shape_label_candidate(
         geometry,
         Some(&owner),
         Some("BNDRY_CAP_143/VSS"),
         false,
         false,
-        world,
-        canvas,
-        1.0,
-        egui::Vec2::ZERO,
+        CanvasTransform {
+            world,
+            canvas,
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+        },
     )
     .expect("cpu pin candidate");
 
-    assert_eq!(gpu.shape_id, 42);
-    assert_eq!(gpu.kind, ShapeLabelKind::Pin);
-    assert_eq!(cpu.kind, gpu.kind);
+    assert_eq!(cpu.kind, ShapeLabelKind::Pin);
     assert_eq!(cpu.text, "VSS");
-    assert_eq!(cpu.text, gpu.text);
-    assert_eq!(cpu.key, gpu.key);
 }
 
 #[test]
@@ -2642,9 +2347,8 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     let guide = UnroutedNetGuide {
         net_name: "clk".to_string(),
         net_kind: "clock".to_string(),
-        directed: false,
         hub: Point32 { x: 50, y: 50 },
-        pin_centers: [Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }].into(),
+        pin_centers: vec![Point32 { x: 10, y: 10 }, Point32 { x: 90, y: 90 }],
         bbox: Rect32 {
             lx: 10,
             ly: 10,
@@ -2660,8 +2364,6 @@ fn unrouted_net_guides_reuse_net_category_visibility_without_layer_filters() {
     };
     let mut visibility = ObjectVisibility::default();
 
-    assert!(unrouted_net_guide_is_visible(&guide, visibility, viewport));
-    visibility.set_category_visible(DrawingCategory::NetClock, false);
     assert!(!unrouted_net_guide_is_visible(&guide, visibility, viewport));
 
     visibility.set_category_visible(DrawingCategory::NetClock, true);
@@ -2688,7 +2390,6 @@ fn flyline_test_guide(hub: Point32, pin_offsets: &[Point32], bbox: Rect32) -> Un
     UnroutedNetGuide {
         net_name: "n".to_string(),
         net_kind: "signal".to_string(),
-        directed: false,
         hub,
         pin_centers: pin_offsets
             .iter()
@@ -2766,14 +2467,10 @@ fn flyline_selection_strides_lines_over_budget() {
             x: 50_000 + g * 10_000,
             y: 500_000,
         };
-        // Noncoincident pins a few dbu from the hub produce no dashes,
-        // so only the line stride limits selection.
-        let offsets: Vec<Point32> = (0..1000)
-            .map(|i| Point32 {
-                x: 1 + i % 7,
-                y: i % 5,
-            })
-            .collect();
+        // Pins a few dbu from the hub: lines are visible on canvas but
+        // produce zero-length segments, keeping the segment budget out of
+        // play so the line stride is what gets exercised.
+        let offsets: Vec<Point32> = (0..1000).map(|i| Point32 { x: i % 7, y: i % 5 }).collect();
         guides.push(flyline_test_guide(
             hub,
             &offsets,
@@ -2835,375 +2532,78 @@ fn flyline_selection_caps_total_segments() {
     assert!(segment_total <= FLYLINE_MAX_SEGMENTS_PER_FRAME);
 }
 
-fn paint_directed_flyline_test(
-    guide: UnroutedNetGuide,
-    world: Rect32,
-    canvas: egui::Rect,
-    clip: egui::Rect,
-    zoom: f32,
-    pan: egui::Vec2,
-) -> Vec<egui::epaint::ClippedShape> {
-    let context = egui::Context::default();
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_category_visible(DrawingCategory::NetClock, true);
-    context
-        .run(egui::RawInput::default(), |ctx| {
-            let painter = ctx
-                .layer_painter(egui::LayerId::background())
-                .with_clip_rect(clip);
-            paint_unrouted_net_guides(
-                &painter,
-                std::slice::from_ref(&guide),
-                visibility,
-                screen_to_world_rect(canvas, world, canvas, zoom, pan),
-                world,
-                canvas,
-                zoom,
-                pan,
-            );
-        })
-        .shapes
-}
-
 #[test]
-fn directed_flylines_budget_counts_emitted_dashes_and_sink_markers() {
-    let (world, canvas) = flyline_test_world();
-    let pin_count = 30_000;
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 {
-                x: 500_000,
-                y: 500_000,
-            },
-            pin_centers: (0..pin_count)
-                .map(|i| Point32 {
-                    x: 560_000 + i / 1000,
-                    y: 500_000 + i % 1000,
-                })
-                .collect(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        canvas,
-        1.0,
-        egui::Vec2::ZERO,
-    );
-    let dashes = shapes
-        .iter()
-        .filter(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. }))
-        .count();
-    let sinks = shapes
-        .iter()
-        .filter(|shape| matches!(shape.shape, egui::Shape::Circle(circle) if circle.radius == 1.5))
-        .count();
-    // Every branch costs four dashes and one marker and the segment cap binds.
-    assert_eq!(dashes, 4 * sinks);
-    assert_eq!(dashes + sinks, FLYLINE_MAX_SEGMENTS_PER_FRAME);
-    assert!(sinks < pin_count as usize);
-}
-
-#[test]
-fn high_zoom_flyline_clips_dashes_without_restarting_phase() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 0, y: 50 },
-            pin_centers: [Point32 { x: 50, y: 50 }].into(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        canvas,
-        100.0,
-        egui::vec2(3.0, 0.0),
-    );
-    let segments: Vec<_> = shapes
-        .iter()
-        .filter_map(|shape| match shape.shape {
-            egui::Shape::LineSegment {
-                points: [from, to], ..
-            } => {
-                assert_eq!((from.y, to.y), (50.0, 50.0));
-                Some((from.x, to.x))
-            }
-            _ => None,
-        })
-        .collect();
-    // The driver projects to x=-4947, so the visible phase precedes x=0.
+fn unconnected_instances_do_not_create_signal_guides() {
+    let prepared = native_test_viewer_source(false);
+    let session = prepared.native_canvas.as_ref().unwrap().session();
+    assert!(session.unrouted_net_guides().unwrap().is_empty());
     assert_eq!(
-        segments,
-        [
-            (-1.5, 1.0),
-            (6.0, 14.0),
-            (19.0, 27.0),
-            (32.0, 40.0),
-            (45.0, 53.0)
-        ]
-    );
-    assert!(shapes.iter().any(|shape| matches!(
-        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(53.0, 50.0) && circle.radius == 1.5
-    )));
-}
-
-#[test]
-fn flyline_sink_marker_survives_subclip_between_stroke_and_marker_radii() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let clip = egui::Rect::from_min_max(egui::pos2(40.0, 51.375), canvas.max);
-    let shapes = paint_directed_flyline_test(
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 10, y: 50 },
-            pin_centers: [Point32 { x: 70, y: 50 }].into(),
-            bbox: world,
-            directed: true,
-        },
-        world,
-        canvas,
-        clip,
-        1.0,
-        egui::Vec2::ZERO,
-    );
-    assert!(shapes.iter().any(|shape| matches!(
-        shape.shape, egui::Shape::Circle(circle) if circle.center == egui::pos2(70.0, 50.0) && circle.radius == 1.5
-    )));
-    assert!(!shapes
-        .iter()
-        .any(|shape| matches!(shape.shape, egui::Shape::LineSegment { .. })));
-}
-
-#[test]
-fn flyline_sink_markers_overlapping_canvas_edge_are_budgeted_and_painted() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100_000_000,
-        hy: 100_000_000,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 1000.0));
-    let guide = UnroutedNetGuide {
-        net_name: "clk".into(),
-        net_kind: "clock".into(),
-        hub: Point32 {
-            x: 50_000_000,
-            y: world.hy,
-        },
-        pin_centers: (0..30_000)
-            .map(|i| Point32 {
-                x: 54_500_000 + i,
-                y: world.hy,
-            })
-            .collect(),
-        bbox: Rect32 {
-            lx: 50_000_000,
-            ly: world.hy,
-            hx: 54_529_999,
-            hy: world.hy,
-        },
-        directed: true,
-    };
-    assert!(!guide.bbox.intersects(screen_to_world_rect(
-        canvas,
-        world,
-        canvas,
-        1.0,
-        egui::vec2(0.0, -0.5),
-    )));
-    let paint = |offset| {
-        paint_directed_flyline_test(
-            guide.clone(),
-            world,
-            canvas,
-            canvas,
-            1.0,
-            egui::vec2(0.0, offset),
-        )
-    };
-    let mut dashes = 0;
-    let mut markers = 0;
-    for shape in paint(-0.5) {
-        match shape.shape {
-            egui::Shape::LineSegment { .. } => dashes += 1,
-            egui::Shape::Circle(circle) => {
-                assert_eq!((circle.center.y, circle.radius), (-0.5, 1.5));
-                markers += 1;
-            }
-            other => panic!("unexpected flyline shape: {other:?}"),
-        }
-    }
-    assert_eq!(markers, FLYLINE_MAX_SEGMENTS_PER_FRAME / 5);
-    assert_eq!(dashes, 4 * markers);
-    assert!(paint(-3.0).is_empty());
-}
-
-#[test]
-fn directed_flylines_paint_from_each_driver_and_share_the_net_override() {
-    let world = Rect32 {
-        lx: 0,
-        ly: 0,
-        hx: 100,
-        hy: 100,
-    };
-    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
-    let guides = [
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 10, y: 70 },
-            pin_centers: [
-                Point32 { x: 45, y: 70 },
-                Point32 { x: 10, y: 30 },
-                Point32 { x: 10, y: 70 },
-            ]
-            .into(),
-            bbox: world,
-            directed: true,
-        },
-        UnroutedNetGuide {
-            net_name: "clk".into(),
-            net_kind: "clock".into(),
-            hub: Point32 { x: 70, y: 30 },
-            pin_centers: [Point32 { x: 80, y: 30 }].into(),
-            bbox: world,
-            directed: true,
-        },
-    ];
-    let mut visibility = ObjectVisibility::default();
-    visibility.set_category_visible(DrawingCategory::NetClock, true);
-    assert_eq!(
-        select_unrouted_net_guide_lines(
-            &guides,
-            visibility,
-            world,
-            world,
-            canvas,
-            1.0,
-            egui::Vec2::ZERO,
-        ),
-        [(0, 0), (0, 1), (1, 0)],
-    );
-    let mut counts = BTreeMap::new();
-    add_unrouted_net_guide_counts(&mut counts, &guides);
-    assert_eq!(counts, BTreeMap::from([(DrawingCategory::NetClock, 3)]));
-    let context = egui::Context::default();
-    let draw = |clock_visible, override_visible| {
-        let mut visibility = ObjectVisibility::default();
-        visibility.set_category_visible(DrawingCategory::NetClock, clock_visible);
-        let overrides = BTreeMap::from([("clk".to_string(), override_visible)]);
-        let mut drawn = 0;
-        let output = context.run(egui::RawInput::default(), |ctx| {
-            let painter = ctx
-                .layer_painter(egui::LayerId::background())
-                .with_clip_rect(canvas);
-            drawn = paint_unrouted_net_guides_with_overrides(
-                &painter,
-                &guides,
-                visibility,
-                world,
-                world,
-                canvas,
-                1.0,
-                egui::Vec2::ZERO,
-                Some(&overrides),
-            );
-        });
-        (drawn, output.shapes)
-    };
-
-    let (drawn, shapes) = draw(false, true);
-    assert_eq!(drawn, 3);
-    let to_screen = |pin| world_to_screen_point(pin, world, canvas, 1.0, egui::Vec2::ZERO);
-    let expected_segments: Vec<_> = guides
-        .iter()
-        .flat_map(|guide| {
-            guide
-                .pin_centers
-                .iter()
-                .filter(|&&sink| sink != guide.hub)
-                .flat_map(|&sink| {
-                    dashed_line_segments(to_screen(guide.hub), to_screen(sink), 8.0, 5.0)
-                })
-        })
-        .collect();
-    let mut segments = Vec::new();
-    let mut markers = Vec::new();
-    for shape in shapes {
-        match shape.shape {
-            egui::Shape::LineSegment {
-                points: [from, to], ..
-            } => segments.push((from, to)),
-            egui::Shape::Circle(circle) => markers.push((circle.center, circle.radius)),
-            other => panic!("unexpected flyline shape: {other:?}"),
-        }
-    }
-    assert_eq!(segments, expected_segments);
-    assert_eq!(
-        markers,
-        [
-            (to_screen(guides[0].hub), 3.0),
-            (to_screen(guides[0].pin_centers[0]), 1.5),
-            (to_screen(guides[0].pin_centers[1]), 1.5),
-            (to_screen(guides[1].hub), 3.0),
-        ],
-    );
-
-    let (drawn, shapes) = draw(true, false);
-    assert_eq!(drawn, 0);
-    assert!(shapes.is_empty());
-}
-
-#[test]
-fn drawing_category_counts_includes_unrouted_net_guides() {
-    let dir = temp_snapshot_dir("drawing-counts-unrouted");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let guides = db.unrouted_net_guides();
-    let counts = drawing_category_counts(&db, guides, Arc::new(SpecialInstancePaths::from_db(&db)));
-    assert_eq!(
-        counts
-            .objects
-            .get(&DrawingCategory::NetSignal)
-            .copied()
-            .unwrap_or(0),
+        session.unrouted_guide_counts().unwrap()[DrawingCategory::NetSignal as usize],
         0
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn physical_only_cell_families_are_distinct() {
-    use crate::cell_style::{classify_master_and_name, CellKind::*};
-    for (master, name, kind) in [
-        ("FILL32_9THVT", "", Filler),
-        ("FILLCAP8_9THVT", "", Decap),
-        ("TAPX1_9TSVT", "", TapTie),
-        ("", "inst_fill", Filler),
-        ("", "PHY_EDGE_0", Filler),
-        ("", "PHY_TAP_1", TapTie),
-        ("", "u_decap", Decap),
-        ("", "u_endcap", TapTie),
-    ] {
-        assert_eq!(classify_master_and_name(None, master, name, None), kind);
+fn filler_instance_detection_matches_standard_asic_filler_cells() {
+    for master in ["FILL32_9THVT", "FILLCAP8_9THVT", "TAPX1_9TSVT"] {
+        assert!(is_filler_instance(None, Some(master)));
     }
+    // icsprout55-pdk standard cell fillers & caps
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER2H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER4H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER8H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER32H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER64H7H")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER1H7L")));
+    assert!(is_filler_instance(Some("inst_fill"), Some("FILLER16H7R")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP4H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP8H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP16H7H")));
+    assert!(is_filler_instance(Some("inst_cap"), Some("FILLCAP32H7H")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7H")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7L")));
+    assert!(is_filler_instance(Some("inst_tap"), Some("FILLTAPH7R")));
+
+    // icsprout55-pdk IO fillers
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER0005")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER001")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER01")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER1")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER10")
+    ));
+    assert!(is_filler_instance(
+        Some("io_fill"),
+        Some("P65_1233_FILLER50")
+    ));
+
+    // Instance name matches
+    assert!(is_filler_instance(Some("FILLER_0_0"), None));
+    assert!(is_filler_instance(Some("fill_123"), None));
+    assert!(is_filler_instance(Some("PHY_EDGE_0"), None));
+    assert!(is_filler_instance(Some("PHY_TAP_1"), None));
+
+    // Logic instances should NOT match
+    assert!(!is_filler_instance(Some("_042_"), Some("AND2X1H7H")));
+    assert!(!is_filler_instance(Some("u_dff"), Some("SDFFQX1H7H")));
+    assert!(!is_filler_instance(Some("clk_buf"), Some("BUFX4H7H")));
+    assert!(!is_filler_instance(Some("inv_1"), Some("INVX1H7H")));
+    assert!(!is_filler_instance(Some("core_inst"), Some("alu_top")));
 }
 
 #[test]
@@ -3293,6 +2693,130 @@ fn visible_layer_count_counts_only_enabled_layers() {
 }
 
 #[test]
+fn native_layer_hover_shows_eccdb_technology_rules() {
+    let dir = temp_snapshot_dir("native-layer-rules");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let lef = fs::read_to_string(fixture.join("placed_pin.lef")).unwrap();
+    let lef = lef
+        .replace("END M1", "  AREA 0.04 ;\n  MINSTEP 0.05 ;\nEND M1")
+        .replace(
+            "END V1\n",
+            "  WIDTH 0.08 ;\n  ENCLOSURE BELOW 0.01 0.02 ;\n  ENCLOSURE ABOVE 0.03 0.04 ;\nEND V1\n",
+        )
+        .replace("END M2", "  MINENCLOSEDAREA 0.07 ;\nEND M2");
+    let path = dir.join("rules.lef");
+    fs::write(&path, lef).unwrap();
+    let source = NativeCanvasSource::LefDef {
+        lefs: vec![path],
+        def: fixture.join("placed_pin.def"),
+    };
+    let prepared = PreparedViewer::from_native(source, None).unwrap();
+    let layers = layer_ui_states_from_summaries(
+        prepared.layer_catalog,
+        &BTreeMap::new(),
+        chip_display::ColorTheme::Vivid,
+    );
+    let tooltip = |name| layer_hover_text(layers.iter().find(|layer| layer.name == name).unwrap());
+    assert!(tooltip("M1").contains("min area: 40000\nmin step: 50"));
+    assert!(tooltip("M2").contains("min area: 70000"));
+    assert!(tooltip("V1").contains("width: 80"));
+    assert!(
+        tooltip("V1").contains("cut spacing: 100\nenclosure below: 10,20\nenclosure above: 30,40")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_selection_shows_routed_via_definition() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let mut canvas = NativeCanvasScene::open(NativeCanvasSource::LefDef {
+        lefs: vec![fixture.join("placed_pin.lef")],
+        def: fixture.join("bus_search.def"),
+    })
+    .unwrap();
+    let layers = canvas.session().layer_catalog().unwrap();
+    let cut = layers.iter().find(|layer| layer.name == "V1").unwrap();
+    canvas.select_at(
+        Point32 { x: 2500, y: 1000 },
+        0,
+        &[cut.id.try_into().unwrap()],
+        &[true; 32],
+    );
+    let detail = canvas
+        .selected_detail()
+        .expect("click selects the routed via");
+    assert_eq!(detail.drawing_category, DrawingCategory::Vias as u8);
+    assert_eq!(detail.kind_label, "via");
+    assert_eq!(detail.owner_name, "BUS[0]");
+    assert_eq!(detail.geometry_epoch, canvas.session().geometry_epoch());
+    let lines = native_via_detail_lines(detail);
+    assert!(lines.iter().any(|line| line == "via: V12"), "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line == "via layers: M1 / V1 / M2"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line == "via default: true"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line == "via orientation: R0"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn native_canvas_refreshes_selected_detail_after_placement_edit() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let mut canvas = NativeCanvasScene::open(NativeCanvasSource::LefDef {
+        lefs: vec![fixture.join("placed_pin.lef")],
+        def: fixture.join("placed_pin.def"),
+    })
+    .unwrap();
+    let session = canvas.session().clone();
+    let original_epoch = session.geometry_epoch();
+    let instance = session.placement_instance("U_N").unwrap().unwrap();
+    canvas.select_entity(Some(instance.id), None);
+    let selected = canvas.selected_detail().expect("instance is selected");
+    assert_eq!(selected.owner_name, "U_N");
+    assert_eq!(selected.kind_label, "rect");
+    assert_eq!(selected.master_name, "CELL");
+    assert_eq!(selected.site_name, "CORE_SITE");
+    assert!(selected.has_owner_flags);
+    assert_eq!(selected.geometry_epoch, original_epoch);
+    assert_eq!((selected.ll_x, selected.ll_y), (1000, 1000));
+
+    session
+        .apply_placements(
+            session.revision(),
+            &[chip_view_backend::PlacementChange {
+                name: instance.name,
+                orientation: instance.orientation,
+                status: instance.status,
+                bounds: chip_view_backend::QueryRect {
+                    ll_x: 1000,
+                    ll_y: 3000,
+                    ur_x: 3000,
+                    ur_y: 4000,
+                },
+                status_only: false,
+            }],
+        )
+        .unwrap();
+    canvas.invalidate_after_edit();
+
+    let refreshed = canvas.selected_detail().expect("selection is retained");
+    assert_eq!(refreshed.entity_id, instance.id);
+    assert_eq!(refreshed.owner_name, "U_N");
+    assert_eq!((refreshed.ll_x, refreshed.ll_y), (1000, 3000));
+    assert!(session.geometry_epoch() > original_epoch);
+    assert_eq!(refreshed.geometry_epoch, session.geometry_epoch());
+}
+
+#[test]
 fn layer_hover_text_includes_rule_metadata_when_available() {
     let mut layer = layer_state(4, true);
     layer.name = "M4".to_string();
@@ -3348,29 +2872,24 @@ fn visible_style_for_shape_skips_shapes_from_invisible_layers() {
             LayerStyle::default_for_layer(4, chip_display::ColorTheme::Vivid),
         ),
     ]);
-    let visible_shape = chipgeom_format::ShapeRecord {
+    let visible_shape = chip_model::ShapeRecord {
         layer_id: 3,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
-    let hidden_shape = chipgeom_format::ShapeRecord {
+    let hidden_shape = chip_model::ShapeRecord {
         layer_id: 4,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
     let hidden_instance = OwnerRef {
         owner_type: OwnerType::InstanceBBox as u8,
         ..OwnerRef::default()
     };
 
-    assert!(
-        visible_style_for_shape(&visible_shape, None, None, &visible_layers, &all_layers).is_some()
-    );
-    assert!(
-        visible_style_for_shape(&hidden_shape, None, None, &visible_layers, &all_layers).is_none()
-    );
+    assert!(visible_style_for_shape(&visible_shape, None, &visible_layers, &all_layers).is_some());
+    assert!(visible_style_for_shape(&hidden_shape, None, &visible_layers, &all_layers).is_none());
     assert!(visible_style_for_shape(
         &hidden_shape,
         Some(&hidden_instance),
-        None,
         &visible_layers,
         &all_layers
     )
@@ -3436,33 +2955,17 @@ fn pan_drag_applies_frame_delta() {
 }
 
 #[test]
-fn edit_drag_accumulates_frame_deltas() {
-    let mut drag = PanDragState::default();
-    drag.start(CanvasDragMode::Edit);
-
-    assert_eq!(
-        drag.accumulate(egui::vec2(10.0, 2.0)),
-        egui::vec2(10.0, 2.0)
-    );
-    assert_eq!(
-        drag.accumulate(egui::vec2(8.0, -3.0)),
-        egui::vec2(18.0, -1.0)
-    );
-}
-
-#[test]
 fn pan_drag_state_resets_between_gestures() {
     let mut drag = PanDragState::default();
-    drag.start(CanvasDragMode::Edit);
+    drag.start_at(CanvasDragMode::MacroMove, egui::pos2(4., 5.));
     assert_eq!(
-        drag.accumulate(egui::vec2(10.0, 0.0)),
-        egui::vec2(10.0, 0.0)
+        drag.displacement(egui::pos2(14., 7.)),
+        Some(egui::vec2(10., 2.))
     );
     drag.reset();
-
     assert_eq!(drag.mode(), None);
-    drag.start(CanvasDragMode::Edit);
-    assert_eq!(drag.accumulate(egui::vec2(4.0, 0.0)), egui::vec2(4.0, 0.0));
+    drag.start(CanvasDragMode::Orbit);
+    assert_eq!(drag.displacement(egui::pos2(14., 7.)), None);
 }
 
 #[test]
@@ -3472,14 +2975,6 @@ fn pending_edit_polling_requests_periodic_repaint() {
         Some(std::time::Duration::from_millis(100))
     );
     assert_eq!(edit_poll_repaint_interval(false), None);
-}
-
-#[test]
-fn pending_edit_or_session_action_blocks_a_new_edit_command() {
-    assert!(can_start_edit_command(false, false, false));
-    assert!(!can_start_edit_command(true, false, false));
-    assert!(!can_start_edit_command(false, true, false));
-    assert!(!can_start_edit_command(false, false, true));
 }
 
 #[test]
@@ -3540,34 +3035,50 @@ fn snapshot_file_signature_detects_missing_file_becoming_available() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn snapshot_file_signature_detects_atomic_replacement_at_same_length_and_mtime() {
+    let dir = temp_snapshot_dir("same-mtime-publication");
+    let original = dir.join("display.manifest");
+    let replacement = dir.join("display.manifest.tmp");
+    fs::write(&original, b"old").unwrap();
+    let old_stamp = snapshot_file_stamp(&original).unwrap();
+    fs::write(&replacement, b"new").unwrap();
+    let mtime = old_stamp.modified.unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+    fs::rename(replacement, &original).unwrap();
+
+    let new_stamp = snapshot_file_stamp(&original).unwrap();
+    assert_eq!(new_stamp.len, old_stamp.len);
+    assert_eq!(new_stamp.modified, old_stamp.modified);
+    assert_ne!(new_stamp, old_stamp);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn external_snapshot_refresh_records_reopened_manifest_file_set() {
-    let dir = temp_snapshot_dir("external-refresh-new-delta");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let dir = temp_snapshot_dir("external-refresh-new-buses");
+    let manifest = write_native_companion(&dir);
+    let geometry = manifest.parent().unwrap();
+    let source = manifest_source::resolve(&manifest, None).unwrap().unwrap();
+    let db = PreparedViewer::from_native(source, None).unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
         db,
-        false,
-        false,
-        None,
-        None,
-        None,
+        EditOptions::default(),
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
-    let delta_path = dir.join("geometry.delta.bin");
-
-    assert!(!loaded.snapshot_signature.files.contains_key(&delta_path));
-
-    write_empty_geometry_file(
-        &delta_path,
-        chipgeom_format::GeometryFileKind::Delta,
-        core::mem::size_of::<chipgeom_format::GeometryDeltaRecord>() as u32,
-        &[],
-    );
-    write_manifest(&dir, true);
+    let buses = geometry.join("new.buses.txt");
+    assert!(!loaded.snapshot_signature.files.contains_key(&buses));
+    fs::write(&buses, "name\ttype\tleft\tright\tnet_count\tpin_count\n").unwrap();
+    fs::write(&manifest, "dbu_per_micron=1000\nbuses=new.buses.txt\n").unwrap();
     loaded.next_snapshot_refresh_check = Instant::now() - Duration::from_secs(1);
 
     loaded.poll_external_snapshot_refresh();
@@ -3577,25 +3088,25 @@ fn external_snapshot_refresh_records_reopened_manifest_file_set() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    assert!(loaded.db.snapshot().manifest().delta.is_some());
-    assert!(loaded.snapshot_signature.files.contains_key(&delta_path));
-
+    assert_eq!(
+        loaded
+            .native_canvas
+            .as_ref()
+            .unwrap()
+            .source()
+            .bus_metadata(),
+        Some(&buses)
+    );
+    assert!(loaded.snapshot_signature.files.contains_key(&buses));
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn reload_while_reload_in_flight_is_rejected() {
-    let dir = temp_snapshot_dir("reload-in-flight-rejected");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
+        native_test_viewer_source(false),
+        EditOptions::default(),
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
@@ -3613,28 +3124,24 @@ fn reload_while_reload_in_flight_is_rejected() {
         loaded.poll_reload();
         std::thread::sleep(Duration::from_millis(10));
     }
-
-    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(loaded.last_edit_result.as_deref(), Some("reloaded"));
 }
 
 #[test]
 fn failed_reload_keeps_existing_database() {
     let dir = temp_snapshot_dir("failed-reload-keeps-db");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let source = native_macro_staging_fixture(&dir);
+    let original_manifest = source.primary_path().clone();
+    let db = PreparedViewer::from_native(source, None).unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
         db,
-        false,
-        false,
-        None,
-        None,
-        None,
+        EditOptions::default(),
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
-    let original_manifest = loaded.db.snapshot().manifest().path.clone();
+    let original = loaded.native_canvas.as_ref().unwrap().session().clone();
     fs::remove_file(&original_manifest).unwrap();
 
     loaded
@@ -3653,32 +3160,532 @@ fn failed_reload_keeps_existing_database() {
         .last_edit_result
         .as_deref()
         .is_some_and(|message| message.starts_with("failed to reload geometry")));
-    assert_eq!(loaded.db.snapshot().manifest().path, original_manifest);
+    assert!(Arc::ptr_eq(
+        &original,
+        loaded.native_canvas.as_ref().unwrap().session()
+    ));
 
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
+fn independently_saved_snapshots_keep_loaded_bus_members() {
+    let dir = temp_snapshot_dir("saved-domain-buses");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let original = dir.join("source-buses.txt");
+    fs::copy(fixture.join("bus_search.buses.txt"), &original).unwrap();
+    let session = chip_view_backend::BackendSession::open_lef_def(
+        &[fixture.join("placed_pin.lef").to_str().unwrap().into()],
+        fixture.join("bus_search.def").to_str().unwrap(),
+    )
+    .unwrap();
+    session
+        .load_bus_metadata(session.revision(), original.to_str().unwrap())
+        .unwrap();
+    let search_buses = |session: &chip_view_backend::BackendSession| {
+        session
+            .search_buses(16, &|name| name == "EXPLICIT", &|| true)
+            .unwrap()
+    };
+    let expected = search_buses(&session);
+    assert_eq!(expected.0.len(), 6);
+    fs::remove_file(original).unwrap();
+    let saved = dir.join("saved");
+    session
+        .save_placement_snapshot(session.revision(), saved.to_str().unwrap())
+        .unwrap();
+    for path in [&saved, &saved.join("design.edb")] {
+        let source = manifest_source::resolve_saved(path, None).unwrap();
+        let reopened = PreparedViewer::from_native(source, None).unwrap();
+        assert_eq!(
+            search_buses(reopened.native_canvas.as_ref().unwrap().session()),
+            expected
+        );
+    }
+    let archive = dir.join("source.edb");
+    fs::write(
+        &archive,
+        include_bytes!("../../../tests/fixtures/analysis/empty.edb"),
+    )
+    .unwrap();
+    let v3 =
+        chip_view_backend::BackendSession::open_replay_snapshot(archive.to_str().unwrap()).unwrap();
+    let original = dir.join("v3-buses.json");
+    fs::write(
+        &original,
+        r#"[{"name":"ARCHIVE_BUS","left":-2,"right":-3,"net_names":["design/net"],"pin_names":["IN"]}]"#,
+    )
+    .unwrap();
+    v3.load_bus_metadata(v3.revision(), original.to_str().unwrap())
+        .unwrap();
+    fs::remove_file(original).unwrap();
+    let saved_v3 = dir.join("saved.edb");
+    v3.save_placement_snapshot(v3.revision(), saved_v3.to_str().unwrap())
+        .unwrap();
+    let source = manifest_source::resolve_saved(&saved_v3, None).unwrap();
+    let reopened = PreparedViewer::from_native(source, None).unwrap();
+    let rows = reopened
+        .native_canvas
+        .as_ref()
+        .unwrap()
+        .session()
+        .bus_catalog()
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "ARCHIVE_BUS");
+    assert_eq!((rows[0].left, rows[0].right), (-2, -3));
+    assert_eq!(rows[0].net_names, ["design/net"]);
+    assert_eq!(rows[0].pin_names, ["IN"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_manifest_opens_authority_and_reloads_its_companions_atomically() {
+    let dir = temp_snapshot_dir("native-manifest");
+    let archive = dir.join("saved-design");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let source = chip_view_backend::BackendSession::open_lef_def(
+        &[fixture.join("placed_pin.lef").to_str().unwrap().to_owned()],
+        fixture.join("placed_pin.def").to_str().unwrap(),
+    )
+    .unwrap();
+    source
+        .save_placement_snapshot(source.revision(), archive.to_str().unwrap())
+        .unwrap();
+    let design = archive.join("design.edb");
+    for input in [&archive, &design] {
+        let source = manifest_source::resolve_saved(input, None).unwrap();
+        let NativeCanvasSource::Binary { files, .. } = source else {
+            panic!("saved three-domain input must use the native domain reader");
+        };
+        assert_eq!(
+            files,
+            [
+                archive.join("tech.edb"),
+                archive.join("library.edb"),
+                design.clone()
+            ]
+        );
+    }
+    let geometry = archive.join("geometry");
+    fs::create_dir(&geometry).unwrap();
+    let manifest = geometry.join("geometry.manifest");
+    fs::write(&manifest, "buses=geometry.buses.txt\ndbu_per_micron=1000\n").unwrap();
+    fs::write(
+        geometry.join("geometry.buses.txt"),
+        "name\ttype\tleft\tright\tnet_count\tpin_count\n",
+    )
+    .unwrap();
+    // A companion-only manifest can open without any legacy geometry tables.
+    let input = manifest_source::resolve(&manifest, None).unwrap().unwrap();
+    let prepared = PreparedViewer::from_native(input, None).unwrap();
+    assert_eq!(prepared.source_path, manifest);
+    assert!(prepared
+        .snapshot_signature
+        .files
+        .contains_key(&archive.join("design.edb")));
+    assert!(prepared
+        .snapshot_signature
+        .files
+        .contains_key(&geometry.join("geometry.buses.txt")));
+    let mut loaded = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions::default(),
+        analysis_loader::AnalysisPaths::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let original = Arc::clone(loaded.native_canvas.as_ref().unwrap().session());
+    let bounds = original.summary();
+    let initial = original.query_render_filtered(
+        &chip_view_backend::QueryRect {
+            ll_x: bounds.ll_x,
+            ll_y: bounds.ll_y,
+            ur_x: bounds.ur_x,
+            ur_y: bounds.ur_y,
+        },
+        &[0, 1, 2, 3, 4, 5],
+        u32::MAX,
+    );
+    let selected_id = initial.primitives[0].entity_id;
+    original.apply_canvas_selection(
+        &[selected_id],
+        chip_view_backend::CanvasSelectionOperation::Primary,
+        1,
+        false,
+    );
+    let previous_map = crate::map_data::MapItem {
+        label: "Old map".to_owned(),
+        source: crate::map_source::MapSource::Geometry(
+            geometry.join("old.gdisplay"),
+            crate::map_data::GeometryMapKind::Grid,
+        ),
+    };
+    loaded.selected_map_item = Some(previous_map.source.key());
+    loaded.previous_map_item = Some((previous_map, None));
+    loaded.map_item_error = Some("Old map error".to_owned());
+    loaded.selected_map_bbox = Some(Rect32 {
+        lx: 0,
+        ly: 0,
+        hx: 10,
+        hy: 20,
+    });
+    fs::rename(&archive, dir.join("moved")).unwrap();
+    for expect_success in [false, true] {
+        if expect_success {
+            fs::rename(dir.join("moved"), &archive).unwrap();
+        }
+        loaded
+            .reload_snapshot(ReloadCompletion::notify("reloaded", "reload failed"))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loaded.pending_reload.is_some() {
+            loaded.poll_reload();
+            assert!(Instant::now() < deadline, "manifest reload timed out");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            Arc::ptr_eq(&original, loaded.native_canvas.as_ref().unwrap().session()),
+            !expect_success
+        );
+        let current_selection = loaded
+            .native_canvas
+            .as_ref()
+            .unwrap()
+            .session()
+            .canvas_selection();
+        assert_eq!(
+            current_selection.primary_id,
+            if expect_success {
+                u64::MAX
+            } else {
+                selected_id
+            }
+        );
+        assert_eq!(loaded.selected_map_item.is_none(), expect_success);
+        assert_eq!(loaded.previous_map_item.is_none(), expect_success);
+        assert_eq!(loaded.map_item_error.is_none(), expect_success);
+        assert_eq!(loaded.selected_map_bbox.is_none(), expect_success);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn native_three_domain_entry_points_watch_for_display_report_publication() {
+    let dir = temp_snapshot_dir("native-display-report-publish");
+    let archive = dir.join("saved-design");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let source = chip_view_backend::BackendSession::open_lef_def(
+        &[fixture.join("placed_pin.lef").to_str().unwrap().to_owned()],
+        fixture.join("placed_pin.def").to_str().unwrap(),
+    )
+    .unwrap();
+    source
+        .save_placement_snapshot(source.revision(), archive.to_str().unwrap())
+        .unwrap();
+    let geometry = archive.join("geometry");
+    fs::create_dir(&geometry).unwrap();
+    let companion = geometry.join("geometry.manifest");
+    fs::write(&companion, "dbu_per_micron=1000\n").unwrap();
+    let bare = manifest_source::resolve_saved(&archive, None).unwrap();
+    let with_companion = manifest_source::resolve(&companion, None).unwrap().unwrap();
+    for source in [bare, with_companion] {
+        assert_display_publication_refreshes_report(source);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn native_v3_entry_watches_for_display_report_publication() {
+    let Some(fixture) = std::env::var_os("ECCDB_CHIPVIEWER_TEST_REPLAY_V3") else {
+        eprintln!("set ECCDB_CHIPVIEWER_TEST_REPLAY_V3 to a real v3 archive");
+        return;
+    };
+    let dir = temp_snapshot_dir("native-v3-display-report-publish");
+    let archive = dir.join("design.snapshot");
+    fs::copy(fixture, &archive).unwrap();
+    let source = manifest_source::resolve_saved(&archive, None).unwrap();
+    assert_display_publication_refreshes_report(source);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+fn assert_display_publication_refreshes_report(source: NativeCanvasSource) {
+    let authority_display = source.authority_path().with_file_name("display.manifest");
+    let prepared = PreparedViewer::prepare_native(source, Some("14_DRC_ecc"), false, None).unwrap();
+    assert!(prepared
+        .snapshot_signature
+        .files
+        .contains_key(&authority_display));
+    assert_eq!(snapshot_file_stamp(&authority_display), None);
+    let mut loaded = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions::default(),
+        analysis_loader::AnalysisPaths {
+            step: Some("14_DRC_ecc".into()),
+            ..Default::default()
+        },
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let display = crate::geometry_maps::record_display(
+        br#"{"kind":"drc","key":"drc","label":"DRC"}"#,
+        &[
+            serde_json::json!({"type":"Spacing","layer":"M2","llx":10,"lly":20,"urx":30,"ury":40,"net":["published_net"]}),
+        ],
+    );
+    fs::write(
+        authority_display.with_file_name("findings.gdisplay"),
+        display,
+    )
+    .unwrap();
+    fs::write(&authority_display, "display.0000=findings.gdisplay\n").unwrap();
+    let session = Arc::clone(loaded.native_canvas.as_ref().unwrap().session());
+    let ctx = egui::Context::default();
+    let refresh = |loaded: &mut LoadedViewer| {
+        loaded.next_snapshot_refresh_check = Instant::now();
+        loaded.poll_external_snapshot_refresh();
+        assert!(loaded.pending_reload.is_none());
+        assert!(loaded.analysis_loader.is_some());
+        assert_eq!(
+            snapshot_file_stamp(&authority_display),
+            loaded.snapshot_signature.files[&authority_display]
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loaded.analysis_loader.is_some() {
+            loaded.poll_analysis(&ctx);
+            assert!(Instant::now() < deadline, "published report load timed out");
+            thread::yield_now();
+        }
+        assert!(Arc::ptr_eq(
+            &session,
+            loaded.native_canvas.as_ref().unwrap().session()
+        ));
+    };
+    refresh(&mut loaded);
+    let report = loaded.drc_overlay.as_ref().expect("published DRC report");
+    assert_eq!(report.violations.len(), 1);
+    assert_eq!(report.violations[0].nets, ["published_net"]);
+
+    fs::write(&authority_display, "dbu_per_micron=invalid\n").unwrap();
+    refresh(&mut loaded);
+    assert!(loaded.drc_overlay.is_none());
+    assert!(loaded
+        .analysis_load_error
+        .as_deref()
+        .unwrap()
+        .contains("display catalog"));
+
+    fs::remove_file(&authority_display).unwrap();
+    refresh(&mut loaded);
+    assert!(loaded.drc_overlay.is_none());
+    assert!(loaded
+        .analysis_load_error
+        .as_deref()
+        .unwrap()
+        .contains("No DRC report"));
+}
+
+#[test]
+fn native_power_map_rejects_reports_after_layout_edit() {
+    let dir = temp_snapshot_dir("native-power-layout-edit");
+    let map_dir = dir.join("power_map");
+    fs::create_dir_all(&map_dir).unwrap();
+    fs::write(
+        dir.join("metadata.json"),
+        r#"{"schema":"ecos.power.geometry.v1"}"#,
+    )
+    .unwrap();
+    let layout = map_dir.join("layout.csv");
+    fs::write(
+        &layout,
+        "pixel_row,pixel_col,lx,ly,ux,uy\n0,0,1000,1000,3000,2000\n",
+    )
+    .unwrap();
+    let report = map_dir.join("total_power_w.csv");
+    fs::write(&report, "0.01\n").unwrap();
+    let item = crate::map_data::MapItem {
+        label: "total power [W]".into(),
+        source: crate::map_source::MapSource::Csv(report),
+    };
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let prepared = PreparedViewer::prepare_native(
+        NativeCanvasSource::LefDef {
+            def: fixtures.join("placed_pin.def"),
+            lefs: vec![fixtures.join("placed_pin.lef")],
+        },
+        None,
+        true,
+        None,
+    )
+    .unwrap();
+    let mut loaded = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions {
+            edit_enabled: true,
+            ..Default::default()
+        },
+        analysis_loader::AnalysisPaths::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let ctx = egui::Context::default();
+    let open_report = |loaded: &mut LoadedViewer| {
+        loaded.activate_map_item(&item, Some(&layout));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loaded.map_loading.is_some() {
+            loaded.poll_map(&ctx);
+            assert!(Instant::now() < deadline, "power map request timed out");
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    open_report(&mut loaded);
+    assert!(loaded.active_heatmap.is_some());
+    let session = loaded.native_canvas.as_ref().unwrap().session().clone();
+    let placement = session.placement_instance("U_N").unwrap().unwrap();
+    session
+        .apply_placements(
+            session.revision(),
+            &[chip_view_backend::PlacementChange {
+                name: "U_N".into(),
+                orientation: placement.orientation,
+                status: placement.status,
+                bounds: chip_view_backend::QueryRect {
+                    ll_x: 1000,
+                    ll_y: 3000,
+                    ur_x: 3000,
+                    ur_y: 4000,
+                },
+                status_only: false,
+            }],
+        )
+        .unwrap();
+    open_report(&mut loaded);
+    assert!(loaded.active_heatmap.is_none());
+    assert!(loaded
+        .map_item_error
+        .as_deref()
+        .unwrap()
+        .contains("before the placement edit"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_snapshot_refresh_replaces_session_only_after_successful_open() {
+    let dir = temp_snapshot_dir("native-session-refresh");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let def = dir.join("placed_pin.def");
+    let original_def = fs::read_to_string(fixture.join("placed_pin.def")).unwrap();
+    fs::write(&def, &original_def).unwrap();
+    let prepared = PreparedViewer::from_native(
+        NativeCanvasSource::LefDef {
+            def: def.clone(),
+            lefs: vec![fixture.join("placed_pin.lef")],
+        },
+        None,
+    )
+    .unwrap();
+    let mut loaded = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions::default(),
+        analysis_loader::AnalysisPaths::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let original = loaded.native_canvas.as_ref().unwrap();
+    let original_bounds = original.bounds();
+    let original_session = Arc::clone(original.session());
+    let original_canvas_epoch = loaded.geometry_epoch;
+    loaded.zoom = 0.25;
+    let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+    assert!(loaded.should_use_view_tiles(
+        original_bounds,
+        original_bounds,
+        canvas,
+        1.0,
+        gpu_overview::CameraActivity::Settled,
+    ));
+    assert!(loaded.should_use_view_tiles(
+        original_bounds,
+        original_bounds,
+        canvas,
+        1.0,
+        gpu_overview::CameraActivity::Interacting,
+    ));
+    loaded.layers[0].visible = false;
+    loaded.zoom = 1.75;
+
+    fs::remove_file(&def).unwrap();
+    for expect_success in [false, true] {
+        if expect_success {
+            let updated = original_def.replacen(
+                &format!("( {} {} )", original_bounds.hx, original_bounds.hy),
+                &format!("( {} {} )", original_bounds.hx + 1000, original_bounds.hy),
+                1,
+            );
+            assert_ne!(updated, original_def);
+            fs::write(&def, updated).unwrap();
+        }
+        loaded.next_snapshot_refresh_check = Instant::now();
+        loaded.poll_external_snapshot_refresh();
+        assert!(loaded.pending_reload.is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while loaded.pending_reload.is_some() {
+            assert!(
+                Instant::now() < deadline,
+                "waiting for native snapshot refresh"
+            );
+            loaded.poll_reload();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let current = loaded.native_canvas.as_ref().unwrap();
+        assert!(!loaded.layers[0].visible);
+        assert_eq!(loaded.zoom, 1.75);
+        if expect_success {
+            assert!(!Arc::ptr_eq(&original_session, current.session()));
+            assert_eq!(current.bounds().hx, original_bounds.hx + 1000);
+            assert_ne!(loaded.geometry_epoch, original_canvas_epoch);
+            assert!(loaded.snapshot_signature.files.contains_key(&def));
+            assert!(loaded.reload_error.is_none());
+        } else {
+            assert!(Arc::ptr_eq(&original_session, current.session()));
+            assert_eq!(current.bounds(), original_bounds);
+            assert_eq!(loaded.geometry_epoch, original_canvas_epoch);
+            assert!(loaded.reload_error.is_some());
+            assert!(loaded
+                .last_edit_result
+                .as_deref()
+                .is_some_and(|message| message.starts_with("failed to refresh geometry")));
+        }
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn restored_edit_session_starts_dirty() {
-    let dir = temp_snapshot_dir("restored-edit-session-dirty");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     let loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
-        true,
-        true,
-        None,
-        None,
-        None,
+        native_test_viewer_source(true),
+        EditOptions {
+            edit_enabled: true,
+            initial_session_dirty: true,
+            ..Default::default()
+        },
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::Gpu,
     );
 
     assert!(loaded.session_dirty);
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -3686,14 +3693,15 @@ fn stopping_a_session_action_wait_restores_the_close_dialog() {
     let (dir, mut loaded) = close_test_loaded_viewer("stop-session-action-wait");
     loaded.pending_session_action = Some(PendingSessionAction {
         action: SessionActionKind::Discard,
-        command_id: SessionCommandId::Macro(41),
+        command_id: 41,
+        native_save_revision: None,
         queued_at: Instant::now(),
-        progress_path: Some(dir.join("control-progress-discard-41.json")),
-        result_path: Some(dir.join("control-result-discard-41.json")),
+        progress_path: dir.join("control-progress-discard-41.json"),
+        result_path: dir.join("control-result-discard-41.json"),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
-        SessionCommandId::Macro(41),
+        41,
         SessionActionProgressPhase::Queued,
         0,
         "Waiting for ECOS Studio",
@@ -3723,14 +3731,15 @@ fn closing_without_session_action_bypasses_an_unavailable_host() {
     let (dir, mut loaded) = close_test_loaded_viewer("close-without-session-action");
     loaded.pending_session_action = Some(PendingSessionAction {
         action: SessionActionKind::Discard,
-        command_id: SessionCommandId::Macro(42),
+        command_id: 42,
+        native_save_revision: None,
         queued_at: Instant::now(),
-        progress_path: Some(dir.join("control-progress-discard-42.json")),
-        result_path: Some(dir.join("control-result-discard-42.json")),
+        progress_path: dir.join("control-progress-discard-42.json"),
+        result_path: dir.join("control-result-discard-42.json"),
     });
     loaded.session_action_progress = Some(SessionActionProgress::new(
         SessionActionKind::Discard,
-        SessionCommandId::Macro(42),
+        42,
         SessionActionProgressPhase::Failed,
         100,
         "ECOS Studio did not respond",
@@ -3785,17 +3794,10 @@ fn session_action_recovery_actions_match_wait_and_failure_states() {
 
 #[test]
 fn loaded_viewer_falls_back_to_cpu_when_wgpu_unavailable() {
-    let dir = temp_snapshot_dir("cpu-fallback-test");
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     let loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
-        false,
-        false,
-        None,
-        None,
-        None,
+        native_test_viewer_source(false),
+        EditOptions::default(),
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::EguiOnly,
@@ -3803,20 +3805,18 @@ fn loaded_viewer_falls_back_to_cpu_when_wgpu_unavailable() {
 
     assert!(loaded.gpu_canvas.is_none());
     assert!(!loaded.is_gpu_active());
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn instance_move_allows_only_instance_bounding_boxes() {
     assert!(instance_move_is_allowed(
-        chipgeom_format::OwnerType::InstanceBBox as u8
+        chip_model::OwnerType::InstanceBBox as u8
     ));
     assert!(!instance_move_is_allowed(
-        chipgeom_format::OwnerType::NetWireSegment as u8
+        chip_model::OwnerType::NetWireSegment as u8
     ));
     assert!(!instance_move_is_allowed(
-        chipgeom_format::OwnerType::PinPortShape as u8
+        chip_model::OwnerType::PinPortShape as u8
     ));
 }
 
@@ -3952,10 +3952,10 @@ fn editable_instance_hit_accepts_near_miss_within_tolerance() {
 
 #[test]
 fn edit_capability_lines_report_supported_tools_and_read_only_reasons() {
-    let shape = chipgeom_format::ShapeRecord {
+    let shape = chip_model::ShapeRecord {
         kind: ShapeKind::Rect as u8,
         state: ShapeState::Alive as u8,
-        ..chipgeom_format::ShapeRecord::default()
+        ..chip_model::ShapeRecord::default()
     };
     let instance_owner = OwnerRef {
         owner_type: OwnerType::InstanceBBox as u8,
@@ -3991,130 +3991,6 @@ fn edit_capability_lines_report_supported_tools_and_read_only_reasons() {
     );
 }
 
-#[test]
-fn edit_result_action_reloads_for_accepted_adjusted_and_conflict() {
-    let accepted = edit_result_action(&edit_result(GeometryEditStatus::Accepted));
-    let adjusted = edit_result_action(&edit_result(GeometryEditStatus::AdjustedAccepted));
-    let conflict = edit_result_action(&edit_result(GeometryEditStatus::Conflict));
-
-    assert!(accepted.reload_snapshot);
-    assert!(adjusted.reload_snapshot);
-    assert!(conflict.reload_snapshot);
-    assert!(conflict.message.contains("retry"));
-    assert_eq!(conflict.selected_shape_id, Some(7));
-}
-
-#[test]
-fn edit_result_action_skips_reload_only_for_local_staging_rectangles() {
-    for status in [
-        GeometryEditStatus::Accepted,
-        GeometryEditStatus::AdjustedAccepted,
-    ] {
-        let mut result = edit_result(status);
-        result.shape_id = 0;
-        assert!(edit_result_action(&result).reload_snapshot);
-
-        result.staging_revision = Some(1);
-        assert!(!edit_result_action(&result).reload_snapshot);
-
-        result.shape_id = 7;
-        assert!(!edit_result_action(&result).reload_snapshot);
-    }
-}
-
-#[test]
-fn edit_result_action_does_not_reload_for_rejected() {
-    let rejected = edit_result_action(&edit_result(GeometryEditStatus::Rejected));
-
-    assert!(!rejected.reload_snapshot);
-    assert!(rejected.message.contains("rejected"));
-    assert!(rejected.message.contains("restored"));
-    assert_eq!(rejected.selected_shape_id, Some(7));
-}
-
-#[test]
-fn edit_result_action_includes_diagnostic_message() {
-    let mut result = edit_result(GeometryEditStatus::Rejected);
-    result.message = Some("apply-edit failed".to_string());
-
-    let rejected = edit_result_action(&result);
-
-    assert!(rejected.message.contains("apply-edit failed"));
-}
-
-#[test]
-fn edit_result_action_distinguishes_source_version_from_staging_revision() {
-    let mut result = edit_result(GeometryEditStatus::Accepted);
-    result.source_version = Some(2);
-    result.staging_revision = Some(9);
-
-    let accepted = edit_result_action(&result);
-
-    assert_eq!(
-        accepted.message,
-        "edit accepted: shape 7 source version 2 staging revision 9"
-    );
-
-    result.shape_id = 0;
-    let staged = edit_result_action(&result);
-    assert_eq!(
-        staged.message,
-        "edit accepted: staged macro source version 2 staging revision 9"
-    );
-}
-
-#[test]
-fn geometry_edit_result_deserializes_staging_metadata() {
-    let result: GeometryEditResult = serde_json::from_str(
-        r#"{
-                "command_id": 11,
-                "shape_id": 7,
-                "new_version": 3,
-                "source_version": 3,
-                "staging_revision": 5,
-                "status": "accepted",
-                "committed_bbox": {"lx": 0, "ly": 0, "hx": 10, "hy": 10}
-            }"#,
-    )
-    .expect("geometry edit result with staging metadata");
-
-    assert_eq!(result.source_version, Some(3));
-    assert_eq!(result.staging_revision, Some(5));
-
-    let legacy: GeometryEditResult = serde_json::from_str(
-        r#"{
-                "command_id": 11,
-                "shape_id": 7,
-                "new_version": 3,
-                "status": "accepted",
-                "committed_bbox": {"lx": 0, "ly": 0, "hx": 10, "hy": 10}
-            }"#,
-    )
-    .expect("geometry edit result without staging metadata");
-
-    assert_eq!(legacy.source_version, None);
-    assert_eq!(legacy.staging_revision, None);
-}
-
-fn edit_result(status: GeometryEditStatus) -> GeometryEditResult {
-    GeometryEditResult {
-        command_id: 1,
-        shape_id: 7,
-        new_version: 3,
-        status,
-        committed_bbox: chipgeom_format::Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 10,
-            hy: 10,
-        },
-        source_version: None,
-        staging_revision: None,
-        message: None,
-        geometry_manifest_path: None,
-    }
-}
-
 pub(super) fn layer_state(layer_id: LayerId, visible: bool) -> LayerUiState {
     LayerUiState {
         layer_id,
@@ -4140,133 +4016,43 @@ pub(super) fn layer_state(layer_id: LayerId, visible: bool) -> LayerUiState {
 }
 
 pub(super) fn temp_snapshot_dir(test_name: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
     let unique = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "chip-viewer-native-{test_name}-{}-{unique}-{sequence}",
+        "chip-viewer-native-{test_name}-{}-{unique}",
         std::process::id()
     ));
-    fs::create_dir(&path).unwrap();
+    fs::create_dir_all(&path).unwrap();
     path
 }
 
-pub(super) fn write_empty_snapshot(path: &Path, include_delta: bool) {
-    let meta = chipgeom_format::GeometryMetaRecord {
-        next_shape_id: 1,
-        ..chipgeom_format::GeometryMetaRecord::default()
-    };
-    write_empty_geometry_file(
-        &path.join("geometry.meta.bin"),
-        chipgeom_format::GeometryFileKind::Meta,
-        core::mem::size_of::<chipgeom_format::GeometryMetaRecord>() as u32,
-        any_as_bytes(&meta),
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.shapes.bin"),
-        chipgeom_format::GeometryFileKind::Shapes,
-        core::mem::size_of::<ShapeRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.owners.bin"),
-        chipgeom_format::GeometryFileKind::Owners,
-        core::mem::size_of::<OwnerRef>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.payload.bin"),
-        chipgeom_format::GeometryFileKind::Payload,
-        1,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.names.bin"),
-        chipgeom_format::GeometryFileKind::Names,
-        1,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.name_index.bin"),
-        chipgeom_format::GeometryFileKind::NameIndex,
-        core::mem::size_of::<chipgeom_format::GeometryNameRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.sidmap.bin"),
-        chipgeom_format::GeometryFileKind::SidMap,
-        core::mem::size_of::<chipgeom_format::GeometrySidMapRecord>() as u32,
-        &[],
-    );
-    write_empty_geometry_file(
-        &path.join("geometry.view.bin"),
-        chipgeom_format::GeometryFileKind::View,
-        core::mem::size_of::<chipgeom_format::GeometryViewTileRecord>() as u32,
-        &[],
-    );
-    fs::write(
-        path.join("geometry.sites.txt"),
-        "name\tclass\tsymmetry\torient\twidth\theight\tis_overlap\n",
+fn native_test_viewer_source(edit: bool) -> PreparedViewer {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    PreparedViewer::prepare_native(
+        NativeCanvasSource::LefDef {
+            def: fixtures.join("placed_pin.def"),
+            lefs: vec![fixtures.join("placed_pin.lef")],
+        },
+        None,
+        edit,
+        None,
     )
-    .unwrap();
-    fs::write(
-        path.join("geometry.masters.txt"),
-        "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n",
-    )
-    .unwrap();
-    fs::write(
-            path.join("geometry.vias.txt"),
-            "name\tmaster\ttype\trule\tbottom\tcut\ttop\tcut_width\tcut_height\tcut_spacing_x\tcut_spacing_y\tenclosure_bottom_x\tenclosure_bottom_y\tenclosure_top_x\tenclosure_top_y\trows\tcols\tdefault\n",
-        )
-        .unwrap();
-    fs::write(
-        path.join("geometry.grids.txt"),
-        "type\tindex\tdirection\tstart\tstep\tcount\twidth\tlayers\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.connectivity.txt"),
-        "net\tkind\tendpoint_type\tinstance\tpin\tmaster\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.buses.txt"),
-        "name\ttype\tleft\tright\tnet_count\tpin_count\n",
-    )
-    .unwrap();
-    fs::write(
-        path.join("geometry.groups.txt"),
-        "name\tregion\tinstance_count\n",
-    )
-    .unwrap();
-    if include_delta {
-        write_empty_geometry_file(
-            &path.join("geometry.delta.bin"),
-            chipgeom_format::GeometryFileKind::Delta,
-            core::mem::size_of::<chipgeom_format::GeometryDeltaRecord>() as u32,
-            &[],
-        );
-    }
-    write_manifest(path, include_delta);
+    .unwrap()
 }
 
-pub(super) fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
+fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewer) {
     let dir = temp_snapshot_dir(test_name);
-    write_empty_snapshot(&dir, false);
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
     let loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
-        true,
-        true,
-        None,
-        None,
-        None,
+        native_test_viewer_source(true),
+        EditOptions {
+            edit_enabled: true,
+            initial_session_dirty: true,
+            ..Default::default()
+        },
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
         crate::RenderMode::EguiOnly,
@@ -4274,87 +4060,20 @@ pub(super) fn close_test_loaded_viewer(test_name: &str) -> (PathBuf, LoadedViewe
     (dir, loaded)
 }
 
-fn write_manifest(path: &Path, include_delta: bool) {
-    let delta = if include_delta {
-        "delta=geometry.delta.bin\n"
-    } else {
-        ""
-    };
-    fs::write(
-        path.join("geometry.manifest"),
-        format!(
-            "schema_version=1\n\
-                 shape_count=0\n\
-                 owner_count=0\n\
-                 payload_size=0\n\
-                 meta=geometry.meta.bin\n\
-                 shapes=geometry.shapes.bin\n\
-                 owners=geometry.owners.bin\n\
-                 payload=geometry.payload.bin\n\
-                 names=geometry.names.bin\n\
-                 name_index=geometry.name_index.bin\n\
-                 sidmap=geometry.sidmap.bin\n\
-                 {delta}\
-                 view=geometry.view.bin\n\
-                 sites=geometry.sites.txt\n\
-                 masters=geometry.masters.txt\n\
-                 vias=geometry.vias.txt\n\
-                 grids=geometry.grids.txt\n\
-                 connectivity=geometry.connectivity.txt\n\
-                 buses=geometry.buses.txt\n\
-                 groups=geometry.groups.txt\n"
-        ),
-    )
-    .unwrap();
-}
-
-pub(super) fn write_empty_geometry_file(
-    path: &Path,
-    file_kind: chipgeom_format::GeometryFileKind,
-    record_size: u32,
-    payload: &[u8],
-) {
-    let record_count = if record_size == 0 {
-        0
-    } else {
-        payload.len() as u64 / record_size as u64
-    };
-    let header = chipgeom_format::GeometryFileHeader {
-        magic: chipgeom_format::GEOMETRY_FILE_MAGIC,
-        schema_version: chipgeom_format::GEOMETRY_SCHEMA_VERSION,
-        header_size: chipgeom_format::GEOMETRY_FILE_HEADER_SIZE as u32,
-        file_kind: file_kind as u16,
-        record_size,
-        record_count,
-        payload_size: payload.len() as u64,
-        ..chipgeom_format::GeometryFileHeader::default()
-    };
-    let mut file = fs::File::create(path).unwrap();
-    file.write_all(any_as_bytes(&header)).unwrap();
-    file.write_all(payload).unwrap();
-}
-
-fn any_as_bytes<T: Sized>(value: &T) -> &[u8] {
-    unsafe {
-        std::slice::from_raw_parts(
-            std::ptr::from_ref(value).cast::<u8>(),
-            core::mem::size_of::<T>(),
-        )
-    }
-}
-
 #[test]
 fn session_action_command_is_written_atomically_with_action_and_id() {
     let directory = temp_snapshot_dir("session-action-command");
     let path = directory.join("control-save-42.json");
     let command = SessionActionCommand {
+        native_routes: None,
         action: SessionActionKind::Save,
-        command_id: SessionCommandId::Macro(42),
-        edit_kind: None,
-        patch: None,
+        command_id: 42,
+        native_placements: None,
+        native_dbu_per_micron: None,
+        workspace_sync_id: None,
     };
 
-    write_bridge_json(&path, &command).unwrap();
+    write_session_action_command(&path, &command).unwrap();
 
     let content: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -4377,340 +4096,651 @@ fn native_command_ids_are_javascript_safe_and_monotonic() {
 }
 
 #[test]
-fn viewer_edit_command_preserves_geometry_fields_and_instance_name() {
-    let directory = temp_snapshot_dir("viewer-edit-command");
-    let path = directory.join("command-42.json");
-    let command = GeometryEditCommand {
-        command_id: 42,
-        shape_id: 11,
-        expected_version: 3,
-        op: GeometryEditOp::MoveShape,
-        requested_bbox: Rect32 {
-            lx: 100,
-            ly: 200,
-            hx: 120,
-            hy: 240,
-        },
-    };
+fn sidebar_keeps_query_section_at_the_original_bottom_height() {
+    let heights = sidebar_section_heights(640.0);
+    let used_height = heights.view
+        + heights.interaction
+        + heights.physical_layers
+        + heights.drawing_data
+        + SIDEBAR_SECTION_RESERVE_HEIGHT;
 
-    viewer::edit_transport::EditTransport::default()
-        .send_geometry(Some(&path), &command, Some("u_sram_0"), None, None)
-        .unwrap();
+    assert!((136.0..=180.0).contains(&heights.interaction));
+    assert!(used_height <= 640.0);
+}
 
-    let content: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(content["command_id"], 42);
-    assert_eq!(content["shape_id"], 11);
-    assert_eq!(content["instance_name"], "u_sram_0");
-    assert_eq!(content["requested_bbox"]["lx"], 100);
-    // Legacy move commands stay byte-compatible: orientation and
-    // placement status are only serialized for macro placements.
-    assert!(content.get("orient").is_none());
-    assert!(content.get("placement_status").is_none());
-
-    let macro_path = directory.join("command-43.json");
-    viewer::edit_transport::EditTransport::default()
-        .send_geometry(
-            Some(&macro_path),
-            &command,
-            Some("u_sram_0"),
-            Some("R90"),
-            Some("fixed"),
-        )
-        .unwrap();
-    let macro_content: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&macro_path).unwrap()).unwrap();
-    assert_eq!(macro_content["orient"], "R90");
-    assert_eq!(macro_content["placement_status"], "fixed");
-    fs::remove_dir_all(directory).unwrap();
+fn native_macro_staging_fixture(dir: &Path) -> NativeCanvasSource {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let lef = dir.join("macro.lef");
+    let def = dir.join("macro.def");
+    fs::write(
+        &lef,
+        fs::read_to_string(fixtures.join("placed_pin.lef"))
+            .unwrap()
+            .replace("MACRO CELL\n  CLASS CORE ;", "MACRO CELL\n  CLASS BLOCK ;"),
+    )
+    .unwrap();
+    fs::write(
+        &def,
+        r#"VERSION 5.8 ;
+DIVIDERCHAR "/" ;
+BUSBITCHARS "[]" ;
+DESIGN macro_staging ;
+UNITS DISTANCE MICRONS 1000 ;
+DIEAREA ( 0 0 ) ( 25000 5000 ) ;
+COMPONENTS 3 ;
+  - U_FIRST CELL + UNPLACED ;
+  - U_SECOND CELL + UNPLACED ;
+  - U_PLACED CELL + PLACED ( 5000 1000 ) W ;
+END COMPONENTS
+END DESIGN
+"#,
+    )
+    .unwrap();
+    NativeCanvasSource::LefDef {
+        def,
+        lefs: vec![lef],
+    }
 }
 
 #[test]
-fn macro_staging_load_parses_manifest_and_reconciles_against_snapshot() {
-    let dir = temp_snapshot_dir("macro-staging-load");
-    write_empty_snapshot(&dir, true);
-    fs::write(
-        dir.join("geometry.masters.txt"),
-        "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n\
-             SRAM_64x32\tBLOCK\tsite9\tX,Y\t0\t0\t40000\t30000\t120\t0\n",
-    )
-    .unwrap();
+fn native_macro_staging_uses_manifest_order_and_design_placement() {
+    let dir = temp_snapshot_dir("native-macro-staging-load");
+    let source = native_macro_staging_fixture(&dir);
     let staging_path = dir.join("macro-staging.json");
     fs::write(
         &staging_path,
         r#"{
-                "schema": 1,
-                "dbuPerMicron": 1000,
-                "dieArea": {"lx": 0, "ly": 0, "hx": 52000, "hy": 53000},
-                "macros": [
-                    {"name": "u_sram01", "master": "SRAM_64x32", "widthDbu": 40000,
-                     "heightDbu": 30000, "orient": "R0", "placed": false},
-                    {"name": "u_core_cell", "master": "BUFX1", "widthDbu": 4800,
-                     "heightDbu": 1400, "orient": "R0", "placed": false},
-                    {"name": "u_sram02", "master": "SRAM_64x32", "widthDbu": 40000,
-                     "heightDbu": 30000, "orient": "R90", "placed": true}
-                ],
-                "futureField": {"unknown": true}
-            }"#,
+            "schema": 1,
+            "dbuPerMicron": 1000,
+            "dieArea": {"lx": 0, "ly": 0, "hx": 52000, "hy": 53000},
+            "macros": [
+                {"name": "U_SECOND", "master": "stale", "widthDbu": 5, "heightDbu": 5,
+                 "orient": "R0", "placed": true},
+                {"name": "missing", "master": "stale", "widthDbu": 5, "heightDbu": 5,
+                 "orient": "R0", "placed": false},
+                {"name": "U_FIRST", "master": "CELL", "widthDbu": 2000, "heightDbu": 1000,
+                 "orient": "R0", "placed": false},
+                {"name": "U_PLACED", "master": "CELL", "widthDbu": 2000, "heightDbu": 1000,
+                 "orient": "R0", "placed": false}
+            ],
+            "futureField": {"unknown": true}
+        }"#,
     )
     .unwrap();
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
+    let prepared = PreparedViewer::prepare_native(source, None, true, Some(&staging_path)).unwrap();
+    let placement = crate::macro_staging::NativeMacroPlacement::new(
+        prepared.native_canvas.as_ref().unwrap().session().clone(),
+    );
+    let mut state = prepared.native_macro_staging.unwrap();
 
-    let mut state = crate::macro_staging::MacroStagingState::load(&staging_path, &db)
-        .expect("staging manifest loads");
-
-    // Unplaced macros stage in manifest order; placed macros only carry
-    // their orientation into the tracking map.
+    assert!(state.message.is_none());
     assert_eq!(
         state
             .staged
             .iter()
-            .map(|staged| staged.name.as_str())
+            .map(|item| item.name.as_str())
             .collect::<Vec<_>>(),
-        vec!["u_sram01", "u_core_cell"]
+        ["U_SECOND", "U_FIRST"]
     );
+    assert_eq!(state.staged[0].master, "CELL");
     assert_eq!(
-        state.orient_by_name.get("u_sram02").copied(),
-        Some(crate::macro_orient::MacroOrientation::R90)
+        (state.staged[0].width, state.staged[0].height),
+        (2000, 1000)
     );
-    // The synthetic snapshot has no boundary shapes, so the manifest DIE
-    // is also the placement boundary fallback.
-    assert_eq!(
-        state.die_rect,
-        Some(Rect32 {
-            lx: 0,
-            ly: 0,
-            hx: 52000,
-            hy: 53000,
-        })
-    );
-    assert_eq!(state.core_rect, state.die_rect);
-
-    state.staged[0].rect = Rect32 {
-        lx: -5000,
-        ly: 0,
-        hx: -1000,
-        hy: 4000,
-    };
-    let world = state.expanded_world(Rect32 {
+    assert_eq!(state.orient_by_name["U_PLACED"], MacroOrientation::R90);
+    let die = Rect32 {
         lx: 0,
         ly: 0,
-        hx: 1000,
-        hy: 1000,
-    });
-    let staged_left = state
-        .staged
-        .iter()
-        .map(|staged| staged.rect.lx)
-        .min()
-        .expect("staged macros");
-    assert_eq!(
-        world,
-        Rect32 {
-            lx: staged_left,
-            ly: 0,
-            hx: 1000,
-            hy: 4000
-        }
-    );
+        hx: 25000,
+        hy: 5000,
+    };
+    assert_eq!(state.die_rect, Some(die));
+    assert_eq!(state.core_rect, Some(die));
+    assert!(state.expanded_world(die).lx < die.lx);
 
-    state
-        .selection
-        .insert(MacroTarget::Staged("u_core_cell".to_string()));
+    let target = MacroTarget::Staged("U_FIRST".to_string());
+    state.selection.insert(target.clone());
     state.staged.reverse();
-    state.reconcile(&db);
+    state.reconcile_native(&placement);
     assert_eq!(state.staged.len(), 2);
-    assert!(state
-        .selection
-        .contains(&MacroTarget::Staged("u_core_cell".to_string())));
-    let _ = fs::remove_dir_all(&dir);
+    assert!(state.selection.contains(&target));
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
-fn macro_staging_load_rejects_unknown_schema() {
-    let dir = temp_snapshot_dir("macro-staging-schema");
-    write_empty_snapshot(&dir, false);
+fn native_macro_staging_counts_unplaced_cells_without_a_sidecar() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let source = NativeCanvasSource::LefDef {
+        def: fixtures.join("placed_pin.def"),
+        lefs: vec![fixtures.join("placed_pin.lef")],
+    };
+    let prepared = PreparedViewer::prepare_native(source, None, true, None).unwrap();
+    let summary = prepared
+        .native_canvas
+        .as_ref()
+        .unwrap()
+        .session()
+        .unplaced_stdcell_staging();
+    assert_eq!((summary.count, summary.area_dbu), (1, 2_000_000));
+    let staging = prepared.native_macro_staging.unwrap();
+    assert_eq!(staging.stdcell_blob.unwrap().count, 1);
+}
+
+#[test]
+fn native_macro_preview_and_tool_reject_the_same_staged_collisions() {
+    let dir = temp_snapshot_dir("native-macro-staging-collision");
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let lef = dir.join("macro.lef");
+    let def = dir.join("macro.def");
+    fs::write(
+        &lef,
+        fs::read_to_string(fixtures.join("placed_pin.lef"))
+            .unwrap()
+            .replace("MACRO CELL\n  CLASS CORE ;", "MACRO CELL\n  CLASS BLOCK ;"),
+    )
+    .unwrap();
+    fs::write(
+        &def,
+        fs::read_to_string(fixtures.join("placed_pin.def"))
+            .unwrap()
+            .replace("COMPONENTS 9", "COMPONENTS 10")
+            .replace(
+                "END COMPONENTS",
+                "  - U_SPARE CELL + UNPLACED ;\nEND COMPONENTS",
+            ),
+    )
+    .unwrap();
+    let prepared = PreparedViewer::prepare_native(
+        NativeCanvasSource::LefDef {
+            def,
+            lefs: vec![lef],
+        },
+        None,
+        true,
+        None,
+    )
+    .unwrap();
+    let mut viewer = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions {
+            edit_enabled: true,
+            ..Default::default()
+        },
+        analysis_loader::AnalysisPaths::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let session = viewer.native_canvas.as_ref().unwrap().session().clone();
+    let revision = session.revision();
+    let staging = viewer.macro_staging.as_ref().unwrap();
+    let original = staging
+        .staged
+        .iter()
+        .find(|item| item.name == "U_UNPLACED")
+        .unwrap()
+        .rect;
+    let obstacle = staging
+        .staged
+        .iter()
+        .find(|item| item.name == "U_SPARE")
+        .unwrap()
+        .rect;
+    let point = |rect: Rect32| Point32 {
+        x: rect.lx + 1,
+        y: rect.ly + 1,
+    };
+    assert!(viewer.select_macro_at(point(original), SelectionMode::Replace, 0));
+    let marquee = |viewer: &mut LoadedViewer, mode| {
+        let start = Point32 {
+            x: obstacle.lx.min(original.lx) - 100,
+            y: -100,
+        };
+        let mut marquee = MacroMarquee::new(start, mode);
+        marquee.update(Point32 { x: 3200, y: 2050 });
+        viewer.macro_interaction = Some(MacroCanvasInteraction::Marquee(marquee));
+        viewer.commit_macro_marquee();
+    };
+    let selected_names = |viewer: &LoadedViewer| {
+        viewer
+            .macro_staging
+            .as_ref()
+            .unwrap()
+            .selection
+            .iter()
+            .map(|target| target.name().to_owned())
+            .collect::<Vec<_>>()
+    };
+    marquee(&mut viewer, SelectionMode::Add);
+    marquee(&mut viewer, SelectionMode::Add);
+    assert_eq!(selected_names(&viewer), ["U_UNPLACED", "U_N", "U_SPARE"]);
+    marquee(&mut viewer, SelectionMode::Toggle);
+    assert!(selected_names(&viewer).is_empty());
+    marquee(&mut viewer, SelectionMode::Replace);
+    assert_eq!(selected_names(&viewer), ["U_N", "U_SPARE", "U_UNPLACED"]);
+
+    let staged_move = |name: &str, rect| PlannedMacroMove {
+        name: name.into(),
+        orient: MacroOrientation::R0,
+        rect,
+        staged: true,
+        placement_status: None,
+    };
+    let collision = staged_move("U_UNPLACED", obstacle);
+    let preview = viewer
+        .validate_native_macro_preview(&session, revision, std::slice::from_ref(&collision))
+        .unwrap_err();
+    assert!(preview.contains("U_UNPLACED overlaps staged macro U_SPARE"));
+    viewer.apply_native_macro_moves(vec![collision], None);
+    assert!(viewer
+        .last_edit_result
+        .as_deref()
+        .unwrap_or_default()
+        .contains(&preview));
+
+    let group = [
+        staged_move("U_SPARE", obstacle),
+        staged_move("U_UNPLACED", obstacle),
+    ];
+    let preview = viewer
+        .validate_native_macro_preview(&session, revision, &group)
+        .unwrap_err();
+    assert!(preview.contains("U_UNPLACED overlaps staged macro U_SPARE"));
+    viewer.apply_native_macro_moves(group.to_vec(), None);
+    assert!(viewer
+        .last_edit_result
+        .as_deref()
+        .unwrap_or_default()
+        .contains(&preview));
+    assert_eq!(session.revision(), revision);
+    let staging = viewer.macro_staging.as_ref().unwrap();
+    assert_eq!(
+        staging
+            .staged
+            .iter()
+            .find(|item| item.name == "U_UNPLACED")
+            .unwrap()
+            .rect,
+        original,
+    );
+
+    let touching = Rect32 {
+        ly: obstacle.ly - (original.hy - original.ly),
+        hy: obstacle.ly,
+        ..obstacle
+    };
+    let mut accepted = staged_move("U_UNPLACED", touching);
+    accepted.orient = MacroOrientation::R180;
+    viewer
+        .validate_native_macro_preview(&session, revision, std::slice::from_ref(&accepted))
+        .unwrap();
+    viewer.apply_native_macro_moves(vec![accepted], None);
+    let staging = viewer.macro_staging.as_ref().unwrap();
+    assert_eq!(
+        staging
+            .staged
+            .iter()
+            .find(|item| item.name == "U_UNPLACED")
+            .unwrap()
+            .rect,
+        touching,
+    );
+    let slot = |viewer: &LoadedViewer| {
+        let entry = viewer
+            .macro_staging
+            .as_ref()
+            .unwrap()
+            .staged
+            .iter()
+            .find(|item| item.name == "U_UNPLACED")
+            .unwrap();
+        (entry.rect, entry.orient)
+    };
+    assert!(session.revision() > revision);
+    assert!(viewer.session_dirty);
+    assert_eq!(slot(&viewer), (touching, MacroOrientation::R180));
+    assert!(viewer
+        .validate_native_macro_preview(&session, revision, &[])
+        .unwrap_err()
+        .contains("layout changed"));
+    viewer.step_native_placement_history(false);
+    assert_eq!(slot(&viewer), (original, MacroOrientation::R0));
+    viewer.step_native_placement_history(true);
+    assert_eq!(slot(&viewer), (touching, MacroOrientation::R180));
+
+    let placement = Rect32 {
+        lx: 1000,
+        ly: 3000,
+        hx: 3000,
+        hy: 4000,
+    };
+    viewer.apply_native_macro_moves(vec![staged_move("U_UNPLACED", placement)], None);
+    assert_eq!(
+        session
+            .placement_instance("U_UNPLACED")
+            .unwrap()
+            .unwrap()
+            .status,
+        1
+    );
+    viewer.step_native_placement_history(false);
+    assert_eq!(slot(&viewer), (touching, MacroOrientation::R180));
+    viewer.step_native_placement_history(true);
+    assert_eq!(
+        session
+            .placement_instance("U_UNPLACED")
+            .unwrap()
+            .unwrap()
+            .status,
+        1
+    );
+
+    viewer.request_session_action(SessionActionKind::Discard, false);
+    assert_eq!(slot(&viewer), (original, MacroOrientation::R0));
+    assert_eq!(
+        session
+            .placement_instance("U_UNPLACED")
+            .unwrap()
+            .unwrap()
+            .status,
+        0
+    );
+    assert!(!viewer.session_dirty);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_workspace_sync_keeps_draft_until_published_origins_load() {
+    let dir = temp_snapshot_dir("native-workspace-sync");
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let lef = dir.join("macros.lef");
+    fs::write(
+        &lef,
+        fs::read_to_string(fixtures.join("placed_pin.lef"))
+            .unwrap()
+            .replace("MACRO CELL\n  CLASS CORE ;", "MACRO CELL\n  CLASS BLOCK ;"),
+    )
+    .unwrap();
+    let prepared = PreparedViewer::prepare_native(
+        NativeCanvasSource::LefDef {
+            def: fixtures.join("placed_pin.def"),
+            lefs: vec![lef],
+        },
+        None,
+        true,
+        None,
+    )
+    .unwrap();
+    let mut viewer = LoadedViewer::new(
+        chip_display::ColorTheme::Vivid,
+        prepared,
+        EditOptions {
+            edit_enabled: true,
+            initial_session_dirty: true,
+            edit_command_dir: Some(dir.clone()),
+            edit_result_dir: Some(dir.clone()),
+            ..Default::default()
+        },
+        analysis_loader::AnalysisPaths::default(),
+        wgpu::TextureFormat::Bgra8Unorm,
+        crate::RenderMode::EguiOnly,
+    );
+    let old = viewer.native_canvas.as_ref().unwrap().session().clone();
+    let archive = dir.join("published");
+    old.save_placement_snapshot(old.revision(), archive.to_str().unwrap())
+        .unwrap();
+    let staging = dir.join("synced-macro-origins.json");
+    let start_sync = |viewer: &mut LoadedViewer| {
+        viewer.request_session_action(SessionActionKind::Sync, false);
+        let pending = viewer.pending_session_action.as_ref().unwrap();
+        let id = pending.command_id;
+        fs::write(
+            &pending.result_path,
+            serde_json::to_vec(&serde_json::json!({
+                "command_id": id,
+                "action": "sync",
+                "accepted": true,
+                "workspace_sync": {
+                    "design_path": archive.join("design.edb"),
+                    "saved_origins_path": staging,
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(!viewer.poll_session_action_result());
+        assert!(viewer.session_dirty);
+        assert!(viewer.pending_reload.is_some());
+        id
+    };
+    let sync = |viewer: &mut LoadedViewer| {
+        let id = start_sync(viewer);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while viewer.pending_reload.is_some() {
+            assert!(!viewer.poll_reload());
+            assert!(Instant::now() < deadline, "workspace sync timed out");
+            thread::yield_now();
+        }
+        id
+    };
+
+    fs::write(&staging, "invalid").unwrap();
+    sync(&mut viewer);
+    assert!(viewer.session_dirty);
+    assert!(viewer.workspace_sync_id.is_none());
+    assert!(Arc::ptr_eq(
+        viewer.native_canvas.as_ref().unwrap().session(),
+        &old
+    ));
+
+    fs::write(
+        &staging,
+        r#"{"schema":1,"savedMacrosMicrons":[
+            {"instance":"U_N","orientation":"R90","x":3,"y":3}
+        ]}"#,
+    )
+    .unwrap();
+    let token = sync(&mut viewer);
+    assert!(!viewer.session_dirty);
+    assert_eq!(viewer.workspace_sync_id, Some(token));
+    assert_eq!(viewer.macro_staging_path.as_ref(), Some(&staging));
+    let current = Arc::clone(viewer.native_canvas.as_ref().unwrap().session());
+    assert!(!Arc::ptr_eq(&current, &old));
+    let placed = current.placement_instance("U_N").unwrap().unwrap();
+    assert_eq!((placed.bounds.ll_x, placed.bounds.ll_y), (3000, 3000));
+    assert_eq!(placed.orientation, "R90");
+
+    viewer.session_dirty = true;
+    start_sync(&mut viewer);
+    viewer.stop_waiting_for_session_action();
+    assert!(viewer.pending_reload.is_none());
+    assert!(!viewer.poll_reload());
+    assert!(viewer.session_dirty);
+    assert_eq!(viewer.workspace_sync_id, Some(token));
+    assert!(Arc::ptr_eq(
+        viewer.native_canvas.as_ref().unwrap().session(),
+        &current,
+    ));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn native_macro_saved_origins_become_the_discard_baseline() {
+    use chip_view_backend::PlacementChange;
+
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/chip-view-backend/tests/fixtures");
+    let fixture = temp_snapshot_dir("saved_macro_origins");
+    let lef = fixture.join("macros.lef");
+    let staging = fixture.join("staging.json");
+    fs::write(
+        &lef,
+        fs::read_to_string(fixtures.join("placed_pin.lef"))
+            .unwrap()
+            .replace("MACRO CELL\n  CLASS CORE ;", "MACRO CELL\n  CLASS BLOCK ;"),
+    )
+    .unwrap();
+    let source = NativeCanvasSource::LefDef {
+        def: fixtures.join("placed_pin.def"),
+        lefs: vec![lef],
+    };
+    fs::write(
+        &staging,
+        r#"{"schema":1,"savedMacrosMicrons":[
+        {"instance":"U_UNPLACED","orientation":"R90","x":0.1255,"y":2.5},
+        {"instance":"U_N","orientation":"R90","x":3,"y":3}
+    ]}"#,
+    )
+    .unwrap();
+    let prepared =
+        PreparedViewer::prepare_native(source.clone(), None, true, Some(&staging)).unwrap();
+    let session = prepared.native_canvas.as_ref().unwrap().session();
+    let current = || session.placement_instance("U_UNPLACED").unwrap().unwrap();
+    let saved = current();
+    assert_eq!(
+        (
+            saved.bounds.ll_x,
+            saved.bounds.ll_y,
+            saved.bounds.ur_x,
+            saved.bounds.ur_y
+        ),
+        (126, 2500, 1126, 4500)
+    );
+    assert_eq!((saved.orientation.as_str(), saved.status), ("R90", 2));
+    let existing = session.placement_instance("U_N").unwrap().unwrap();
+    assert_eq!((existing.bounds.ll_x, existing.bounds.ll_y), (3000, 3000));
+    assert_eq!((existing.orientation.as_str(), existing.status), ("R90", 2));
+    let baseline = session.revision();
+    assert_eq!(
+        session.step_placement_history(baseline, false).unwrap(),
+        baseline
+    );
+    let moved = session
+        .apply_placements(
+            baseline,
+            &[PlacementChange {
+                name: saved.name,
+                orientation: saved.orientation,
+                bounds: chip_view_backend::QueryRect {
+                    ll_x: 226,
+                    ll_y: 2500,
+                    ur_x: 1226,
+                    ur_y: 4500,
+                },
+                status: saved.status,
+                status_only: false,
+            }],
+        )
+        .unwrap();
+    assert_eq!(current().bounds.ll_x, 226);
+    session.discard_placements(moved).unwrap();
+    assert_eq!(current().bounds.ll_x, 126);
+    assert_eq!(
+        session
+            .placement_instance("U_N")
+            .unwrap()
+            .unwrap()
+            .bounds
+            .ll_x,
+        3000
+    );
+    assert_eq!(
+        prepared
+            .native_macro_staging
+            .unwrap()
+            .unplaced_staged_count(),
+        0
+    );
+
+    fs::write(
+        &staging,
+        r#"{"schema":1,"savedMacrosMicrons":[
+        {"instance":"U_UNPLACED","orientation":"R0","x":1,"y":1}
+    ]}"#,
+    )
+    .unwrap();
+    let rejected = PreparedViewer::prepare_native(source, None, true, Some(&staging)).unwrap();
+    let staging = rejected.native_macro_staging.unwrap();
+    assert_eq!(staging.unplaced_staged_names(), ["U_UNPLACED"]);
+    assert!(staging.message.unwrap().contains("U_UNPLACED overlaps U_N"));
+    assert_eq!(
+        rejected
+            .native_canvas
+            .unwrap()
+            .session()
+            .placement_instance("U_UNPLACED")
+            .unwrap()
+            .unwrap()
+            .status,
+        0
+    );
+    fs::remove_dir_all(fixture).unwrap();
+}
+
+#[test]
+fn native_macro_staging_unknown_schema_reports_error_and_keeps_design_macros() {
+    let dir = temp_snapshot_dir("native-macro-staging-schema");
+    let source = native_macro_staging_fixture(&dir);
     let staging_path = dir.join("macro-staging.json");
     fs::write(&staging_path, r#"{"schema": 2, "macros": []}"#).unwrap();
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-
-    assert!(crate::macro_staging::MacroStagingState::load(&staging_path, &db).is_none());
-    let _ = fs::remove_dir_all(&dir);
+    let prepared = PreparedViewer::prepare_native(source, None, true, Some(&staging_path)).unwrap();
+    let staging = prepared.native_macro_staging.unwrap();
+    assert!(staging.message.unwrap().contains("macro-staging.json"));
+    assert_eq!(staging.staged.len(), 2);
+    assert_eq!(staging.orient_by_name["U_PLACED"], MacroOrientation::R90);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn accepted_staged_macro_edit_updates_local_staging_rect() {
     let dir = temp_snapshot_dir("accepted-staged-macro-move");
-    write_empty_snapshot(&dir, true);
-    fs::write(
-        dir.join("geometry.masters.txt"),
-        "name\ttype\tsite\tsymmetry\torigin_x\torigin_y\twidth\theight\tterm_count\tobs_count\n\
-             SRAM_64x32\tBLOCK\tsite9\tX,Y\t0\t0\t40000\t30000\t120\t0\n",
-    )
-    .unwrap();
-    let staging_path = dir.join("macro-staging.json");
-    fs::write(
-        &staging_path,
-        r#"{
-                "schema": 1,
-                "dbuPerMicron": 1000,
-                "dieArea": {"lx": 0, "ly": 0, "hx": 52000, "hy": 53000},
-                "macros": [
-                    {"name": "u_sram01", "master": "SRAM_64x32", "widthDbu": 40000,
-                     "heightDbu": 30000, "orient": "R0", "placed": false}
-                ]
-            }"#,
-    )
-    .unwrap();
-    let db = ChipViewDb::open(dir.join("geometry.manifest")).unwrap();
-    let command_dir = dir.join("commands");
-    let result_dir = dir.join("results");
-    fs::create_dir_all(&command_dir).unwrap();
-    fs::create_dir_all(&result_dir).unwrap();
+    let prepared =
+        PreparedViewer::prepare_native(native_macro_staging_fixture(&dir), None, true, None)
+            .unwrap();
     let mut loaded = LoadedViewer::new(
         chip_display::ColorTheme::Vivid,
-        db,
-        true,
-        false,
-        Some(command_dir.clone()),
-        Some(result_dir),
-        Some(staging_path),
+        prepared,
+        EditOptions {
+            edit_enabled: true,
+            ..Default::default()
+        },
         analysis_loader::AnalysisPaths::default(),
         wgpu::TextureFormat::Bgra8Unorm,
-        crate::RenderMode::Gpu,
+        crate::RenderMode::EguiOnly,
     );
-    let original = loaded.macro_staging.as_ref().unwrap().staged[0].clone();
+    let session = loaded.native_canvas.as_ref().unwrap().session().clone();
     let moved = Rect32 {
-        lx: 15_000,
-        ly: 20_000,
-        hx: 50_000,
-        hy: 50_000,
+        lx: 1000,
+        ly: 1000,
+        hx: 2000,
+        hy: 3000,
     };
-    assert_eq!(
-        loaded
-            .macro_staging
-            .as_ref()
-            .map(|staging| staging.staged.len()),
-        Some(1)
-    );
-    loaded.apply_macro_moves(
+    loaded.apply_native_macro_moves(
         vec![PlannedMacroMove {
-            name: "u_sram01".to_string(),
+            name: "U_FIRST".into(),
             orient: MacroOrientation::R90,
             rect: moved,
             staged: false,
             placement_status: None,
         }],
-        Some("queued rotate clockwise".to_string()),
+        None,
     );
-    assert!(loaded
-        .macro_staging
-        .as_ref()
-        .is_some_and(|staging| staging.message.is_none()));
+    assert!(loaded.session_dirty, "{:?}", loaded.last_edit_result);
+    assert!(!loaded.layout_operation_pending());
+    let staging = loaded.macro_staging.as_ref().unwrap();
+    assert_eq!(staging.status_of("U_FIRST"), PlacementStatus::Placed);
+    assert_eq!(staging.orient_by_name["U_FIRST"], MacroOrientation::R90);
+    let instance = session.placement_instance("U_FIRST").unwrap().unwrap();
+    assert_eq!(instance.status, 1);
     assert_eq!(
-        loaded
-            .pending_edit
-            .as_ref()
-            .and_then(|pending| pending.staged_macro.as_ref())
-            .map(|pending| pending.name.as_str()),
-        Some("u_sram01")
+        crate::macro_staging::placement_rect(&instance.bounds),
+        moved
     );
-    let command_json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(command_dir.join("command-1.json")).unwrap())
-            .unwrap();
-    let command: GeometryEditCommand = serde_json::from_value(command_json.clone()).unwrap();
-    assert_eq!(command.shape_id, 0);
-    assert_eq!(command.requested_bbox, moved);
-    assert_eq!(command_json["placement_status"], "placed");
-
-    let result = GeometryEditResult {
-        command_id: 1,
-        shape_id: 0,
-        new_version: 0,
-        source_version: Some(0),
-        staging_revision: Some(1),
-        status: GeometryEditStatus::Accepted,
-        committed_bbox: moved,
-        message: None,
-        geometry_manifest_path: Some(dir.join("geometry.manifest").to_string_lossy().into_owned()),
-    };
-    let source_db = Arc::clone(&loaded.db);
-    let result_path = loaded
-        .pending_edit
-        .as_ref()
-        .unwrap()
-        .result_path
-        .as_ref()
-        .unwrap();
-    fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
-
-    loaded.poll_edit_result();
-
-    assert!(loaded.pending_reload.is_none());
-    assert!(loaded.pending_edit.is_none());
-    assert!(loaded.session_dirty);
-    assert!(Arc::ptr_eq(&source_db, &loaded.db));
-    let staging = loaded.macro_staging.as_ref().expect("macro staging");
-    let staged = &staging.staged[0];
-    assert_eq!(staged.rect, moved);
-    assert_eq!(staged.orient, MacroOrientation::R90);
-    assert_eq!(staging.status_of(&staged.name), PlacementStatus::Placed);
-    assert!(!staging.queue.is_busy());
-    assert!(staging.message.is_none());
-
-    use crate::macro_history::HistoryAction;
-    for (action, command_id, expected_rect, expected_orient, expected_status, dirty) in [
-        (
-            HistoryAction::Undo,
-            2,
-            original.rect,
-            original.orient,
-            "unplaced",
-            false,
-        ),
-        (
-            HistoryAction::Redo,
-            3,
-            moved,
-            MacroOrientation::R90,
-            "placed",
-            true,
-        ),
-    ] {
-        loaded.run_macro_history(action);
-        let path = command_dir.join(format!("command-{command_id}.json"));
-        let command: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(command["placement_status"], expected_status);
-        let command: GeometryEditCommand = serde_json::from_value(command).unwrap();
-        assert_eq!(
-            (command.shape_id, command.requested_bbox),
-            (0, expected_rect)
-        );
-        let result = GeometryEditResult {
-            command_id,
-            committed_bbox: expected_rect,
-            staging_revision: Some(command_id),
-            ..result.clone()
-        };
-        let result_path = loaded
-            .pending_edit
-            .as_ref()
-            .unwrap()
-            .result_path
-            .as_ref()
-            .unwrap();
-        fs::write(result_path, serde_json::to_vec(&result).unwrap()).unwrap();
-        loaded.poll_edit_result();
-        let staging = loaded.macro_staging.as_ref().unwrap();
-        let entry = &staging.staged[0];
-        assert_eq!((entry.rect, entry.orient), (expected_rect, expected_orient));
-        assert_eq!(staging.status_of(&entry.name).as_str(), expected_status);
-        assert_eq!(loaded.session_dirty, dirty);
-        assert!(loaded.pending_reload.is_none());
-        assert!(Arc::ptr_eq(&source_db, &loaded.db));
-    }
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -4718,12 +4748,10 @@ fn session_action_result_message_includes_status_and_diagnostic() {
     let result = SessionActionResult {
         action: SessionActionKind::Discard,
         accepted: false,
-        command_id: SessionCommandId::Macro(17),
-        diagnostics: Vec::new(),
-        summary: None,
-        workspace_revision: None,
+        command_id: 17,
         geometry_manifest_path: None,
         message: Some("source changed".to_string()),
+        workspace_sync: None,
     };
 
     assert_eq!(
@@ -4736,16 +4764,12 @@ fn session_action_result_message_includes_status_and_diagnostic() {
 fn macro_save_blocker_rejects_only_macros_still_outside_the_core() {
     assert!(macro_save_blocker(None).is_none());
     let mut state = crate::macro_staging::MacroStagingState {
-        placed_shape_ids: Default::default(),
-        placed_edits: Default::default(),
-        saved: Default::default(),
         staged: Vec::new(),
         selection: crate::macro_staging::MacroSelection::default(),
         orient_by_name: BTreeMap::new(),
         status_by_name: BTreeMap::new(),
         die_rect: None,
         core_rect: None,
-        queue: Default::default(),
         message: None,
         stdcell_blob: None,
     };
@@ -4815,7 +4839,7 @@ fn session_action_progress_deserializes_the_cross_process_save_protocol() {
     .unwrap();
 
     assert_eq!(progress.action, SessionActionKind::Save);
-    assert_eq!(progress.command_id, SessionCommandId::Macro(42));
+    assert_eq!(progress.command_id, 42);
     assert_eq!(
         progress.phase,
         SessionActionProgressPhase::VerifyingArtifacts
@@ -4833,7 +4857,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            &SessionCommandId::Macro(57),
+            57,
             &progress_path,
             Duration::from_secs(14),
         ),
@@ -4842,7 +4866,7 @@ fn missing_session_action_progress_times_out_instead_of_waiting_forever() {
     assert!(matches!(
         read_session_action_progress(
             SessionActionKind::Save,
-            &SessionCommandId::Macro(57),
+            57,
             &progress_path,
             Duration::from_secs(15),
         ),
@@ -4868,7 +4892,7 @@ fn matching_session_action_progress_is_polled_before_the_timeout() {
 
     let poll = read_session_action_progress(
         SessionActionKind::Save,
-        &SessionCommandId::Macro(57),
+        57,
         &progress_path,
         Duration::from_secs(30),
     );
@@ -4931,7 +4955,3 @@ fn macro_feedback_warning_recognizes_actionable_failures() {
 fn layer_visibility(layers: &[LayerUiState]) -> Vec<bool> {
     layers.iter().map(|layer| layer.visible).collect()
 }
-
-#[path = "cell_classes.rs"]
-mod cell_classes;
-pub(super) use cell_classes::snapshot as cell_snapshot;

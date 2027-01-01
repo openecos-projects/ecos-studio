@@ -1,12 +1,13 @@
 //! Route Filler clock branches independently of frame preparation.
-use super::{clock::ClockOverlay, data::Recording, loader::Request, ReplayApp};
+use super::{clock::ClockOverlay, data::Recording, ReplayApp};
 use chipgeom_reader::ClockTreeSnapshot;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
 
-type Reply = (usize, String, ClockOverlay);
+type Reply = (ClockSource, ClockOverlay);
+type ClockSource = (usize, String);
 
 pub(super) struct ClockLoad {
     cancel: Arc<AtomicBool>,
@@ -14,43 +15,36 @@ pub(super) struct ClockLoad {
 }
 
 impl ClockLoad {
-    pub(super) fn spawn(request: &Request, tree: ClockTreeSnapshot) -> Self {
-        let (workspace, manifest) = (request.workspace.clone(), request.manifest.clone());
-        let (step, attempt) = (request.step, request.attempt.clone());
-        Self::start(step, attempt, move |attempt, cancel| match Recording::open(
-            &workspace, &manifest,
-        )
-        .and_then(|record| {
-            anyhow::ensure!(
-                record.manifest.attempt_id == attempt,
-                "Replay attempt changed"
-            );
-            Ok(record)
-        }) {
-            Ok(record) => ClockOverlay::load_until_cancelled(&record, &tree, || {
-                cancel.load(Ordering::Relaxed)
-            }),
-            Err(error) => {
+    pub(super) fn spawn(step: usize, record: Recording, tree: ClockTreeSnapshot) -> Self {
+        let source = (step, record.manifest.attempt_id.clone());
+        Self::start(source, move |cancel| {
+            let result = record.check_current().and_then(|()| {
+                let overlay = ClockOverlay::load_until_cancelled(&record, &tree, || {
+                    cancel.load(Ordering::Relaxed)
+                });
+                record.check_current()?;
+                Ok(overlay)
+            });
+            result.unwrap_or_else(|error| {
                 let mut overlay = ClockOverlay::default();
                 overlay.error = error.to_string();
                 overlay
-            }
+            })
         })
     }
 
     fn start(
-        step: usize,
-        attempt: String,
-        load: impl FnOnce(&str, &AtomicBool) -> ClockOverlay + Send + 'static,
+        source: ClockSource,
+        load: impl FnOnce(&AtomicBool) -> ClockOverlay + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         std::thread::spawn(move || {
             if !worker_cancel.load(Ordering::Relaxed) {
-                let overlay = load(&attempt, &worker_cancel);
+                let overlay = load(&worker_cancel);
                 if !worker_cancel.load(Ordering::Relaxed) {
-                    let _ = sender.send((step, attempt, overlay));
+                    let _ = sender.send((source, overlay));
                 }
             }
         });
@@ -62,7 +56,7 @@ impl ClockLoad {
         step: usize,
         attempt: Option<&str>,
     ) -> Result<Option<ClockOverlay>, mpsc::TryRecvError> {
-        let (loaded_step, loaded_attempt, overlay) = self.receiver.try_recv()?;
+        let ((loaded_step, loaded_attempt), overlay) = self.receiver.try_recv()?;
         Ok((!self.cancel.load(Ordering::Relaxed)
             && loaded_step == step
             && attempt == Some(loaded_attempt.as_str()))
@@ -79,10 +73,8 @@ impl Drop for ClockLoad {
 impl ReplayApp {
     pub(super) fn poll_clock_overlay(&mut self, ctx: &egui::Context) {
         let Some(load) = &self.clock_load else { return };
-        let attempt = self
-            .recording
-            .as_ref()
-            .map(|record| record.manifest.attempt_id.as_str());
+        let record = self.recording.as_ref();
+        let attempt = record.map(|record| record.manifest.attempt_id.as_str());
         match load.poll(self.step, attempt) {
             Ok(overlay) => {
                 self.clock_load = None;
@@ -113,7 +105,7 @@ mod tests {
         let (started, ready) = mpsc::channel();
         let (resume, wait) = mpsc::channel();
         let (checked, result) = mpsc::channel();
-        let load = ClockLoad::start(2, "a".into(), move |_, cancel| {
+        let load = ClockLoad::start((2, "a".into()), move |cancel| {
             started.send(()).unwrap();
             wait.recv_timeout(Duration::from_secs(2)).unwrap();
             checked.send(cancel.load(Ordering::Relaxed)).unwrap();
@@ -126,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn ready_overlay_is_accepted_only_for_its_step_and_attempt() {
+    fn ready_overlay_is_accepted_only_for_its_published_source() {
         for (step, attempt, cancelled, accepted) in [
             (2, Some("a"), false, true),
             (3, Some("a"), false, false),
@@ -140,7 +132,7 @@ mod tests {
                 receiver,
             };
             sender
-                .send((2, "a".into(), ClockOverlay::default()))
+                .send(((2, "a".into()), ClockOverlay::default()))
                 .unwrap();
             assert_eq!(load.poll(step, attempt).unwrap().is_some(), accepted);
         }

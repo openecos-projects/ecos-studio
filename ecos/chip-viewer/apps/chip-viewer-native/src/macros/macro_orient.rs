@@ -71,24 +71,19 @@ impl MacroOrientation {
     }
 
     /// Maps a DEF placement orientation token (N/W/S/E/FN/FE/FS/FW).
-    pub(crate) fn def_alias(self) -> &'static str {
-        match self {
-            Self::R0 => "N",
-            Self::R90 => "W",
-            Self::R180 => "S",
-            Self::R270 => "E",
-            Self::My => "FN",
-            Self::My90 => "FE",
-            Self::Mx => "FS",
-            Self::Mx90 => "FW",
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn from_def_alias(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|orient| orient.def_alias().eq_ignore_ascii_case(value))
+        match value.to_ascii_uppercase().as_str() {
+            "N" => Some(MacroOrientation::R0),
+            "W" => Some(MacroOrientation::R90),
+            "S" => Some(MacroOrientation::R180),
+            "E" => Some(MacroOrientation::R270),
+            "FN" => Some(MacroOrientation::My),
+            "FE" => Some(MacroOrientation::My90),
+            "FS" => Some(MacroOrientation::Mx),
+            "FW" => Some(MacroOrientation::Mx90),
+            _ => None,
+        }
     }
 
     /// Linear part of the master-local transform as `[[xx, xy], [yx, yy]]`.
@@ -103,22 +98,6 @@ impl MacroOrientation {
             MacroOrientation::Mx90 => [[0, 1], [1, 0]],
             MacroOrientation::My90 => [[0, -1], [-1, 0]],
         }
-    }
-
-    /// Transforms a centered, normalized master-space point into placed space.
-    pub(crate) fn orient_point(self, point: [f64; 2]) -> [f64; 2] {
-        self.linear()
-            .map(|row| row[0] as f64 * point[0] + row[1] as f64 * point[1])
-    }
-
-    /// Converts a placed point back to master space using the transpose.
-    pub(crate) fn inverse_point(self, [x, y]: [f64; 2]) -> [f64; 2] {
-        let [[xx, xy], [yx, yy]] = self.linear();
-        [xx as f64 * x + yx as f64 * y, xy as f64 * x + yy as f64 * y]
-    }
-
-    pub(crate) fn pin_one_corner(self) -> [f64; 2] {
-        self.orient_point([-0.5, -0.5])
     }
 
     /// True when the placed bounding box swaps master width and height.
@@ -137,6 +116,7 @@ impl MacroOrientation {
 
     /// Result of rotating the placed instance by 90 degrees counter
     /// clockwise around its origin: `R90 · self`.
+    #[cfg(test)]
     pub(crate) fn rotated_90(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::R90,
@@ -152,6 +132,7 @@ impl MacroOrientation {
 
     /// Result of mirroring the placed instance about its vertical center
     /// axis (MY applied in placed space): `MY · self`.
+    #[cfg(test)]
     pub(crate) fn mirrored_y(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::My,
@@ -167,6 +148,7 @@ impl MacroOrientation {
 
     /// Result of mirroring the placed instance about its horizontal center
     /// axis (MX applied in placed space): `MX · self`.
+    #[cfg(test)]
     pub(crate) fn mirrored_x(self) -> Self {
         match self {
             MacroOrientation::R0 => MacroOrientation::Mx,
@@ -203,6 +185,7 @@ impl Default for MasterSymmetry {
 }
 
 impl MasterSymmetry {
+    #[cfg(test)]
     pub(crate) fn parse(value: &str) -> Self {
         let tokens: Vec<&str> = value
             .split(',')
@@ -240,6 +223,7 @@ impl MasterSymmetry {
 
     /// Whether a concrete DEF orientation belongs to the symmetry group
     /// declared by the master.
+    #[cfg(test)]
     pub(crate) fn allows_orientation(self, orient: MacroOrientation) -> bool {
         match orient {
             MacroOrientation::R0 => true,
@@ -424,25 +408,5 @@ mod tests {
             assert!(all.mirror_horizontal_allowed(orient));
             assert!(all.mirror_vertical_allowed(orient));
         }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn pin_one_corner_follows_all_def_orientations() {
-    for (alias, corner, long_leg) in [
-        ("N", [-0.5, -0.5], [1.0, 0.0]),
-        ("S", [0.5, 0.5], [-1.0, 0.0]),
-        ("E", [-0.5, 0.5], [0.0, -1.0]),
-        ("W", [0.5, -0.5], [0.0, 1.0]),
-        ("FN", [0.5, -0.5], [-1.0, 0.0]),
-        ("FS", [-0.5, 0.5], [1.0, 0.0]),
-        ("FE", [0.5, 0.5], [0.0, -1.0]),
-        ("FW", [-0.5, -0.5], [0.0, 1.0]),
-    ] {
-        let orient = MacroOrientation::from_def_alias(alias).unwrap();
-        assert_eq!(orient.pin_one_corner(), corner, "{alias}");
-        assert_eq!(orient.orient_point([1.0, 0.0]), long_leg, "{alias}");
-        assert_eq!(orient.inverse_point(corner), [-0.5, -0.5], "{alias}");
     }
 }

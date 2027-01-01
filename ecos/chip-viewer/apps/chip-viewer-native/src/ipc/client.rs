@@ -65,11 +65,11 @@ impl Client {
         )
     }
 
-    pub(crate) fn sender(&self) -> Arc<Outbound> {
-        Arc::clone(&self.outbound)
-    }
-
     pub(crate) fn try_command(&self) -> Result<Command, mpsc::TryRecvError> {
+        // The peer can disappear while already parsed commands remain queued.
+        if self.outbound.state.lock().unwrap().stopped {
+            return Err(mpsc::TryRecvError::Disconnected);
+        }
         self.commands.try_recv()
     }
 
@@ -155,16 +155,24 @@ impl Outbound {
             ViewerEvent::SelectionChanged(_) => state.selection = Some(event),
             ViewerEvent::StateChanged(_) => state.status = Some(event),
             ViewerEvent::Closing => state.closing = true,
-            ViewerEvent::EditCommand { .. }
-            | ViewerEvent::EditControl { .. }
-            | ViewerEvent::Hello { .. }
+            ViewerEvent::Hello { .. }
             | ViewerEvent::CommandAck { .. }
             | ViewerEvent::ResumeFlow { .. } => {
-                if state.control.len() == CONTROL_CAPACITY {
+                // A successful mutation must be observable before its acknowledgement.
+                let required = 1
+                    + usize::from(state.selection.is_some())
+                    + usize::from(state.status.is_some());
+                if state.control.len() + required > CONTROL_CAPACITY {
                     log::warn!("Studio IPC control queue is full; closing the connection");
                     state.abort();
                     self.ready.notify_one();
                     return false;
+                }
+                if let Some(event) = state.status.take() {
+                    state.control.push_back(event);
+                }
+                if let Some(event) = state.selection.take() {
+                    state.control.push_back(event);
                 }
                 state.control.push_back(event);
             }
@@ -300,8 +308,8 @@ fn start_reader(
                     }
                 }
             }
-            drop(incoming);
             outbound.abort();
+            drop(incoming);
             wake();
         })?;
     Ok(())
@@ -328,7 +336,10 @@ enum Line {
 fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Line> {
     line.clear();
     loop {
-        let buffer = reader.fill_buf()?;
+        let buffer = match reader.fill_buf() {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            buffer => buffer?,
+        };
         if buffer.is_empty() {
             return Ok(Line::End);
         }

@@ -37,11 +37,8 @@ impl ReplayApp {
             );
             return;
         };
-        let old_zoom = self.zoom;
         if response.hovered() && !self.is_step_transition_pending() {
-            self.zoom = (self.zoom
-                * ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta.y * 0.002).exp()))
-            .clamp(0.2, 256.0);
+            self.zoom = (self.zoom * ui.input(|i| i.zoom_delta())).clamp(0.2, 8.0);
         }
         let (focus, held_pan, zoom) = self
             .retained_display()
@@ -49,56 +46,25 @@ impl ReplayApp {
                 (frame.focus, Some(frame.pan_2d), frame.zoom)
             });
         let [lx, ly, hx, hy] = focus.unwrap_or(die.bbox);
-        let base_scale = ((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
-            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32);
-        let scale = (base_scale * zoom).max(1e-6);
-        if held_pan.is_none() && zoom != old_zoom {
-            Viewport2d::anchor_zoom(
-                &mut self.pan_2d,
-                response.hover_pos().unwrap_or(rect.center()) - rect.center(),
-                old_zoom,
-                zoom,
-                scale,
-            );
-        }
+        let scale = (((rect.width() - 60.0).max(1.0) / hx.saturating_sub(lx).max(1) as f32)
+            .min((rect.height() - 60.0).max(1.0) / hy.saturating_sub(ly).max(1) as f32)
+            * zoom)
+            .max(1e-6);
         if response.dragged() && held_pan.is_none() {
             Viewport2d::pan(&mut self.pan_2d, response.drag_delta(), scale);
         }
         let pan = held_pan.unwrap_or(self.pan_2d);
-        self.camera_sync.viewport = Some(super::camera_sync::Viewport {
-            bounds: [lx, ly, hx, hy],
-            size: rect.size(),
-            base_scale: scale / zoom,
-            pan,
-            zoom,
-        });
         let transform = Viewport2d::new(rect, [lx, ly, hx, hy], pan, scale);
         let project = |x, y| transform.project(x, y);
         let viewport = transform.bounds();
         if response.clicked() && held_pan.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let [x, y] = transform.pick(pos);
-                let hit = self
-                    .scene_index
-                    .visible([x, y, x, y])
-                    .filter(|(id, object)| {
-                        let b = self.motion.bounds(id, self.reveal.bounds(id, object));
-                        self.reveal.fraction(id) > 0.0
-                            && matches!(
-                                object.kind.as_str(),
-                                "instance" | "macro" | "wire" | "via" | "pin"
-                            )
-                            && x >= b[0]
-                            && x <= b[2]
-                            && y >= b[1]
-                            && y <= b[3]
-                    })
-                    .min_by_key(|(_, o)| {
-                        (o.bbox[2] as i128 - o.bbox[0] as i128)
-                            * (o.bbox[3] as i128 - o.bbox[1] as i128)
-                    });
+                let hit = self.scene_index.pick(transform.pick(pos), &|id, object| {
+                    (self.reveal.fraction(id) > 0.0)
+                        .then(|| self.motion.bounds(id, self.reveal.bounds(id, object)))
+                });
                 self.selected_objects.clear();
-                if let Some((id, _)) = hit {
+                if let Some(id) = hit {
                     self.selected_objects.insert(id.to_owned());
                 }
                 ui.ctx().request_repaint();
@@ -120,38 +86,20 @@ impl ReplayApp {
             },
         );
         if self.canvas_cache.key.as_ref() != Some(&key) {
-            let (cat, clocks) = self
-                .retained_display()
-                .map(|f| (&f.macro_io, &f.clock_instances))
-                .unwrap_or((&self.macro_io, &self.clock_instances));
-            let cat = cat.clone();
-            let clocks = clocks.clone();
-            self.canvas_cache.prepare_with_style(
+            self.canvas_cache.prepare(
                 key,
-                scene,
-                &self.scene_index,
-                &self.motion,
-                &self.reveal,
+                super::batch::SceneFrame {
+                    scene,
+                    index: &self.scene_index,
+                    motion: &self.motion,
+                    reveal: &self.reveal,
+                },
                 viewport,
                 focus.is_some(),
                 &project,
                 scale,
-                &cat,
-                clocks,
             );
             if self.gpu_format.is_some() {
-                let cache = &mut self.canvas_cache;
-                cache.static_truncated = false;
-                for slot in [
-                    &mut cache.base,
-                    &mut cache.macro_io,
-                    &mut cache.ghosts,
-                    &mut cache.deleted,
-                    &mut cache.highlights,
-                ] {
-                    cache.static_truncated |=
-                        super::gpu_mesh::fit_static(slot, self.gpu_max_buffer_size);
-                }
                 self.canvas_cache.animation = crate::replay::gpu_animation::Animation::build(
                     &self.canvas_cache.dynamic,
                     &self.motion,
@@ -205,26 +153,6 @@ impl ReplayApp {
                 self.route_overlay.context_opacity() * if spotlight { 0.32 } else { 1.0 }
             },
         );
-        let scanning = drc_scan.is_some_and(|scan| !scan.restoring);
-        if scanning {
-            painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
-        }
-        let reroute = self
-            .retained_display()
-            .map_or_else(|| self.reroute_spotlight(), |f| f.reroute_spotlight);
-        paint(
-            &painter,
-            self.canvas_cache.macro_io.clone(),
-            Slot::MacroIo,
-            self.gpu_format,
-            if scanning {
-                0.70
-            } else if spotlight || reroute {
-                0.80
-            } else {
-                1.
-            },
-        );
         let mut moving = egui::Mesh::default();
         let mut highlights = egui::Mesh::default();
         let progress = self
@@ -249,25 +177,25 @@ impl ReplayApp {
             crate::replay::batch::paint_object(
                 &mut moving,
                 &mut highlights,
-                &item.id,
-                &item.object,
-                item.cell_kind,
-                item.accent,
+                item,
                 &self.motion,
                 &self.reveal,
-                &project,
-                scale,
-                rect,
+                super::batch::Projection {
+                    project: &project,
+                    scale,
+                    viewport: rect,
+                },
             );
         }
         painter.add(egui::Shape::mesh(moving));
         if !complete {
-            self.route_overlay.paint(&painter, &project);
+            self.route_overlay.paint(&painter, viewport, &project);
         }
         if self.show_result_overlays() {
-            self.maps.paint(&painter, project);
+            self.maps.paint(&painter, viewport, project);
             if drc_scan.is_none() {
-                self.analysis.paint(&painter, hud, project);
+                self.analysis
+                    .paint(&painter, hud, transform.padded_bounds(2.0), project);
             }
         }
         paint(
@@ -311,10 +239,12 @@ impl ReplayApp {
             self.paint_verification_sweep(&painter, die.bbox, |x, y| Some(project(x, y)));
         }
         if !complete {
-            self.route_overlay
-                .paint_violations(&painter, self.route_progress(), |_, x, y| {
-                    Some(project(x, y))
-                });
+            self.route_overlay.paint_violations_2d(
+                &painter,
+                self.route_progress(),
+                transform.padded_bounds(super::route::HOTSPOT_PAINT_MARGIN),
+                |_, x, y| Some(project(x, y)),
+            );
         }
         for (start, end, speed) in self.motion.trails(scene) {
             super::motion::paint_trail(
@@ -327,34 +257,13 @@ impl ReplayApp {
         self.paint_clock_evolution(&painter, |x, y, _| Some(project(x, y)));
         if let Some(scan) = drc_scan {
             if !scan.restoring {
+                painter.rect_filled(rect, 0.0, Color32::from_black_alpha(180));
                 self.analysis
                     .drc
                     .paint_2d(&painter, transform, &self.scene_index, scan);
             }
-            self.analysis.paint(&painter, hud, project);
-        }
-        if let Some(text) = self.displayed_sampling().hud_text() {
-            let offset = if self.canvas_cache.static_truncated {
-                26.
-            } else {
-                8.
-            };
-            painter.text(
-                rect.left_bottom() + egui::vec2(8., -offset),
-                egui::Align2::LEFT_BOTTOM,
-                text,
-                egui::FontId::proportional(13.),
-                Color32::YELLOW,
-            );
-        }
-        if self.canvas_cache.static_truncated {
-            painter.text(
-                rect.left_bottom() + egui::vec2(8., -8.),
-                egui::Align2::LEFT_BOTTOM,
-                "Geometry sampled to fit GPU buffer limit",
-                egui::FontId::proportional(13.),
-                Color32::YELLOW,
-            );
+            self.analysis
+                .paint(&painter, hud, transform.padded_bounds(2.0), project);
         }
         for id in &self.selected_objects {
             if let Some(obj) = scene.objects.get(id) {
@@ -396,7 +305,9 @@ mod benchmarks {
             .manifest
             .frames
             .windows(2)
-            .position(|frames| crate::replay::motion::compatible_frames(&frames[0], &frames[1]))
+            .position(|frames| {
+                chip_view_backend::replay_frames::compatible_motion_frames(&frames[0], &frames[1])
+            })
             .unwrap()
             + 1;
         record.seek_frame(target - 1).unwrap();

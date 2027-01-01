@@ -4,48 +4,25 @@ use crate::replay::index::SceneIndex;
 use crate::replay::motion::Motion;
 use crate::replay::plan::Kind;
 use crate::replay::reveal::Reveal;
+use chip_view_backend::replay_frames::{
+    check_replay_flow, new_replay_request_queue, take_replay_request, validate_prepared,
+    ReplayPreparedIdentity, ReplayRequestQueueHandle,
+};
+pub use chip_view_backend::replay_frames::{PrefetchKey, ReplayLoadRequest as Request};
 use chipgeom_format::replay::Scene;
 use std::path::PathBuf;
-use std::sync::{
-    atomic::{AtomicU64, Ordering},
-    mpsc, Arc,
-};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CatalogSource {
-    pub geometry: PathBuf,
-    pub recording: PathBuf,
-}
-
-type CatalogCache = std::collections::HashMap<PathBuf, Arc<super::macro_io::MacroIoCatalog>>;
-
-pub struct Request {
-    pub catalog_source: Option<CatalogSource>,
-    pub step: usize,
-    pub workspace: PathBuf,
-    pub manifest: PathBuf,
-    pub attempt: String,
-    pub frame: usize,
-    pub kind: Kind,
-    pub animate: bool,
-    pub results: bool,
-    pub reuse_frame: bool,
-    pub three_d_budget: Option<usize>,
-}
+use std::sync::{mpsc, Arc};
 
 pub struct ResultAssets {
     pub clock_load: Option<super::clock_loader::ClockLoad>,
     pub clock_overlay: crate::replay::clock::ClockOverlay,
+    pub(super) clock_focus: Option<super::focus::ClockFocus>,
     pub maps: crate::replay::maps::ReplayMaps,
     pub analysis: crate::replay::analysis::ReplayAnalysis,
     pub tree: Result<Option<crate::clock_tree::ClockTreePanel>, String>,
 }
 
 pub struct FrameAssets {
-    pub sampling: super::large_frame::SamplingSummary,
-    pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
-    pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
-
     pub scene: Scene,
     pub three_d: Option<Result<crate::replay::scene3d::Scene3d, String>>,
     pub route_overlay: crate::replay::route::RouteOverlay,
@@ -56,10 +33,35 @@ pub struct FrameAssets {
 }
 
 pub struct Prepared {
+    step: usize,
+    attempt: String,
+    pub(super) publication: chip_view_backend::replay_frames::ReplayPublication,
+    pub sequence: usize,
     pub frame: Option<FrameAssets>,
     pub results: Option<ResultAssets>,
+    pub recording: Option<Recording>,
     #[cfg(test)]
     pub timings_ms: [f64; 3],
+}
+
+impl Prepared {
+    pub fn validate(&self, expected: &ReplayPreparedIdentity, attempt: &str) -> anyhow::Result<()> {
+        let frame = self.frame.as_ref();
+        validate_prepared(
+            expected,
+            &ReplayPreparedIdentity {
+                step: self.step,
+                sequence: self.sequence,
+                has_frame: frame.is_some(),
+                has_results: self.results.is_some(),
+                has_3d: frame.is_some_and(|frame| frame.three_d.is_some()),
+            },
+            attempt,
+            &self.attempt,
+            frame.and_then(|frame| frame.scene.revision),
+        )?;
+        Ok(())
+    }
 }
 
 pub struct Loaded {
@@ -69,51 +71,28 @@ pub struct Loaded {
     pub cache_hit: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrefetchKey {
-    catalog_source: Option<CatalogSource>,
-    manifest: PathBuf,
-    attempt: String,
-    frame: usize,
-    kind: Kind,
-    animate: bool,
-    results: bool,
-    three_d_budget: Option<usize>,
+pub struct Loader {
+    requests: ReplayRequestQueueHandle,
+    receiver: mpsc::Receiver<Loaded>,
 }
 
-impl Request {
-    pub fn prefetch_key(&self) -> PrefetchKey {
-        PrefetchKey {
-            catalog_source: self.catalog_source.clone(),
-            manifest: self.manifest.clone(),
-            attempt: self.attempt.clone(),
-            frame: self.frame,
-            kind: self.kind,
-            animate: self.animate,
-            results: self.results,
-            three_d_budget: self.three_d_budget,
-        }
+struct CloseRequestQueue(ReplayRequestQueueHandle);
+
+impl Drop for CloseRequestQueue {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }
 
-enum Work {
-    Load(u64, Request),
-    Prefetch(u64, Request),
-    Invalidate,
-}
-
-pub struct Loader {
-    sender: mpsc::Sender<Work>,
-    receiver: mpsc::Receiver<Loaded>,
-    generation: Arc<AtomicU64>,
-}
+#[cfg(test)]
+type PrefetchProbe = Box<dyn Fn(&dyn Fn() -> bool) + Send>;
 
 #[cfg(test)]
 #[derive(Default)]
 struct WorkerProbe {
-    before_prefetch: Option<Box<dyn Fn(&dyn Fn() -> bool) + Send>>,
+    before_prefetch: Option<PrefetchProbe>,
     prefetched: Option<mpsc::Sender<PrefetchKey>>,
-    duplicate_prefetch: Option<Box<dyn Fn(&dyn Fn() -> bool) + Send>>,
+    duplicate_prefetch: Option<PrefetchProbe>,
 }
 
 impl Default for Loader {
@@ -127,58 +106,45 @@ impl Default for Loader {
 
 impl Loader {
     fn spawn(#[cfg(test)] probe: WorkerProbe) -> Self {
-        let (sender, requests) = mpsc::channel();
+        let requests = new_replay_request_queue();
         let (replies, receiver) = mpsc::channel();
-        let generation = Arc::new(AtomicU64::new(0));
-        let current = generation.clone();
+        let worker_requests = CloseRequestQueue(requests.clone());
         std::thread::spawn(move || {
             run_worker(
-                requests,
+                &worker_requests,
                 replies,
-                &current,
                 #[cfg(test)]
                 probe,
             )
         });
-        Self {
-            sender,
-            receiver,
-            generation,
-        }
+        Self { requests, receiver }
     }
 }
 
 fn run_worker(
-    requests: mpsc::Receiver<Work>,
+    requests: &CloseRequestQueue,
     replies: mpsc::Sender<Loaded>,
-    current: &AtomicU64,
     #[cfg(test)] probe: WorkerProbe,
 ) {
-    let mut catalogs = CatalogCache::new();
     let mut recordings = Vec::<(PathBuf, Recording)>::with_capacity(2);
     let mut prefetched: Option<(PrefetchKey, Prepared)> = None;
-    while let Ok(first) = requests.recv() {
-        let mut load = None;
-        let mut prefetch = None;
-        for work in std::iter::once(first).chain(requests.try_iter()) {
-            match work {
-                Work::Load(token, request) => load = Some((token, request)),
-                Work::Prefetch(token, request) => prefetch = Some((token, request)),
-                Work::Invalidate => {
-                    prefetched = None;
-                    prefetch = None;
-                }
-            }
+    let mut cache_epoch = 0;
+    loop {
+        let work = requests.0.wait_for_work(cache_epoch);
+        if work.is_null() {
+            break;
         }
-        let generation = current.load(Ordering::Acquire);
-        let load = load.filter(|(token, _)| *token == generation);
-        let speculative = load.is_none();
-        let Some((token, request)) =
-            load.or_else(|| prefetch.filter(|(token, _)| *token == generation))
-        else {
+        let token = work.token();
+        let speculative = work.is_speculative();
+        let next_epoch = work.prefetch_epoch();
+        if cache_epoch != next_epoch {
+            prefetched = None;
+            cache_epoch = next_epoch;
+        }
+        let Some(request) = take_replay_request(work) else {
             continue;
         };
-        let alive = || current.load(Ordering::Acquire) == token;
+        let alive = || requests.0.is_current(token);
         if !alive() {
             continue;
         }
@@ -200,15 +166,44 @@ fn run_worker(
         let result = (|| -> anyhow::Result<Prepared> {
             anyhow::ensure!(alive(), "Seek superseded");
             let record = cached_recording(&mut recordings, &request)?;
-            record.check_current()?;
-            if !speculative && prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
-                cache_hit = true;
-                return Ok(prefetched.take().unwrap().1);
-            }
-            if speculative {
+            if let Err(error) = record.check_current() {
                 prefetched = None;
+                return Err(error);
             }
-            prepare(record, &request, &alive, &mut catalogs)
+            record.require_publication(request.publication)?;
+            if let Some(step) = &request.open_stage {
+                let flow = request.workspace.join("home/flow.json");
+                let expected = if record.manifest.diagnostic_only {
+                    "Incomplete"
+                } else {
+                    "Success"
+                };
+                check_replay_flow(flow.as_os_str().as_encoded_bytes(), step, expected)?;
+            }
+            let mut prepared =
+                if !speculative && prefetched.as_ref().is_some_and(|(saved, _)| *saved == key) {
+                    cache_hit = true;
+                    let mut prepared = prefetched.take().unwrap().1;
+                    if request.reuse_frame {
+                        prepared.frame = None;
+                    }
+                    prepared
+                } else {
+                    if speculative {
+                        prefetched = None;
+                    }
+                    prepare(record, &request, &alive)?
+                };
+            anyhow::ensure!(
+                prepared.publication == record.publication,
+                "Replay invalidated by a rerun. Reopen after completion."
+            );
+            prepared.validate(&request.expected_assets(), &request.attempt)?;
+            record.check_current()?;
+            if request.open_stage.is_some() {
+                prepared.recording = Some(record.for_display());
+            }
+            Ok(prepared)
         })();
         if !alive() {
             continue;
@@ -241,16 +236,22 @@ fn cached_recording<'a>(
     recordings: &'a mut Vec<(PathBuf, Recording)>,
     request: &Request,
 ) -> anyhow::Result<&'a mut Recording> {
-    let item = if let Some(index) = recordings.iter().position(|(path, record)| {
+    let existing = recordings.iter().position(|(path, record)| {
         path == &request.manifest && record.manifest.attempt_id == request.attempt
-    }) {
+    });
+    let matching = existing.filter(|&index| {
+        request
+            .publication
+            .is_none_or(|publication| publication == recordings[index].1.publication)
+    });
+    let item = if let Some(index) = matching {
         recordings.remove(index)
     } else {
         let record = Recording::open(&request.workspace, &request.manifest)?;
-        anyhow::ensure!(
-            record.manifest.attempt_id == request.attempt,
-            "Replay attempt changed"
-        );
+        record.require_source(&request.attempt)?;
+        if let Some(index) = existing {
+            recordings.remove(index);
+        }
         if recordings.len() == 2 {
             recordings.remove(0);
         }
@@ -264,15 +265,9 @@ fn prepare(
     record: &mut Recording,
     request: &Request,
     alive: &impl Fn() -> bool,
-    catalogs: &mut CatalogCache,
 ) -> anyhow::Result<Prepared> {
     #[cfg(test)]
     let started = std::time::Instant::now();
-    // Hydrate the shared object table and special-cell catalog from one verified open.
-    if !request.reuse_frame && record.manifest.geometry_detail.as_deref() == Some("shared_geometry")
-    {
-        load_catalog(record, request, catalogs, alive)?;
-    }
     let mut motion = Motion::default();
     let mut reveal = Reveal::default();
     if request.animate && request.kind != Kind::Hold {
@@ -288,18 +283,27 @@ fn prepare(
         anyhow::ensure!(alive(), "Seek superseded");
         let before = record.scene.clone();
         record.seek_frame_if(request.frame, alive)?;
-        match request.kind {
-            Kind::Motion => {
-                motion.begin(&before, &record.scene, &record.manifest.frames);
-                if !motion.active() {
-                    reveal.begin(&before, &record.scene, &record.manifest.frames);
-                }
-            }
-            Kind::Reveal => reveal.begin(&before, &record.scene, &record.manifest.frames),
-            Kind::Filler { .. } => {
-                reveal.begin_filler(&before, &record.scene, &record.manifest.frames)
-            }
-            Kind::Hold => {}
+        if request.kind == Kind::Motion {
+            let plan = chip_view_backend::replay_frames::plan_replay_motion(
+                &before,
+                &record.scene,
+                &record.manifest.frames,
+                alive,
+            )
+            .ok_or_else(|| anyhow::anyhow!("Seek superseded"))?;
+            motion.install(plan);
+        }
+        if !motion.active() {
+            anyhow::ensure!(
+                reveal.prepare(
+                    &before,
+                    &record.scene,
+                    &record.manifest.frames,
+                    matches!(request.kind, Kind::Filler { .. }),
+                    alive,
+                ),
+                "Seek superseded"
+            );
         }
     } else {
         record.seek_frame_if(request.frame, alive)?;
@@ -319,7 +323,6 @@ fn prepare(
             motion,
             reveal,
             &mut metadata3d,
-            catalogs,
         )?)
     };
     #[cfg(test)]
@@ -342,13 +345,19 @@ fn prepare(
             anyhow::ensure!(alive(), "Seek superseded");
             let mut clock_overlay = crate::replay::clock::ClockOverlay::default();
             let mut clock_load = None;
+            let mut clock_focus = None;
             let tree = record
                 .clock_tree()
                 .and_then(|tree| {
                     tree.map(|tree| {
                         let panel = crate::clock_tree::ClockTreePanel::from_snapshot(&tree)?;
+                        clock_focus = super::focus::ClockFocus::build(&record.scene, &tree);
                         if tree.stage() == Some(chipgeom_format::ClockTreeStage::Filler) {
-                            clock_load = Some(super::clock_loader::ClockLoad::spawn(request, tree));
+                            clock_load = Some(super::clock_loader::ClockLoad::spawn(
+                                request.step,
+                                record.for_display(),
+                                tree,
+                            ));
                         } else {
                             clock_overlay = crate::replay::clock::ClockOverlay::load(record, &tree);
                         }
@@ -360,6 +369,7 @@ fn prepare(
             Ok(ResultAssets {
                 clock_load,
                 clock_overlay,
+                clock_focus,
                 maps,
                 analysis,
                 tree,
@@ -372,8 +382,16 @@ fn prepare(
     #[cfg(test)]
     let assets = std::time::Instant::now();
     Ok(Prepared {
+        step: request.step,
+        attempt: record.manifest.attempt_id.clone(),
+        publication: record.publication,
+        sequence: record
+            .scene
+            .revision
+            .ok_or_else(|| anyhow::anyhow!("Replay prepared no frame revision"))?,
         frame,
         results,
+        recording: None,
         #[cfg(test)]
         timings_ms: [
             (reconstructed - started).as_secs_f64() * 1000.0,
@@ -383,38 +401,6 @@ fn prepare(
     })
 }
 
-fn load_catalog(
-    record: &Recording,
-    request: &Request,
-    catalogs: &mut CatalogCache,
-    alive: &impl Fn() -> bool,
-) -> anyhow::Result<Arc<super::macro_io::MacroIoCatalog>> {
-    let Some(source) = &request.catalog_source else {
-        return Ok(record.macro_io_catalog(alive)?.unwrap_or_default());
-    };
-    if let Some(catalog) = catalogs.get(&source.geometry) {
-        return Ok(Arc::clone(catalog));
-    }
-    let sibling;
-    let donor = if source.recording == request.manifest {
-        record
-    } else {
-        sibling = Recording::open(&request.workspace, &source.recording)?;
-        &sibling
-    };
-    anyhow::ensure!(
-        donor.final_geometry_path()?.as_ref() == Some(&source.geometry),
-        "Replay geometry source changed"
-    );
-    let catalog = donor.load_macro_io_catalog(
-        &source.geometry,
-        alive,
-        source.recording == request.manifest,
-    )?;
-    catalogs.insert(source.geometry.clone(), Arc::clone(&catalog));
-    Ok(catalog)
-}
-
 fn prepare_frame(
     record: &Recording,
     request: &Request,
@@ -422,39 +408,18 @@ fn prepare_frame(
     motion: Motion,
     reveal: Reveal,
     metadata3d: &mut Option<Arc<super::scene3d::Metadata>>,
-    catalogs: &mut CatalogCache,
 ) -> anyhow::Result<FrameAssets> {
-    let logic = super::logic::load(record)?;
-    // Empty logical snapshots have no instances to render. Opening a sibling
-    // physical database here would decode a later step's checkpoint for nothing.
-    let macro_io = if logic.is_some()
-        && record.scene.objects.is_empty()
-        && record.scene.deleted.is_empty()
-        && !motion.active()
-        && !reveal.active()
-        && request
-            .catalog_source
-            .as_ref()
-            .is_some_and(|source| source.recording != request.manifest)
-    {
-        Arc::default()
-    } else {
-        load_catalog(record, request, catalogs, alive)?
-    };
-    let clock_instances = record.clock_driver_instances();
     let three_d = request.three_d_budget.map(|budget| {
         (|| -> anyhow::Result<_> {
             if metadata3d.is_none() {
                 *metadata3d = Some(Arc::new(super::scene3d::Metadata::open(record, alive)?));
             }
-            super::scene3d::Scene3d::build_with_details(
+            super::scene3d::Scene3d::build(
                 &record.scene,
                 &motion,
                 &reveal,
                 metadata3d.as_ref().unwrap().clone(),
                 budget,
-                &macro_io,
-                clock_instances.clone(),
                 alive,
             )
         })()
@@ -463,13 +428,10 @@ fn prepare_frame(
     anyhow::ensure!(alive(), "Seek superseded");
     let scene = record.scene.clone();
     Ok(FrameAssets {
-        sampling: record.sampling_summary(),
-        macro_io,
-        clock_instances,
         three_d,
         route_overlay: super::route::RouteOverlay::from_scene(&scene),
         index: SceneIndex::build(&scene, &motion),
-        logic,
+        logic: super::logic::load(record)?,
         scene,
         motion,
         reveal,
@@ -478,30 +440,29 @@ fn prepare_frame(
 
 impl Loader {
     pub fn submit(&self, request: Request) -> anyhow::Result<u64> {
-        let token = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        self.sender
-            .send(Work::Load(token, request))
-            .map_err(|_| anyhow::anyhow!("Replay loader stopped"))?;
-        Ok(token)
+        Ok(self.requests.submit(Box::new(request))?)
     }
     pub fn prefetch(&self, request: Request) {
         debug_assert!(!request.reuse_frame);
-        let token = self.generation.load(Ordering::Acquire);
-        let _ = self.sender.send(Work::Prefetch(token, request));
+        self.requests.prefetch(Box::new(request));
     }
 
     pub fn poll(&self) -> Result<Loaded, mpsc::TryRecvError> {
-        self.receiver.try_recv()
+        loop {
+            let reply = self.receiver.try_recv()?;
+            if self.requests.is_current(reply.generation) {
+                return Ok(reply);
+            }
+        }
     }
     pub fn cancel(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-        let _ = self.sender.send(Work::Invalidate);
+        self.requests.invalidate();
     }
 }
 
 impl Drop for Loader {
     fn drop(&mut self) {
-        self.cancel();
+        self.requests.close();
     }
 }
 
@@ -509,13 +470,27 @@ impl Drop for Loader {
 mod tests {
     use super::*;
     use crate::replay::data::tests::Fixture;
+    fn fixture_publication(
+        fixture: &Fixture,
+    ) -> chip_view_backend::replay_frames::ReplayPublication {
+        chip_view_backend::replay_frames::replay_publication(
+            fixture
+                .0
+                .join("attempts/a/manifest.json")
+                .as_os_str()
+                .as_encoded_bytes(),
+        )
+        .unwrap()
+    }
+
     fn request(fixture: &Fixture) -> Request {
         Request {
             step: 0,
-            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
+            publication: Some(fixture_publication(fixture)),
+            open_stage: None,
             frame: 0,
             kind: Kind::Hold,
             animate: true,
@@ -523,80 +498,6 @@ mod tests {
             reuse_frame: false,
             three_d_budget: Some(250_000),
         }
-    }
-
-    #[test]
-    fn direct_seek_inherits_nearest_snapshot_and_reuses_its_catalog() {
-        use super::super::{
-            data::{Catalog, Step},
-            plan::StepPlan,
-            playback::catalog_source,
-        };
-        let (shared, attempt, donor) =
-            crate::replay::analysis::shared_scene_tests::shared_recording(Default::default());
-        let source_path = attempt.join("manifest.json");
-        let target = Fixture::new();
-        let target_dir = shared.0.join("preplace");
-        std::fs::create_dir(&target_dir).unwrap();
-        for item in ["attempts", "manifest.json"] {
-            std::fs::rename(target.0.join(item), target_dir.join(item)).unwrap();
-        }
-        let target_path = target_dir.join("attempts/a/manifest.json");
-        let paths = [&source_path, &target_path, &source_path];
-        let catalog = Catalog {
-            schema: String::new(),
-            workspace: shared.0.clone(),
-            steps: paths
-                .into_iter()
-                .map(|path| Step {
-                    manifest: Some(path.clone()),
-                    name: String::new(),
-                    reason: String::new(),
-                    seconds: 1.,
-                    metrics: vec![],
-                    nodes: vec![],
-                })
-                .collect(),
-        };
-        let mut plans: Vec<_> = (0..3)
-            .map(|_| StepPlan::unavailable(String::new()))
-            .collect();
-        plans[0].geometry_manifest = donor.final_geometry_path().unwrap();
-        plans[2].geometry_manifest = Some(shared.0.join("later/geometry.manifest"));
-        let source = catalog_source(&catalog, &plans, 1).unwrap();
-        assert_eq!(Some(&source.geometry), plans[0].geometry_manifest.as_ref());
-        plans[0].geometry_manifest = None;
-        assert_eq!(
-            catalog_source(&catalog, &plans, 1).unwrap().geometry,
-            plans[2].geometry_manifest.clone().unwrap()
-        );
-        let loader = Loader::default();
-        let seek = |frame| {
-            loader
-                .submit(Request {
-                    step: 1,
-                    frame,
-                    workspace: shared.0.clone(),
-                    manifest: target_path.clone(),
-                    catalog_source: Some(source.clone()),
-                    results: false,
-                    three_d_budget: None,
-                    ..request(&target)
-                })
-                .unwrap();
-            loader
-                .receiver
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap()
-                .result
-                .unwrap()
-                .frame
-                .unwrap()
-        };
-        let first = seek(0);
-        assert!(first.macro_io.instances.contains_key("U1"));
-        assert!(first.clock_instances.is_empty());
-        assert!(Arc::ptr_eq(&first.macro_io, &seek(1).macro_io));
     }
 
     #[test]
@@ -662,6 +563,38 @@ mod tests {
     }
 
     #[test]
+    fn same_attempt_republication_rejects_the_original_plan_and_prefetch() {
+        let fixture = Fixture::new();
+        let plan_request = request(&fixture);
+        let old_key = plan_request.prefetch_key();
+        let (published, cached) = mpsc::channel();
+        let loader = Loader::spawn(WorkerProbe {
+            prefetched: Some(published),
+            ..Default::default()
+        });
+        let timeout = std::time::Duration::from_secs(5);
+        loader.prefetch(request(&fixture));
+        assert_eq!(cached.recv_timeout(timeout).unwrap(), old_key);
+
+        let path = fixture.0.join("attempts/a/manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        manifest["duration_ns"] = serde_json::json!(4_000_000_000u64);
+        fixture.write("attempts/a/manifest.new", manifest);
+        std::fs::rename(fixture.0.join("attempts/a/manifest.new"), path).unwrap();
+
+        loader.submit(plan_request).unwrap();
+        let stale = loader.receiver.recv_timeout(timeout).unwrap();
+        assert!(!stale.cache_hit);
+        assert!(stale.result.err().unwrap().contains("invalidated"));
+
+        loader.submit(request(&fixture)).unwrap();
+        let fresh = loader.receiver.recv_timeout(timeout).unwrap();
+        assert!(!fresh.cache_hit);
+        assert!(fresh.result.is_ok());
+    }
+
+    #[test]
     fn foreground_load_can_take_the_warm_entry_after_duplicate_prefetch() {
         let fixture = Fixture::new();
         let timeout = std::time::Duration::from_secs(5);
@@ -686,6 +619,52 @@ mod tests {
         let loaded = loader.receiver.recv_timeout(timeout).unwrap();
         assert_eq!(loaded.generation, generation);
         assert!(loaded.cache_hit && loaded.result.is_ok());
+    }
+
+    #[test]
+    fn results_only_request_reuses_warm_results_without_replacing_the_frame() {
+        let fixture = Fixture::new();
+        let timeout = std::time::Duration::from_secs(5);
+        let (published, warm) = mpsc::channel();
+        let loader = Loader::spawn(WorkerProbe {
+            prefetched: Some(published),
+            ..Default::default()
+        });
+        loader.prefetch(request(&fixture));
+        warm.recv_timeout(timeout).unwrap();
+        loader
+            .submit(Request {
+                reuse_frame: true,
+                ..request(&fixture)
+            })
+            .unwrap();
+        let loaded = loader.receiver.recv_timeout(timeout).unwrap();
+        assert!(loaded.cache_hit);
+        let prepared = loaded.result.unwrap();
+        assert!(prepared.frame.is_none());
+        assert!(prepared.results.is_some());
+    }
+
+    #[test]
+    fn prepared_identity_rejects_wrong_attempt_sequence_and_assets() {
+        let fixture = Fixture::new();
+        let request = request(&fixture);
+        let mut record = Recording::open(&request.workspace, &request.manifest).unwrap();
+        let mut prepared = prepare(&mut record, &request, &|| true).unwrap();
+        let mut expected = request.expected_assets();
+        assert!(prepared.validate(&expected, "a").is_ok());
+        assert!(prepared.validate(&expected, "b").is_err());
+        expected.sequence += 1;
+        assert!(prepared.validate(&expected, "a").is_err());
+        expected.sequence = prepared.sequence;
+        expected.has_results = false;
+        assert!(prepared.validate(&expected, "a").is_err());
+        expected.has_results = true;
+        let frame = prepared.frame.as_mut().unwrap();
+        frame.three_d = Some(Err("3D can fail independently".into()));
+        assert!(prepared.validate(&expected, "a").is_ok());
+        prepared.frame.as_mut().unwrap().scene.revision = Some(2);
+        assert!(prepared.validate(&expected, "a").is_err());
     }
 
     #[test]
@@ -743,10 +722,11 @@ mod tests {
         let loader = Loader::default();
         let request = |frame| Request {
             step: 0,
-            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
+            publication: Some(fixture_publication(&fixture)),
+            open_stage: None,
             frame,
             kind: Kind::Motion,
             animate: true,
@@ -782,10 +762,11 @@ mod tests {
         let loader = Loader::default();
         let request = |frame| Request {
             step: 0,
-            catalog_source: None,
             workspace: fixture.0.clone(),
             manifest: fixture.0.join("attempts/a/manifest.json"),
             attempt: "a".into(),
+            publication: Some(fixture_publication(&fixture)),
+            open_stage: None,
             frame,
             kind: Kind::Hold,
             animate: false,
@@ -810,40 +791,20 @@ mod tests {
     }
 
     #[test]
-    fn logical_only_frame_defers_the_donor_until_objects_are_present() {
-        use serde_json::json;
+    fn queued_stale_reply_is_not_published_after_cancellation() {
         let fixture = Fixture::new();
-        fixture.write(
-            "attempts/a/frames/0.json",
-            json!({
-                "sequence":0, "base_revision":-1, "checkpoint":true, "upsert":{}, "remove":[]
-            }),
-        );
-        fixture.write(
-            "attempts/a/logic.json",
-            json!({
-                "cell_count":1, "net_count":2, "cell_types":{}, "connections":[]
-            }),
-        );
-        let mut recording = fixture.open();
-        recording.manifest.frames[0].logical = Some("logic.json".into());
-        let mut request = Request {
-            catalog_source: Some(CatalogSource {
-                geometry: fixture.0.join("missing/geometry.manifest"),
-                recording: fixture.0.join("missing/manifest.json"),
-            }),
-            results: false,
-            three_d_budget: None,
-            ..request(&fixture)
-        };
-        let mut catalogs = CatalogCache::new();
-        let frame = prepare(&mut recording, &request, &|| true, &mut catalogs)
-            .unwrap()
-            .frame
+        let (sender, queued) = mpsc::channel();
+        let mut loader = Loader::default();
+        let generation = loader.submit(request(&fixture)).unwrap();
+        let prepared = loader
+            .receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        assert!(frame.logic.is_some() && frame.scene.objects.is_empty());
-        assert!(catalogs.is_empty());
-        request.frame = 1;
-        assert!(prepare(&mut recording, &request, &|| true, &mut catalogs).is_err());
+        assert!(prepared.result.is_ok());
+        sender.send(prepared).unwrap();
+        loader.receiver = queued;
+        loader.cancel();
+        assert!(!loader.requests.is_current(generation));
+        assert!(matches!(loader.poll(), Err(mpsc::TryRecvError::Empty)));
     }
 }

@@ -17,15 +17,9 @@ fn step_kind(name: &str) -> String {
 mod analysis;
 pub(crate) mod analysis_data;
 mod batch;
-mod cache;
 mod camera_plan;
-mod camera_sync;
 mod canvas;
-mod export;
-mod export_encoder;
-pub(crate) use crate::cell_style;
 mod cinema;
-mod macro_io;
 mod report_stage;
 use cinema::PlaybackMode;
 mod caption;
@@ -40,14 +34,12 @@ mod drc_review;
 mod events;
 mod flow_stepper;
 mod focus;
-mod frame_decode;
 mod geometry_analysis;
 mod gpu_animation;
 mod gpu_mesh;
 mod index;
 pub(crate) mod integrity;
 mod ir;
-mod large_frame;
 mod layer_focus;
 mod layout;
 mod loader;
@@ -63,7 +55,7 @@ mod overlays3d;
 mod plan;
 mod playback;
 mod prefetch;
-mod rcx;
+pub(crate) mod rcx;
 mod retained;
 mod reveal;
 mod route;
@@ -82,19 +74,18 @@ mod view3d;
 mod viewport2d;
 mod viewport3d_controls;
 mod widgets;
-use crate::replay::data::{read, Catalog, Recording};
+use crate::replay::data::{Catalog, Recording};
 use crate::replay::maps::ReplayMaps;
 use crate::replay::motion::Motion;
 use crate::replay::plan::StepPlan;
 use crate::replay::reveal::Reveal;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use std::path::Path;
 use std::time::Instant;
 
 mod completion_results;
 
 pub struct ReplayApp {
-    pub sampling: large_frame::SamplingSummary,
     catalog: Catalog,
     dashboard: Option<crate::replay::dashboard::Dashboard>,
     dashboard_loading: Option<std::sync::mpsc::Receiver<crate::replay::dashboard::Dashboard>>,
@@ -107,11 +98,6 @@ pub struct ReplayApp {
     log_expanded: bool,
     chapters: Vec<flow_stepper::Chapter>,
     view_mode: layout::ViewMode,
-    split_ratio: f32,
-    sync_2d_3d_camera: bool,
-    camera_sync: camera_sync::SyncState,
-    export: export::PresentationExport,
-    manifest_dir: std::path::PathBuf,
     starts: Vec<f64>,
     total: f64,
     step: usize,
@@ -131,16 +117,10 @@ pub struct ReplayApp {
     clock_evolution: clock_evolution::ClockEvolution,
     clock_compare_view: clock_evolution::ClockCompareView,
     clock_tree: Option<crate::clock_tree::ClockTreePanel>,
+    clock_focus: Option<focus::ClockFocus>,
     clock_tree_error: String,
     clock_tree_attempted: bool,
     error: String,
-    flow_cache: std::cell::RefCell<
-        Option<(
-            (std::time::SystemTime, u64),
-            std::sync::Arc<serde_json::Value>,
-        )>,
-    >,
-    looping: bool,
     playing: bool,
     speed: f64,
     tick: Instant,
@@ -167,8 +147,6 @@ pub struct ReplayApp {
     motion: Motion,
     reveal: Reveal,
     focus: Option<[i64; 4]>,
-    macro_io: std::sync::Arc<macro_io::MacroIoCatalog>,
-    clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
     scene_index: crate::replay::index::SceneIndex,
     canvas_cache: crate::replay::batch::CanvasCache,
     gpu_format: Option<wgpu::TextureFormat>,
@@ -202,13 +180,6 @@ impl ReplayApp {
         Ok(app)
     }
 
-    pub fn configure_theme(&self, ctx: &egui::Context, theme: crate::app::UiTheme) {
-        console_style::set_theme(theme);
-        ctx.set_visuals(match theme {
-            crate::app::UiTheme::Light => egui::Visuals::light(),
-            crate::app::UiTheme::Dark => egui::Visuals::dark(),
-        });
-    }
     pub fn configure_renderer(&mut self, cc: &eframe::CreationContext<'_>) {
         self.view3d.configure(cc);
         if let Some(state) = &cc.wgpu_render_state {
@@ -241,59 +212,38 @@ impl ReplayApp {
         }
     }
 
-    fn flow(&self) -> Result<std::sync::Arc<serde_json::Value>> {
-        let path = self.catalog.workspace.join("home/flow.json");
-        let metadata = path.metadata()?;
-        let stamp = (metadata.modified()?, metadata.len());
-        if let Some((_, value)) = self
-            .flow_cache
-            .borrow()
-            .as_ref()
-            .filter(|(s, _)| *s == stamp)
-        {
-            return Ok(value.clone());
-        }
-        let value = std::sync::Arc::new(read(&path)?);
-        *self.flow_cache.borrow_mut() = Some((stamp, std::sync::Arc::clone(&value)));
-        Ok(value)
-    }
     fn check_flow(&self) -> Result<()> {
-        let flow = self.flow()?;
-        let steps = flow["steps"].as_array().context("Missing flow steps")?;
-        ensure!(
-            !steps
-                .iter()
-                .any(|s| s["state"] == "Ongoing" || s["state"] == "Running"),
-            "Flow is running. Reopen Replay after completion."
-        );
-        if self.catalog.steps[self.step].manifest.is_some() {
-            ensure!(
-                steps
-                    .iter()
-                    .any(|s| s["name"] == self.catalog.steps[self.step].name
-                        && (s["state"] == "Success"
-                            || (s["state"] == "Incomplete"
-                                && self
-                                    .recording
-                                    .as_ref()
-                                    .is_none_or(|r| r.manifest.diagnostic_only)))),
-                "This step result is no longer current. Rerun and reopen Replay."
-            );
-        }
+        self.check_flow_state(self.recording.as_ref())
+    }
+
+    fn check_flow_state(&self, recording: Option<&Recording>) -> Result<()> {
+        let flow = self.catalog.workspace.join("home/flow.json");
+        let step = &self.catalog.steps[self.step];
+        let name = step.manifest.as_ref().map_or("", |_| step.name.as_str());
+        let expected = recording.map_or("", |recording| {
+            if recording.manifest.diagnostic_only {
+                "Incomplete"
+            } else {
+                "Success"
+            }
+        });
+        chip_view_backend::replay_frames::check_replay_flow(
+            flow.as_os_str().as_encoded_bytes(),
+            name,
+            expected,
+        )?;
         Ok(())
     }
+
     pub fn open(path: &Path) -> Result<Self> {
-        let catalog: Catalog = read(path)?;
-        ensure!(
-            catalog.schema == "ecos.replay.catalog.v1" && !catalog.steps.is_empty(),
-            "Invalid Replay catalog"
-        );
-        for step in &catalog.steps {
-            ensure!(
-                step.seconds.is_finite() && step.seconds >= 0.0,
-                "Invalid step duration"
-            );
-        }
+        let bytes = chip_view_backend::replay_frames::read_replay_frame_bytes(
+            path.as_os_str().as_encoded_bytes(),
+            false,
+        )
+        .with_context(|| format!("Read Replay catalog {}", path.display()))?;
+        let catalog: Catalog = serde_json::from_slice(bytes.as_slice())?;
+        let durations: Vec<_> = catalog.steps.iter().map(|step| step.seconds).collect();
+        chip_view_backend::replay_frames::validate_replay_catalog(&catalog.schema, &durations)?;
         let loading = loading::Progress::default();
         let preparation = Some(plan::prepare(&catalog, loading.clone()));
         let starts = vec![0.0; catalog.steps.len()];
@@ -311,17 +261,10 @@ impl ReplayApp {
             log_expanded: false,
             chapters: flow_stepper::Chapter::catalog(&catalog),
             view_mode: layout::ViewMode::Split,
-            split_ratio: 0.5,
-            sync_2d_3d_camera: false,
-            camera_sync: Default::default(),
-            export: Default::default(),
-            manifest_dir: path.parent().unwrap_or(Path::new(".")).to_owned(),
             clock_evolution: clock_evolution::ClockEvolution::load_async(&catalog),
             clock_compare_view: Default::default(),
             catalog,
             focus: None,
-            macro_io: Default::default(),
-            clock_instances: Default::default(),
             scene_index: Default::default(),
             canvas_cache: Default::default(),
             gpu_format: None,
@@ -340,7 +283,6 @@ impl ReplayApp {
             completion_node_selected: false,
             recording: None,
             retained: None,
-            sampling: Default::default(),
             pending_since: None,
             prefetched_key: None,
             prefetched_log: None,
@@ -349,11 +291,10 @@ impl ReplayApp {
             clock_overlay: Default::default(),
             clock_load: None,
             clock_tree: None,
+            clock_focus: None,
             clock_tree_error: String::new(),
             clock_tree_attempted: false,
             error: String::new(),
-            flow_cache: Default::default(),
-            looping: false,
             playing: false,
             speed: 1.0,
             tick: Instant::now(),
@@ -451,10 +392,7 @@ impl eframe::App for ReplayApp {
         self.poll_clock_overlay(ctx);
         self.clock_evolution.poll(ctx);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        self.poll_export(ctx);
-        if !self.export.recording() {
-            self.keyboard_shortcuts(ctx);
-        }
+        self.keyboard_shortcuts(ctx);
         if self.playing {
             self.advance_playback(delta);
             ctx.request_repaint();
@@ -479,7 +417,6 @@ impl eframe::App for ReplayApp {
         } else {
             signoff_cards::reset_animation(ctx);
         }
-        self.export_overlay(ctx);
         self.finish_startup(ctx);
         if self.first_layout_loading && self.pending.is_some() && self.error.is_empty() {
             self.loading.show(ctx, Some("Loading the first layout"));

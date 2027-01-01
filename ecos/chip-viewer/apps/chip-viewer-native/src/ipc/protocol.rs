@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::UiTheme;
 
-const CAPABILITIES: [&str; 12] = [
-    "edit_ipc",
+const CAPABILITIES: [&str; 11] = [
     "switch_step",
     "set_overlay",
     "focus_target",
@@ -36,8 +35,6 @@ pub(crate) struct Selection {
     pub cell_kind: Option<String>,
     pub shape_id: Option<u64>,
     pub layer_id: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask: Option<i32>,
     pub layer_name: Option<String>,
     pub instance_name: Option<String>,
     pub net_name: Option<String>,
@@ -59,6 +56,7 @@ pub(crate) struct State {
     pub busy: bool,
     pub snapshot_updating: bool,
     pub snapshot_epoch: u64,
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -71,12 +69,6 @@ pub(crate) enum ViewerEvent {
         mode: ViewerMode,
         theme: UiTheme,
         capabilities: Vec<String>,
-    },
-    EditCommand {
-        command: serde_json::Value,
-    },
-    EditControl {
-        request: serde_json::Value,
     },
     SelectionChanged(Selection),
     StateChanged(State),
@@ -93,14 +85,25 @@ pub(crate) enum ViewerEvent {
 }
 
 impl ViewerEvent {
-    pub(crate) fn hello(token: String, mode: ViewerMode, theme: UiTheme) -> Self {
+    pub(crate) fn hello(
+        token: String,
+        mode: ViewerMode,
+        theme: UiTheme,
+        domain: Option<&str>,
+    ) -> Self {
         Self::Hello {
             protocol_version: 1,
             token,
             pid: std::process::id(),
             mode,
             theme,
-            capabilities: CAPABILITIES.map(str::to_owned).into(),
+            capabilities: {
+                let mut values = CAPABILITIES.map(str::to_owned).to_vec();
+                if mode == ViewerMode::Edit && domain == Some("macro") {
+                    values.extend(["move_shape".to_owned(), "discard_edits".to_owned()]);
+                }
+                values
+            },
         }
     }
 
@@ -141,6 +144,7 @@ pub(crate) struct FocusTarget {
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub(crate) struct SnapshotPaths {
     pub manifest: Option<PathBuf>,
+    pub geometry_companion: Option<PathBuf>,
     pub drc_data: Option<PathBuf>,
     pub drc_statis: Option<PathBuf>,
     pub antenna_data: Option<PathBuf>,
@@ -160,19 +164,23 @@ pub(crate) struct Command {
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum StudioCommand {
-    EnableEditIpc,
-    EditResult {
-        result: serde_json::Value,
+    MoveShape {
+        expected_epoch: u64,
+        expected_version: u64,
+        shape_id: u64,
+        instance_name: String,
+        requested_bbox: [i32; 4],
     },
-    EditControlResult {
-        result: serde_json::Value,
+    DiscardEdits {
+        expected_epoch: u64,
+        expected_version: u64,
     },
     FocusTarget(FocusTarget),
     SwitchStep {
         step: String,
         manifest_path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        edit_domain: Option<crate::EditDomain>,
+        edit_domain: Option<String>,
         #[serde(default)]
         sidecars: SnapshotPaths,
     },
@@ -201,7 +209,7 @@ mod tests {
 
     #[test]
     fn events_use_flat_v1_fields_and_explicit_nulls() {
-        let hello = ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark);
+        let hello = ViewerEvent::hello(String::new(), ViewerMode::View, UiTheme::Dark, None);
         assert_eq!(
             to_value(hello).unwrap(),
             json!({
@@ -227,11 +235,12 @@ mod tests {
                 busy: false,
                 snapshot_updating: true,
                 snapshot_epoch: 1,
+                revision: 0,
             }))
             .unwrap(),
             json!({
                 "type":"state_changed", "mode":"edit", "theme":"light", "dirty":true,
-                "busy":false, "snapshot_updating":true, "snapshot_epoch":1
+                "busy":false, "snapshot_updating":true, "snapshot_epoch":1, "revision":0
             })
         );
         assert_eq!(
@@ -342,29 +351,5 @@ mod tests {
                 None
             );
         }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn edit_events_and_replies_preserve_nested_payloads() {
-    use serde_json::json;
-    for event in [
-        json!({"type":"edit_command","command":{"command_id":1,"requested_bbox":{"lx":-7},"orient":"MX"}}),
-        json!({"type":"edit_control","request":{"command_id":2,"action":"save"}}),
-    ] {
-        assert_eq!(
-            serde_json::to_value(serde_json::from_value::<ViewerEvent>(event.clone()).unwrap())
-                .unwrap(),
-            event
-        );
-    }
-    for ty in ["edit_result", "edit_control_result"] {
-        let reply = json!({"type":ty,"result":{"command_id":3,"message":null}});
-        assert_eq!(
-            serde_json::to_value(serde_json::from_value::<StudioCommand>(reply.clone()).unwrap())
-                .unwrap(),
-            reply
-        );
     }
 }

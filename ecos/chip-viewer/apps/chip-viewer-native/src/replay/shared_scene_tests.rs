@@ -2,7 +2,6 @@ use super::ReplayAnalysis;
 use crate::replay::data::{read, tests::Fixture, Recording};
 use chipgeom_format::*;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path, sync::Arc};
 
 fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKind, records: &[T]) {
@@ -24,7 +23,7 @@ fn write_records<T: bytemuck::Pod>(dir: &Path, name: &str, kind: GeometryFileKin
     .unwrap();
 }
 
-fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
+fn snapshot(dir: &Path, die: Rect32) {
     use GeometryFileKind as F;
     use OwnerType as O;
     let mut owners = Vec::new();
@@ -32,7 +31,7 @@ fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
     let mut index = Vec::new();
     let mut shapes = Vec::new();
     let mut sidmap = Vec::new();
-    let mut entries = vec![
+    for (kind, name) in [
         (O::Die, "die"),
         (O::Core, "core"),
         (O::InstanceBBox, "U1"),
@@ -43,43 +42,17 @@ fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
         (O::Row, "R0"),
         (O::IoPinPortShape, "IN"),
         (O::NetWireSegment, "data"),
-    ];
-    if extra_cells {
-        entries.extend([
-            (O::TrackGrid, "track"),
-            (O::Obs, "ram_obs"),
-            (O::InstanceBBox, "pad"),
-            (O::Obs, "pad_obs"),
-            (O::InstancePinPortShape, "pad_pin"),
-            (O::InstanceBBox, "logic"),
-            (O::Obs, "core_obs"),
-            (O::InstancePinPortShape, "core_pin"),
-        ]);
-    }
-    let mut locals = Vec::new();
-    let mut path0 = 0;
-    for (kind, name) in entries.iter().copied() {
+    ] {
         let id = shapes.len() as u64 + 1;
         let owner_id = if kind == O::Via {
             (O::NetWireSegment as u64) << 56 | id
         } else {
             id
         };
-        let mut name_id = 0;
-        if kind == O::InstanceBBox {
-            path0 += 1;
-            locals.push(match name {
-                "pad" => "master:PCORNER",
-                "logic" => "master:NAND",
-                _ => "master:RAM",
-            });
-            name_id = (entries.len() + locals.len()) as u32;
-        }
         let owner = OwnerRef {
             owner_type: kind as u8,
             owner_id,
-            name_id,
-            path0,
+            name_id: if kind == O::InstanceBBox { 11 } else { 0 },
             ..Default::default()
         };
         index.push(GeometryNameRecord {
@@ -114,15 +87,13 @@ fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
         });
         owners.push(owner);
     }
-    for local in locals {
-        let master = local.as_bytes();
-        index.push(GeometryNameRecord {
-            name_offset: names.len() as u64,
-            name_size: master.len() as u32,
-            ..Default::default()
-        });
-        names.extend_from_slice(master);
-    }
+    let master = b"master:RAM";
+    index.push(GeometryNameRecord {
+        name_offset: names.len() as u64,
+        name_size: master.len() as u32,
+        ..Default::default()
+    });
+    names.extend_from_slice(master);
     let n = shapes.len() as u64;
     write_records(
         dir,
@@ -147,7 +118,7 @@ fn snapshot(dir: &Path, die: Rect32, extra_cells: bool) {
     fs::write(dir.join("layers"), "7\t1\trouting\tH\t1\t1\t1\tM1\n").unwrap();
     fs::write(
         dir.join("masters"),
-        "RAM\tBLOCK\tcore\tX\t0\t0\t6\t6\t1\t0\nPCORNER\tENDCAP BOTTOMLEFT\tcore\tX\t0\t0\t6\t6\t1\t0\nNAND\tCORE\tcore\tX\t0\t0\t6\t6\t1\t0\n",
+        "RAM\tBLOCK\tcore\tX\t0\t0\t6\t6\t1\t0\n",
     )
     .unwrap();
     fs::write(
@@ -162,14 +133,14 @@ pub(in crate::replay) fn shared_recording(die: Rect32) -> (Fixture, std::path::P
     let f = Fixture::new();
     let dir = f.0.join("step/output/geometry");
     fs::create_dir_all(&dir).unwrap();
-    snapshot(&dir, die, false);
+    snapshot(&dir, die);
     let mut files = serde_json::Map::new();
     for file in dir.read_dir().unwrap() {
         let file = file.unwrap();
         let data = fs::read(file.path()).unwrap();
         files.insert(
             file.file_name().into_string().unwrap(),
-            json!({"size":data.len(),"sha256":format!("{:x}",Sha256::digest(data))}),
+            json!({"size":data.len()}),
         );
     }
     let replay = dir.join("replay");
@@ -210,7 +181,7 @@ fn shared_3d_metadata_reads_large_off_origin_die_without_decoding_frames() {
         })
         .unwrap();
         assert_eq!(
-            (metadata.origin, metadata.divisor),
+            (metadata.projection.origin, metadata.projection.divisor),
             ([2_000_000, 3_000_000], 5.0)
         );
         assert_eq!(metadata.layers.keys().next().unwrap(), "M1");
@@ -218,6 +189,14 @@ fn shared_3d_metadata_reads_large_off_origin_die_without_decoding_frames() {
     fs::remove_file(attempt.join("frames/2.json")).unwrap();
     assert!(record.scene.objects.is_empty());
     load(&record);
+    let layout = record.frozen_layout().unwrap().unwrap();
+    let display = record.for_display();
+    assert!(Arc::ptr_eq(
+        &layout,
+        &display.frozen_layout().unwrap().unwrap()
+    ));
+    let routing = crate::replay::layer_focus::routing_layers(&record).unwrap();
+    assert_eq!(routing.first().map(|layer| layer.name.as_str()), Some("M1"));
     record.seek_frame(0).unwrap();
     load(&record);
 }
@@ -283,15 +262,18 @@ fn shared_static_frames_restore_one_native_scene_and_resolve_analysis() {
 
 #[test]
 fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
-    let (_fixture, attempt, mut record) = shared_recording(Rect32 {
+    let (fixture, attempt, _) = shared_recording(Rect32 {
         lx: 1,
         ly: 2,
         hx: 7,
         hy: 8,
     });
-    record.manifest.frames[0].phase = "initial_working_state".into();
-    record.manifest.frames[1].phase = "after_legalization".into();
-    record.manifest.frames[2].checkpoint = false;
+    let path = attempt.join("manifest.json");
+    let mut manifest: Value = read(&path).unwrap();
+    manifest["frames"][0]["phase"] = json!("initial_working_state");
+    manifest["frames"][1]["phase"] = json!("after_legalization");
+    manifest["frames"][2]["checkpoint"] = json!(false);
+    fs::write(&path, manifest.to_string()).unwrap();
     fs::write(
         attempt.join("frames/1.json"),
         json!({
@@ -309,70 +291,11 @@ fn shared_checkpoint_mutations_survive_empty_non_checkpoint_frames() {
         .to_string(),
     )
     .unwrap();
+    let mut record = Recording::open(&fixture.0, &path).unwrap();
     record.seek_frame(2).unwrap();
     assert_eq!(record.scene.objects["inst:U1"].bbox, [11, 22, 17, 28]);
     assert!(!record.scene.objects.contains_key("core"));
     let plan = crate::replay::plan::StepPlan::build(&record, 0).unwrap();
     assert_eq!(plan.clips[1].kind, crate::replay::plan::Kind::Motion);
     assert_eq!(plan.clips[2].kind, crate::replay::plan::Kind::Hold);
-}
-
-#[test]
-fn catalog_extracts_only_macro_and_io_children() {
-    use crate::replay::macro_io::{MacroIoCatalog, SpecialKind};
-    let f = Fixture::new();
-    snapshot(&f.0, Rect32::default(), true);
-    let db = chip_view_db::ChipViewDb::open(f.0.join("geometry.manifest")).unwrap();
-    let build = |alive| MacroIoCatalog::from_db(&db, &Default::default(), &|| alive);
-    assert!(build(false).is_err());
-    let cat = build(true).unwrap();
-    assert_eq!(cat.instances.len(), 2);
-    for (name, kind) in [("U1", SpecialKind::Macro), ("pad", SpecialKind::IoCell)] {
-        let g = &cat.instances[name];
-        assert_eq!(g.kind, kind);
-        assert_eq!(g.shapes.len(), 2);
-        assert_eq!(g.shapes.iter().filter(|s| s.is_pin).count(), 1);
-        assert!(g
-            .shapes
-            .iter()
-            .all(|s| s.rel_bbox == [0, 0, 6, 6] && s.layer_name == "M1" && s.area == 36));
-    }
-}
-
-#[test]
-fn sampled_shared_hydration_is_repeatable_and_cancellable() {
-    use crate::replay::{
-        large_frame::LargeFramePolicy,
-        shared_scene::{hydrate, hydrate_with_policy},
-    };
-    let f = Fixture::new();
-    snapshot(&f.0, Rect32::default(), true);
-    let db = chip_view_db::ChipViewDb::open(f.0.join("geometry.manifest")).unwrap();
-    let policy = LargeFramePolicy::for_shared_shapes(10_000_000);
-    let exact = hydrate(&db).unwrap();
-    let (objects, s) = hydrate_with_policy(&db, &policy, &|| true).unwrap();
-    assert_eq!(
-        hydrate_with_policy(&db, &policy, &|| true).unwrap(),
-        (objects.clone(), s)
-    );
-    assert_eq!(s.total_objects, exact.len());
-    assert_eq!(s.kept_objects, objects.len());
-    assert!(s.stripped_instance_pins);
-    assert!(s.dropped_vias + s.dropped_wires > 0);
-    assert_eq!(s.skipped_track_grid, 1);
-    assert!(!objects["inst:logic"].attributes.contains_key("pins"));
-    for (key, o) in exact.iter().filter(|(_, o)| {
-        !matches!(
-            o.kind.as_str(),
-            "via" | "wire" | "route_patch" | "track_grid"
-        )
-    }) {
-        assert_eq!(objects[key].kind, o.kind);
-    }
-    assert_eq!(
-        hydrate_with_policy(&db, &policy, &|| false)
-            .unwrap_err()
-            .to_string(),
-        "Seek superseded"
-    );
 }

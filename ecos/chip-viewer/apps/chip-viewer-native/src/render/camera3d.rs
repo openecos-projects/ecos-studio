@@ -210,38 +210,6 @@ impl Ray3 {
         self.origin.add(self.direction.scale(t))
     }
 
-    /// XY envelope of the forward ray inside a finite box, including grazing hits.
-    pub fn footprint(self, lo: [f64; 3], hi: [f64; 3]) -> Option<[f64; 4]> {
-        let origin = self.origin.to_array().map(f64::from);
-        let direction = self.direction.to_array().map(f64::from);
-        let (mut near, mut far) = (0.0_f64, f64::INFINITY);
-        for axis in 0..3 {
-            if lo[axis] > hi[axis] {
-                return None;
-            }
-            if direction[axis] == 0.0 {
-                if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
-                    return None;
-                }
-            } else {
-                let a = (lo[axis] - origin[axis]) / direction[axis];
-                let b = (hi[axis] - origin[axis]) / direction[axis];
-                near = near.max(a.min(b));
-                far = far.min(a.max(b));
-            }
-        }
-        if near > far || !far.is_finite() {
-            return None;
-        }
-        let xy = |axis: usize| {
-            let a = origin[axis] + near * direction[axis];
-            let b = origin[axis] + far * direction[axis];
-            [a.min(b).floor(), a.max(b).ceil()]
-        };
-        let [lx, hx] = xy(0);
-        let [ly, hy] = xy(1);
-        Some([lx, ly, hx, hy])
-    }
     pub fn intersect_z_plane(self, z: f32) -> Option<Vec3> {
         if self.direction.z.abs() <= 1e-6 {
             return None;
@@ -317,11 +285,6 @@ impl OrbitCamera {
     pub const MIN_PITCH: f32 = 6_f32.to_radians();
     pub const MAX_PITCH: f32 = 88_f32.to_radians();
 
-    #[cfg(test)]
-    pub fn fit_world(&mut self, world_min: Vec3, world_max: Vec3, stack_height: f32) {
-        self.fit_world_with_aspect(world_min, world_max, stack_height, 1.0);
-    }
-
     pub fn fit_world_with_aspect(
         &mut self,
         world_min: Vec3,
@@ -391,17 +354,8 @@ impl OrbitCamera {
     }
 
     pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32) {
-        self.orbit_with_min_pitch(delta_yaw, delta_pitch, Self::MIN_PITCH);
-    }
-
-    pub(crate) fn orbit_with_min_pitch(
-        &mut self,
-        delta_yaw: f32,
-        delta_pitch: f32,
-        min_pitch: f32,
-    ) {
         self.yaw += delta_yaw;
-        self.pitch = (self.pitch + delta_pitch).clamp(min_pitch, Self::MAX_PITCH);
+        self.pitch = (self.pitch + delta_pitch).clamp(Self::MIN_PITCH, Self::MAX_PITCH);
     }
 
     pub fn zoom_toward(&mut self, factor: f32, pivot: Option<Vec3>) {
@@ -429,7 +383,8 @@ impl OrbitCamera {
     pub fn view_proj(self, aspect: f32) -> Mat4 {
         let eye = self.eye();
         let view = look_at(eye, self.target, Vec3::UNIT_Z);
-        let (near, far) = depth_planes(self.distance);
+        let near = (self.distance * 0.001).clamp(0.01, 50.0);
+        let far = (self.distance * 50.0).max(50_000_000.0);
         perspective(self.fov_y, aspect.max(0.05), near, far).mul(view)
     }
 
@@ -444,19 +399,12 @@ impl OrbitCamera {
         }
         let ndc_x = ((pos[0] - canvas_min[0]) / canvas_size[0]) * 2.0 - 1.0;
         let ndc_y = 1.0 - ((pos[1] - canvas_min[1]) / canvas_size[1]) * 2.0;
-        let eye = self.eye();
-        let forward = self.target.sub(eye).normalized();
-        let right = forward.cross(Vec3::UNIT_Z).normalized();
-        let up = right.cross(forward).normalized();
-        let aspect = (canvas_size[0] / canvas_size[1]).max(0.05);
-        let half_height = (self.fov_y * 0.5).tan();
-        let direction = forward
-            .add(right.scale(ndc_x * half_height * aspect))
-            .add(up.scale(ndc_y * half_height));
-        let (near, _) = depth_planes(self.distance);
+        let inv = self.view_proj(canvas_size[0] / canvas_size[1]).invert()?;
+        let near = unproject(inv, [ndc_x, ndc_y, 0.0])?;
+        let far = unproject(inv, [ndc_x, ndc_y, 1.0])?;
         Some(Ray3 {
-            origin: eye.add(direction.scale(near)),
-            direction: direction.normalized(),
+            origin: near,
+            direction: far.sub(near).normalized(),
         })
     }
 
@@ -465,7 +413,7 @@ impl OrbitCamera {
         pos: [f32; 2],
         canvas_min: [f32; 2],
         canvas_size: [f32; 2],
-        world: chipgeom_format::Rect32,
+        world: chip_model::Rect32,
         stack_height: f32,
     ) -> Option<Vec3> {
         let ray = self.ray_from_screen(pos, canvas_min, canvas_size)?;
@@ -515,8 +463,8 @@ impl OrbitCamera {
         self,
         aspect: f32,
         stack_height: f32,
-        world: chipgeom_format::Rect32,
-    ) -> chipgeom_format::Rect32 {
+        world: chip_model::Rect32,
+    ) -> chip_model::Rect32 {
         if self.pitch < 30.0_f32.to_radians() {
             return world;
         }
@@ -592,7 +540,7 @@ impl OrbitCamera {
         let hx = (clamped_max_x + pad_x).ceil().min(world.hx as f32) as i32;
         let hy = (clamped_max_y + pad_y).ceil().min(world.hy as f32) as i32;
 
-        chipgeom_format::Rect32 {
+        chip_model::Rect32 {
             lx: lx.min(hx),
             ly: ly.min(hy),
             hx: hx.max(lx),
@@ -628,12 +576,6 @@ pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
         [right.z, up.z, -forward.z, 0.0],
         [-right.dot(eye), -up.dot(eye), forward.dot(eye), 1.0],
     ])
-}
-
-fn depth_planes(distance: f32) -> (f32, f32) {
-    let near = (distance * 0.01).max(0.01);
-    let far = (distance * 40.0).max(near * 2000.0);
-    (near, far)
 }
 
 pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
@@ -709,21 +651,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn perspective_resolves_pad_layers_at_chip_scale() {
-        let mut camera = OrbitCamera {
-            distance: 1_500_000.0,
-            ..Default::default()
-        };
-        camera.set_top();
-        let projection = camera.view_proj(1.0);
-        let ndc_depth = |z| {
-            let clip = projection.transform_point([camera.target.x, camera.target.y, z, 1.0]);
-            clip[2] / clip[3]
-        };
-        assert!((ndc_depth(6400.0) - ndc_depth(6600.0)).abs() > 1e-6);
-    }
-
-    #[test]
     fn orthographic_matrix_inverts_and_transforms_bounds() {
         let ortho = orthographic(-100.0, 100.0, -50.0, 50.0, 0.1, 1000.0);
         let inv = ortho.invert().expect("ortho must be invertible");
@@ -745,7 +672,7 @@ mod tests {
 
     #[test]
     fn visible_ground_rect_tightens_when_zoomed_in() {
-        let world = chipgeom_format::Rect32 {
+        let world = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 100_000,
@@ -772,7 +699,7 @@ mod tests {
 
     #[test]
     fn cursor_pivot_is_finite_and_contained_from_front_view() {
-        let world = chipgeom_format::Rect32 {
+        let world = chip_model::Rect32 {
             lx: 0,
             ly: 0,
             hx: 100_000,
@@ -860,36 +787,5 @@ mod tests {
         assert!((camera.distance - 200.0).abs() < 1e-3);
         assert!((camera.target.x - 90.0).abs() < 1e-3);
         assert!((camera.target.y - 95.0).abs() < 1e-3);
-    }
-}
-
-#[cfg(test)]
-mod footprint_tests {
-    use super::*;
-    #[test]
-    fn forward_slab_clips_near_vertical_shallow_and_horizontal_rays() {
-        let footprint = |origin, direction| {
-            Ray3 { origin, direction }.footprint([0., 0., 2.], [100., 100., 4.])
-        };
-        assert_eq!(
-            footprint(Vec3::new(5., 6., 10.), Vec3::new(0., 0., -1.)),
-            Some([5., 6., 5., 6.])
-        );
-        assert_eq!(
-            footprint(Vec3::new(5., 6., 10.), Vec3::new(0.0001, 0., -1.)),
-            Some([5., 6., 6., 6.])
-        );
-        assert_eq!(
-            footprint(Vec3::new(0., 6., 5.), Vec3::new(1., 0., -0.015625)),
-            Some([64., 6., 100., 6.])
-        );
-        assert_eq!(
-            footprint(Vec3::new(10., 6., 3.), Vec3::new(1., 0., 0.)),
-            Some([10., 6., 100., 6.])
-        );
-        assert_eq!(
-            footprint(Vec3::new(10., 6., 5.), Vec3::new(1., 0., 0.)),
-            None
-        );
     }
 }

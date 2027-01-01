@@ -4,10 +4,6 @@ use chipgeom_format::replay::Scene;
 use std::time::{Duration, Instant};
 
 pub(super) struct RetainedFrame {
-    pub sampling: super::large_frame::SamplingSummary,
-    pub macro_io: std::sync::Arc<super::macro_io::MacroIoCatalog>,
-    pub clock_instances: std::sync::Arc<std::collections::HashSet<String>>,
-
     step: usize,
     recording: Recording,
     pub complete: bool,
@@ -46,9 +42,6 @@ impl ReplayApp {
         let phase = self.current_phase();
         let caption = self.caption_text();
         self.retained = Some(RetainedFrame {
-            sampling: self.sampling,
-            macro_io: self.macro_io.clone(),
-            clock_instances: self.clock_instances.clone(),
             step: self.step,
             recording: self.recording.take().unwrap(),
             complete: self.complete,
@@ -85,10 +78,6 @@ impl ReplayApp {
         self.complete && self.pending.is_none() && self.retained.is_none()
     }
 
-    pub(super) fn displayed_sampling(&self) -> super::large_frame::SamplingSummary {
-        self.retained_display()
-            .map_or(self.sampling, |frame| frame.sampling)
-    }
     pub(super) fn displayed_complete(&self) -> bool {
         self.retained_display()
             .map_or(self.complete, |frame| frame.complete)
@@ -134,13 +123,13 @@ impl ReplayApp {
         {
             return;
         }
-        use super::console_style::{border, glass, muted};
+        use super::console_style::{BORDER, GLASS, MUTED};
         let painter = ui.painter_at(viewport);
         let stage = super::flow_stepper::stage_name(&self.catalog.steps[self.step].name);
         let galley = painter.layout_no_wrap(
             format!("Loading {stage}…"),
             egui::FontId::proportional(11.0),
-            muted(),
+            MUTED,
         );
         let rect = egui::Align2::RIGHT_BOTTOM.anchor_size(
             viewport.right_bottom() - egui::vec2(12.0, 12.0),
@@ -149,10 +138,10 @@ impl ReplayApp {
         painter.rect(
             rect,
             7.0,
-            glass().gamma_multiply(0.90),
-            egui::Stroke::new(1.0, border()),
+            GLASS.gamma_multiply(0.90),
+            egui::Stroke::new(1.0, BORDER),
             egui::StrokeKind::Inside,
         );
-        painter.galley(rect.min + egui::vec2(8.0, 4.0), galley, muted());
+        painter.galley(rect.min + egui::vec2(8.0, 4.0), galley, MUTED);
     }
 }

@@ -5,12 +5,14 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+chip-model = { path = "../../crates/chip-model" }
 anyhow.workspace = true
 chip-display = { path = "../../crates/chip-display" }
-chip-view-db = { path = "../../crates/chip-view-db" }
-chipgeom-format = { path = "../../crates/chipgeom-format" }
+chip-view-backend = { path = "../../crates/chip-view-backend" }
+chipgeom-reader = { path = "../../crates/chipgeom-reader" }
 clap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
 bytemuck.workspace = true
+chipgeom-format = { path = "../../crates/chipgeom-format" }

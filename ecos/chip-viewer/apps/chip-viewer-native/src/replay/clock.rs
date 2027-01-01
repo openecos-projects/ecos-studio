@@ -3,7 +3,7 @@ use crate::{replay::data::Recording, timing_route};
 use chipgeom_format::{ClockEdgeKind, ClockNodeRecord, ClockTreeStage, CLOCK_NODE_POSITION_VALID};
 use chipgeom_reader::ClockTreeSnapshot;
 use egui::{Color32, Painter, Pos2, Stroke};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -50,9 +50,7 @@ impl ClockOverlay {
             if cancelled() {
                 return Ok(None);
             }
-            Ok(Some(timing_route::Resolver::new(
-                chip_view_db::ChipViewDb::open(path)?,
-            )))
+            Ok(Some(record.timing_resolver(&path)?))
         })();
         let mut resolver = match opened {
             Ok(Some(resolver)) => resolver,
@@ -242,37 +240,11 @@ fn full_pin(instance: &str, pin: &str) -> String {
     }
 }
 
-/// Zero/one breadth-first traversal: cell arcs carry connectivity but do not
-/// invent internal routing. Multiple roots and cycles are handled deterministically.
 pub(super) fn levels(tree: &ClockTreeSnapshot) -> BTreeMap<u32, u32> {
-    let mut outgoing = BTreeMap::<u32, Vec<(u32, u32)>>::new();
-    for edge in &tree.edges {
-        let weight = match ClockEdgeKind::from_raw(edge.kind) {
-            Some(ClockEdgeKind::Net) => 1,
-            Some(ClockEdgeKind::Cell) => 0,
-            _ => continue,
-        };
-        outgoing
-            .entry(edge.from_node)
-            .or_default()
-            .push((edge.to_node, weight));
-    }
-    let mut queue: VecDeque<_> = tree.roots.iter().copied().collect();
-    let mut depths: BTreeMap<_, _> = tree.roots.iter().map(|id| (*id, 0)).collect();
-    while let Some(id) = queue.pop_front() {
-        for &(next, weight) in outgoing.get(&id).into_iter().flatten() {
-            let depth = depths[&id] + weight;
-            if depths.get(&next).is_none_or(|old| depth < *old) {
-                depths.insert(next, depth);
-                if weight == 0 {
-                    queue.push_front(next);
-                } else {
-                    queue.push_back(next);
-                }
-            }
-        }
-    }
-    depths
+    chip_view_backend::clock_topology::clock_route_depths(tree)
+        .into_iter()
+        .map(|depth| (depth.node, depth.level))
+        .collect()
 }
 
 #[cfg(test)]

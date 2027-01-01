@@ -1,6 +1,6 @@
 //! Retained static geometry and compact dynamic meshes for Replay's 2D canvas.
-use super::cell_style::CellKind;
 use crate::replay::{index::SceneIndex, motion::Motion, reveal::Reveal};
+use chip_view_backend::replay_spatial::ReplayPaintGeometry;
 use chipgeom_format::replay::{Object, Scene};
 use egui::{Color32, Mesh, Pos2, Rect};
 use std::sync::Arc;
@@ -12,7 +12,6 @@ pub(super) const CHANGED_ACCENT: Color32 = Color32::from_rgb(255, 157, 185);
 #[derive(Default)]
 pub struct CanvasCache {
     pub key: Option<Key>,
-    pub macro_io: Arc<Mesh>,
     pub base: Arc<Mesh>,
     pub highlights: Arc<Mesh>,
     pub dynamic: Vec<AnimatedObject>,
@@ -20,84 +19,51 @@ pub struct CanvasCache {
     pub deleted: Arc<Mesh>,
     pub animation: crate::replay::gpu_animation::Animation,
     pub gpu_animated: bool,
-    pub static_truncated: bool,
 }
 
 pub struct AnimatedObject {
     pub id: String,
     pub object: Arc<Object>,
-    pub cell_kind: Option<CellKind>,
+    pub geometry: ReplayPaintGeometry,
     pub accent: Option<Color32>,
 }
 
+pub(super) struct SceneFrame<'a> {
+    pub scene: &'a Scene,
+    pub index: &'a SceneIndex,
+    pub motion: &'a Motion,
+    pub reveal: &'a Reveal,
+}
+
+pub(super) struct Projection<'a, F> {
+    pub project: &'a F,
+    pub scale: f32,
+    pub viewport: Rect,
+}
+
 impl CanvasCache {
-    #[cfg(test)]
     pub fn prepare(
         &mut self,
         key: Key,
-        scene: &Scene,
-        index: &SceneIndex,
-        motion: &Motion,
-        reveal: &Reveal,
-        viewport: [i64; 4],
-        focused: bool,
-        project: &impl Fn(i64, i64) -> Pos2,
-        scale: f32,
-    ) {
-        self.prepare_with_style(
-            key,
+        SceneFrame {
             scene,
             index,
             motion,
             reveal,
-            viewport,
-            focused,
-            project,
-            scale,
-            &Default::default(),
-            Default::default(),
-        );
-    }
-    pub fn prepare_with_style(
-        &mut self,
-        key: Key,
-        scene: &Scene,
-        index: &SceneIndex,
-        motion: &Motion,
-        reveal: &Reveal,
+        }: SceneFrame<'_>,
         viewport: [i64; 4],
         focused: bool,
         project: &impl Fn(i64, i64) -> Pos2,
         scale: f32,
-        catalog: &super::macro_io::MacroIoCatalog,
-        clocks: Arc<std::collections::HashSet<String>>,
     ) {
-        let classifier = super::cell_style::CellClassifier::new(
-            catalog.macro_masters.clone(),
-            catalog.io_masters.clone(),
-            clocks,
-        );
-        let mut special = Mesh::default();
-        let mut detail_count = 0;
-        let mut detail_colors = std::collections::HashMap::new();
         let mut base = Mesh::default();
         let mut highlights = Mesh::default();
         // Resolve subpixel static vias as pixel coverage at full-chip scale.
         // Exact DBU geometry remains available when zoom/focus changes the key.
         let mut via_coverage = std::collections::HashMap::<(i32, i32), f32>::new();
         self.dynamic.clear();
-        for (id, object) in index.visible(viewport) {
-            if matches!(
-                object.kind.as_str(),
-                "route_congestion" | "route_violation" | "route_region"
-            ) {
-                continue;
-            }
-            if object.kind == "track_grid" && f32::from_bits(key.2) < 2.0 && !focused {
-                continue;
-            }
-            let cell_kind = matches!(object.kind.as_str(), "macro" | "instance")
-                .then(|| classifier.classify(object));
+        let show_tracks = f32::from_bits(key.2) >= 2.0 || focused;
+        index.visit_paint(viewport, show_tracks, |id, object, geometry| {
             let accent = (matches!(object.kind.as_str(), "instance" | "macro")
                 && scene.touched.contains(id))
             .then_some(key.5);
@@ -105,68 +71,36 @@ impl CanvasCache {
                 self.dynamic.push(AnimatedObject {
                     id: id.to_owned(),
                     object: object.clone(),
-                    cell_kind,
+                    geometry: *geometry,
                     accent,
                 });
             } else {
                 if object.kind == "via" {
-                    let [lx, ly, hx, hy] = object.bbox;
+                    let [lx, ly, hx, hy] = geometry.bbox;
                     let bounds = Rect::from_two_pos(project(lx, ly), project(hx, hy));
                     if bounds.width() < 1.0 && bounds.height() < 1.0 {
                         let center = bounds.center();
                         *via_coverage
                             .entry((center.x.floor() as i32, center.y.floor() as i32))
                             .or_default() += bounds.area();
-                        continue;
+                        return;
                     }
                 }
-                paint_object(
-                    if cell_kind.is_some_and(CellKind::is_macro_or_io) {
-                        &mut special
-                    } else {
-                        &mut base
-                    },
-                    &mut highlights,
-                    id,
+                paint_geometry_in_view(
+                    (&mut base, &mut highlights),
                     object,
-                    cell_kind,
+                    geometry,
+                    geometry.bbox,
                     accent,
-                    motion,
-                    reveal,
-                    project,
-                    scale,
-                    key.0,
+                    1.0,
+                    Projection {
+                        project,
+                        scale,
+                        viewport: key.0,
+                    },
                 );
-                if cell_kind.is_some_and(CellKind::is_macro_or_io) && detail_count < 80_000 {
-                    if let Some(shapes) = catalog.resolve_shapes(object) {
-                        for ([x, y, hx, hy], s) in shapes {
-                            let r = Rect::from_two_pos(project(x, y), project(hx, hy));
-                            let min = if s.is_pin { 0.75 } else { 0.5 };
-                            if !r.intersects(key.0) || r.width().max(r.height()) < min {
-                                continue;
-                            }
-                            let color =
-                                detail_colors
-                                    .entry((s.layer_id, s.is_pin))
-                                    .or_insert_with(|| {
-                                        let [r, g, b, a] =
-                                            super::cell_style::special_detail_rgba_2d(
-                                                s.layer_id,
-                                                &s.layer_name,
-                                                s.is_pin,
-                                            );
-                                        Color32::from_rgba_unmultiplied(r, g, b, a)
-                                    });
-                            special.add_colored_rect(r, *color);
-                            detail_count += 1;
-                            if detail_count == 80_000 {
-                                break;
-                            }
-                        }
-                    }
-                }
             }
-        }
+        });
         // Accumulate in constant time, then keep deterministic mesh order.
         let mut via_pixels: Vec<_> = via_coverage.into_iter().collect();
         via_pixels.sort_unstable_by_key(|(pixel, _)| *pixel);
@@ -209,7 +143,6 @@ impl CanvasCache {
         }
         self.ghosts = Arc::new(ghosts);
         self.deleted = Arc::new(deleted);
-        self.macro_io = Arc::new(special);
         self.base = Arc::new(base);
         self.highlights = Arc::new(highlights);
         self.key = Some(key);
@@ -219,35 +152,53 @@ impl CanvasCache {
 pub fn paint_object(
     mesh: &mut Mesh,
     highlights: &mut Mesh,
-    id: &str,
-    object: &Object,
-    cell_kind: Option<CellKind>,
-    accent: Option<Color32>,
+    item: &AnimatedObject,
     motion: &Motion,
     reveal: &Reveal,
-    project: &impl Fn(i64, i64) -> Pos2,
-    scale: f32,
-    viewport: Rect,
+    Projection {
+        project,
+        scale,
+        viewport,
+    }: Projection<'_, impl Fn(i64, i64) -> Pos2>,
 ) {
-    if object
-        .attributes
-        .get("placed")
-        .and_then(serde_json::Value::as_bool)
-        == Some(false)
-    {
-        return;
-    }
-    let fraction = reveal.fraction(id);
+    let fraction = reveal.fraction(&item.id);
     if fraction <= 0.0 {
         return;
     }
-    let [x1, y1, x2, y2] = motion.bounds(id, Reveal::bounds_at(object, fraction));
+    paint_geometry_in_view(
+        (mesh, highlights),
+        &item.object,
+        &item.geometry,
+        motion.bounds(&item.id, Reveal::bounds_at(&item.object, fraction)),
+        item.accent,
+        fraction,
+        Projection {
+            project,
+            scale,
+            viewport,
+        },
+    );
+}
+
+fn paint_geometry_in_view(
+    (mesh, highlights): (&mut Mesh, &mut Mesh),
+    object: &Object,
+    geometry: &ReplayPaintGeometry,
+    [x1, y1, x2, y2]: [i64; 4],
+    accent: Option<Color32>,
+    fraction: f32,
+    Projection {
+        project,
+        scale,
+        viewport,
+    }: Projection<'_, impl Fn(i64, i64) -> Pos2>,
+) {
     let bounds = Rect::from_two_pos(project(x1, y1), project(x2, y2));
     if !bounds.intersects(viewport) {
         return;
     }
     let color = match object.kind.as_str() {
-        "instance" | "macro" => cell_kind.unwrap_or(CellKind::Logic).color_2d(),
+        "macro" => Color32::from_rgb(124, 151, 214),
         "pdn" => Color32::from_rgb(177, 143, 88),
         "wire" => layer_color(&object.layer),
         "via" => Color32::from_rgb(255, 211, 112),
@@ -273,14 +224,49 @@ pub fn paint_object(
         outline(mesh, bounds, 1.5, color, fraction);
         return;
     }
-    if let Some(segment) = object.attributes.get("segment") {
-        let point = |key: &str| -> Option<Pos2> {
-            let values = segment.get(key)?.as_array()?;
-            Some(project(values.first()?.as_i64()?, values.get(1)?.as_i64()?))
+    if geometry.has_segment {
+        let [begin_x, begin_y, end_x, end_y] = geometry.segment;
+        let width = geometry.width * scale;
+        let display_width = width.max(0.7);
+        let color = if object.kind == "pdn" && width > 0.0 {
+            color.gamma_multiply(width / display_width)
+        } else {
+            color
         };
-        if let (Some(begin), Some(end)) = (point("begin"), point("end")) {
-            let width = segment["width"].as_f64().unwrap_or(0.0) as f32 * scale;
-            line(mesh, begin, end, width.max(0.7), color);
+        line(
+            mesh,
+            project(begin_x, begin_y),
+            project(end_x, end_y),
+            display_width,
+            color,
+        );
+        return;
+    }
+    if let Some(vertices) = object
+        .attributes
+        .get("polygon")
+        .and_then(|value| value.as_array())
+    {
+        let points = vertices
+            .iter()
+            .map(|point| {
+                let [x, y] = point.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some(project(x.as_i64()?, y.as_i64()?))
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(points) = points {
+            crate::app::canvas_polygon::append_fill(mesh, points, color);
+            if let Some(accent) = accent {
+                outline(
+                    highlights,
+                    bounds,
+                    1.2,
+                    accent.gamma_multiply(fraction),
+                    1.0,
+                );
+            }
             return;
         }
     }
@@ -296,27 +282,7 @@ pub fn paint_object(
             1.0,
         );
     } else if matches!(object.kind.as_str(), "row" | "halo" | "instance" | "macro") {
-        if matches!(cell_kind, Some(CellKind::Decap | CellKind::Filler))
-            && bounds.width().min(bounds.height()) < 4.
-        {
-            return;
-        }
-        let width = if cell_kind.is_some_and(CellKind::is_macro_or_io) {
-            1.
-        } else {
-            0.5
-        };
-        outline(
-            mesh,
-            bounds,
-            width,
-            if cell_kind.is_some() {
-                color.linear_multiply(0.85)
-            } else {
-                color
-            },
-            1.0,
-        );
+        outline(mesh, bounds, 0.5, color, 1.0);
     }
 }
 
@@ -389,6 +355,47 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn subpixel_power_lines_preserve_signal_color_underneath() {
+        let pdn: Object = serde_json::from_value(json!({
+            "kind": "pdn",
+            "bbox": [0, 8, 100, 12],
+            "segment": {"begin": [0, 10], "end": [100, 10], "width": 4}
+        }))
+        .unwrap();
+        let geometry = ReplayPaintGeometry {
+            slot: 0,
+            bbox: pdn.bbox,
+            has_segment: true,
+            segment: [0, 10, 100, 10],
+            width: 4.0,
+        };
+        let viewport = Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
+        let paint = |scale| {
+            let mut mesh = Mesh::default();
+            paint_geometry_in_view(
+                (&mut mesh, &mut Mesh::default()),
+                &pdn,
+                &geometry,
+                geometry.bbox,
+                None,
+                1.0,
+                Projection {
+                    project: &|x, y| Pos2::new(x as f32 * scale, y as f32 * scale),
+                    scale,
+                    viewport,
+                },
+            );
+            mesh
+        };
+        let color = Color32::from_rgb(177, 143, 88);
+        for (scale, expected) in [(0.0875, color.gamma_multiply(0.5)), (1.0, color)] {
+            let mesh = paint(scale);
+            assert_eq!(mesh.vertices.len(), 4);
+            assert!(mesh.vertices.iter().all(|vertex| vertex.color == expected));
+        }
+    }
+
+    #[test]
     fn tiny_vias_accumulate_coverage_in_deterministic_pixel_order() {
         let scene = Scene {
             objects: serde_json::from_value(json!({
@@ -412,10 +419,12 @@ mod tests {
                     None,
                     CHANGED_ACCENT,
                 ),
-                &scene,
-                &index,
-                &Motion::default(),
-                &Reveal::default(),
+                SceneFrame {
+                    scene: &scene,
+                    index: &index,
+                    motion: &Motion::default(),
+                    reveal: &Reveal::default(),
+                },
                 [0, 0, 100, 100],
                 false,
                 &|x, y| Pos2::new(x as f32 / 10.0, y as f32 / 10.0),
@@ -474,10 +483,12 @@ mod tests {
         );
         cache.prepare(
             key,
-            &after,
-            &index,
-            &motion,
-            &reveal,
+            SceneFrame {
+                scene: &after,
+                index: &index,
+                motion: &motion,
+                reveal: &reveal,
+            },
             [0, 0, 100, 100],
             false,
             &|x, y| Pos2::new(x as f32, y as f32),
@@ -499,132 +510,4 @@ mod tests {
         line(&mut mesh, Pos2::ZERO, Pos2::ZERO, 1.0, Color32::WHITE);
         assert!(mesh.vertices.iter().all(|v| v.pos.is_finite()));
     }
-}
-
-#[cfg(test)]
-#[test]
-fn standalone_mesh_keeps_pad_detail_and_cell_palette() {
-    use crate::replay::macro_io::*;
-    use serde_json::json;
-    let mut cat = MacroIoCatalog::default();
-    Arc::make_mut(&mut cat.io_masters).insert("PAD".into());
-    let mut scene = Scene::default();
-    for (i, (master, name)) in [
-        ("FILL1", ""),
-        ("DECAP1", ""),
-        ("TAPX1", ""),
-        ("NAND2", ""),
-        ("DFFX1", ""),
-        ("BUFX1", ""),
-        ("ICG", ""),
-        ("PAD", "pad"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let x = i as i64 * 10;
-        Arc::make_mut(&mut scene.objects).insert(
-            format!("inst:{i}"),
-            Arc::new(
-                serde_json::from_value(
-                    json!({"kind":"instance","master":master,"name":name,"bbox":[x,0,x+8,8]}),
-                )
-                .unwrap(),
-            ),
-        );
-    }
-    cat.instances.insert(
-        "pad".into(),
-        SpecialInstanceGeometry {
-            kind: SpecialKind::IoCell,
-            master: "PAD".into(),
-            snapshot_bbox: [0, 0, 8, 8],
-            snapshot_orient: None,
-            shapes: [false, true]
-                .into_iter()
-                .map(|is_pin| SpecialDetailShape {
-                    rel_bbox: [1, 1, 6, 6],
-                    layer_id: 2,
-                    layer_name: "M2".into(),
-                    area: 25,
-                    is_pin,
-                })
-                .collect(),
-        },
-    );
-    let motion = Motion::default();
-    let index = SceneIndex::build(&scene, &motion);
-    let mut cache = CanvasCache::default();
-    let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(100., 100.));
-    cache.prepare_with_style(
-        (
-            rect,
-            [0, 0, 100, 100],
-            1f32.to_bits(),
-            [0.; 2],
-            None,
-            CHANGED_ACCENT,
-        ),
-        &scene,
-        &index,
-        &motion,
-        &Reveal::default(),
-        [0, 0, 100, 100],
-        false,
-        &|x, y| Pos2::new(x as f32, y as f32),
-        1.,
-        &cat,
-        Default::default(),
-    );
-    let meta = super::scene3d::Metadata {
-        layers: Default::default(),
-        stack: chip_display::heuristic_layer_stack([]),
-        origin: [0; 2],
-        divisor: 1.,
-        units: None,
-    };
-    let s = super::scene3d::Scene3d::build_with_details(
-        &scene,
-        &motion,
-        &Reveal::default(),
-        Arc::new(meta),
-        100,
-        &cat,
-        Default::default(),
-        &|| true,
-    )
-    .unwrap();
-    let mut previous = 0.;
-    for (i, kind) in CellKind::LEGEND[..7].iter().rev().enumerate() {
-        assert!(cache
-            .base
-            .vertices
-            .iter()
-            .any(|v| v.color == kind.color_2d()));
-        let gpu = &s.instances[s
-            .ids
-            .iter()
-            .position(|id| *id == Some(format!("inst:{i}")))
-            .unwrap()];
-        assert_eq!(
-            gpu.fill_rgba,
-            crate::canvas_gpu::pack_rgba_u32(kind.rgba_3d())
-        );
-        assert_eq!((gpu.z0, gpu.z1), kind.z_band_3d());
-        assert!(previous < gpu.z1 && gpu.z1 < 300.);
-        previous = gpu.z1;
-    }
-    assert!(!cache
-        .base
-        .vertices
-        .iter()
-        .any(|v| v.color == CellKind::IoCell.color_2d()));
-    for alpha in [115, 235] {
-        assert!(cache.macro_io.vertices.iter().any(|v| v.color.a() == alpha));
-    }
-    assert!(cache
-        .macro_io
-        .vertices
-        .iter()
-        .any(|v| v.color == CellKind::IoCell.color_2d()));
 }

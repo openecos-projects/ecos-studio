@@ -2,15 +2,18 @@ use std::collections::HashMap;
 
 use eframe::egui;
 
+#[cfg(test)]
 #[path = "label_preparation.rs"]
 mod preparation;
 
+#[cfg(test)]
 #[path = "label_compaction.rs"]
 mod compaction;
 
 #[path = "label_measurement.rs"]
 mod measurement;
-pub(in crate::app) use measurement::{FontMeasurement, LabelMeasurement};
+
+pub(in crate::app) use measurement::LabelMeasurement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum ShapeLabelKind {
@@ -86,6 +89,23 @@ pub(super) struct ShapeLabelCollector {
 }
 
 impl ShapeLabelCollector {
+    pub(super) fn candidate_count(&self) -> usize {
+        if self.dormant.is_empty() {
+            return self.candidates.len();
+        }
+        self.dormant.len()
+            + self
+                .candidates
+                .keys()
+                .filter(|key| {
+                    self.dormant
+                        .binary_search_by(|(other, _)| other.cmp(key))
+                        .is_err()
+                })
+                .count()
+    }
+
+    #[cfg(test)]
     pub(in crate::app) fn byte_len(&self) -> usize {
         self.candidates.capacity() * std::mem::size_of::<(ShapeLabelKey, ShapeLabelCandidate)>()
             + self
@@ -104,10 +124,7 @@ impl ShapeLabelCollector {
                 })
                 .sum::<usize>()
     }
-    pub(super) fn is_empty(&self) -> bool {
-        self.candidates.is_empty()
-    }
-
+    #[cfg(test)]
     pub(super) fn insert_cached_if_winning(
         &mut self,
         key: &ShapeLabelKey,
@@ -115,8 +132,7 @@ impl ShapeLabelCollector {
         text: &str,
         kind: ShapeLabelKind,
         rank_area: f32,
-        selected: bool,
-        highlighted: bool,
+        (selected, highlighted): (bool, bool),
     ) {
         if !selected
             && !highlighted
@@ -183,12 +199,6 @@ impl ShapeLabelCollector {
     pub(super) fn clear(&mut self) {
         self.candidates.clear();
         self.dormant = Default::default();
-    }
-
-    pub(super) fn append(&mut self, other: Self) {
-        for candidate in other.candidates.into_values() {
-            self.insert(candidate);
-        }
     }
 
     #[cfg(test)]
@@ -511,20 +521,14 @@ where
     if available.x < min_size * 2.0 || available.y < min_size {
         return None;
     }
-    let mut low = 0;
-    let mut high = ((max_size - min_size) * 2.0) as i32;
-    let mut best = None;
-    while low <= high {
-        let mid = low + (high - low) / 2;
-        let size = min_size + mid as f32 * 0.5;
+    let mut size = max_size;
+    while size >= min_size {
         if let Some(measured) = measure.fit(text, size, available) {
-            best = Some((size, measured));
-            low = mid + 1;
-        } else {
-            high = mid - 1;
+            return Some((size, measured));
         }
+        size -= 0.5;
     }
-    best
+    None
 }
 
 #[cfg(test)]
@@ -952,8 +956,7 @@ mod tests {
                 "clk",
                 ShapeLabelKind::Net,
                 area,
-                selected,
-                highlighted,
+                (selected, highlighted),
             );
             assert_eq!(
                 via_cached.resolve(canvas, measure),
