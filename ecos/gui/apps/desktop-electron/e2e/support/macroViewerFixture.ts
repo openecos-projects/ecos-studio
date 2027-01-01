@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
-import { cp, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { vi } from 'vitest'
@@ -70,18 +71,16 @@ export async function macroViewerFixture(scenario: string, macroCount: 0 | 2 = 2
         .replace(/^COMPONENTS /m, rows + '\nCOMPONENTS ')
         .replace(/\bu_ram_(\d+)\b/g, 'u_sram_$1')
       await writeFile(geometry.defPath, gzipSync(floorplan))
-      const session = await service.openWorkspace({ directory: workspaceDir })
-      const regenerated = await service.defView({
-        workspaceHandle: session.workspaceHandle,
-        defPath: geometry.defPath,
-      })
-      await cp(
-        dirname(regenerated.geometryManifestPath),
-        dirname(geometry.manifestPath),
-        { recursive: true },
-      )
     }
+    // Export after the last LEF/DEF edit, including the zero-macro case.
+    // The step response and viewer must point at the same authoritative EDB.
     const session = await service.openWorkspace({ directory: workspaceDir })
+    const exported = await service.defView({
+      workspaceHandle: session.workspaceHandle,
+      defPath: geometry.defPath,
+    })
+    const manifestPath = join(dirname(geometry.defPath), 'design.edb')
+    await copyFile(exported.geometryManifestPath, manifestPath, constants.COPYFILE_EXCL)
     // ECC resolves floorplan readiness from the producing step's response.
     // The flow ledger alone cannot authorize the next step's design input.
     await writeFile(
@@ -92,7 +91,7 @@ export async function macroViewerFixture(scenario: string, macroCount: 0 | 2 = 2
         tool: 'ecc',
         attempt_id: 'step-attempt-' + randomUUID(),
         status: 'success',
-        design: { def: geometry.defPath, verilog: null, db: null },
+        design: { def: geometry.defPath, verilog: null, db: manifestPath, gds: null },
         design_states: ['floorplan'],
         outputs: {},
         design_source: null,
@@ -104,6 +103,7 @@ export async function macroViewerFixture(scenario: string, macroCount: 0 | 2 = 2
       ...geometry,
       ...seed,
       ...session,
+      manifestPath,
       binaries,
       outDir,
       projectRoot,

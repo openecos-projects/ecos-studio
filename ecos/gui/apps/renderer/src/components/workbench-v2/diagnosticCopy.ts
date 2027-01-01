@@ -633,8 +633,8 @@ export function localizeDiagnostic(
           '流程已暂停，等待手动摆放宏单元后再继续运行。',
         ),
         suggestion: label(
-          'Open Chip Viewer, arrange the hard macros inside the core, and click Save & Resume Flow.',
-          '请打开版图视图 将宏单元摆放在核心区域内，完成后点击「Save & Resume Flow」继续流程。',
+          'Place the hard macros inside the core in Chip Viewer. Save, close the viewer, then select Resume in Studio.',
+          '请在版图视图中将宏单元摆放在核心区域内。保存并关闭窗口后，回到 Studio 点击「继续运行」。',
         ),
         chips,
       }

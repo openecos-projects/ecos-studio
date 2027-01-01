@@ -70,7 +70,7 @@ it('passes an isolated progress file to native and returns progress through isOp
     expect.stringContaining(
       join('ecos/chip-viewer/target/release', 'chip-viewer-native'),
     ),
-    expect.arrayContaining(['--mode', 'replay']),
+    expect.arrayContaining(['--replay', '/workspace/replay/catalog.json']),
     expect.any(Object),
   )
   expect((await service.isOpen({ ...request, step: 'custom' })).open).toBe(true)
@@ -105,7 +105,7 @@ it('launches packaged Replay with only the bundled viewer', async () => {
   expect(fileExists.mock.calls).toEqual([[viewer]])
   expect(spawnProcess).toHaveBeenCalledWith(
     viewer,
-    expect.arrayContaining(['--mode', 'replay']),
+    expect.arrayContaining(['--replay', '/workspace/replay/catalog.json']),
     expect.any(Object),
   )
 })
@@ -155,7 +155,7 @@ it.skipIf(process.platform === 'win32')(
         isExecutable: undefined,
       })
       await expect(missing.service.open(request)).rejects.toThrow(
-        'cargo build --release -p chip-viewer-native',
+        'Run bash ecos/scripts/chip-viewer-native-wrapper.sh --build-only from the repository root.',
       )
       expect(missing.spawnProcess).not.toHaveBeenCalled()
 
@@ -171,7 +171,7 @@ it.skipIf(process.platform === 'win32')(
       })
       expect(prebuilt.spawnProcess).toHaveBeenCalledWith(
         viewerBinary,
-        expect.arrayContaining(['--mode', 'replay']),
+        expect.arrayContaining(['--replay', '/workspace/replay/catalog.json']),
         expect.any(Object),
       )
     } finally {

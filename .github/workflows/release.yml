@@ -65,7 +65,10 @@ jobs:
           extra-packages: >-
             git curl ca-certificates build-essential pkg-config
             python3 python3-venv python3-pip python3-dev
-            patchelf jq wget
+            patchelf squashfs-tools jq wget
+
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -119,6 +122,7 @@ jobs:
                   "$package" --appimage-extract resources/binaries/ecosup
                   test -x squashfs-root/resources/binaries/ecosup
                 )
+                bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$package"
                 ;;
             esac
           done
@@ -142,6 +146,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag_name || github.ref }}
+          submodules: true
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -164,15 +169,8 @@ jobs:
           git submodule update --init ecos-agent
           bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage resources
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI dependencies
         working-directory: ecos/gui
@@ -206,6 +204,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag_name || github.ref }}
+          submodules: true
 
       - name: Setup Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -228,16 +227,8 @@ jobs:
           git submodule update --init ecos-agent
           bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build chip-viewer-native
-        working-directory: ecos/chip-viewer
-        run: cargo build --release -p chip-viewer-native
-
-      - name: Stage resources
-        shell: bash
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
 
       - name: Install GUI dependencies
         working-directory: ecos/gui

@@ -1,4 +1,8 @@
-import type { ChipViewerOpenRequest, ChipViewerTheme } from '@ecos-studio/shared'
+import {
+  eccFlowStepKey,
+  type ChipViewerOpenRequest,
+  type ChipViewerTheme,
+} from '@ecos-studio/shared'
 import { currentStudioTheme } from '@/stores/themeStore'
 import { getStepMetadata } from '@/api/type'
 
@@ -36,5 +40,17 @@ export function buildChipViewerOpenRequest(
     ...(theme ? { theme } : {}),
     projectPath,
     step: getStepMetadata(step)?.path ?? step,
+  }
+}
+
+export function routeEditLabel(step: string) {
+  switch (eccFlowStepKey(step)) {
+    case 'postfloorplan':
+      return 'chipViewerEditPdn'
+    case 'routing':
+    case 'filler':
+      return 'chipViewerEditRoutes'
+    default:
+      return undefined
   }
 }

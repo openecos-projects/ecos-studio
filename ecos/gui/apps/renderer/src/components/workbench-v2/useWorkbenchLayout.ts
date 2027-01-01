@@ -1,3 +1,4 @@
+import { eccFlowStepKey } from '@ecos-studio/shared'
 import { computed, ref, type Ref } from 'vue'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
 import { useHomeSnapshots } from '@/composables/useHomeSnapshots'
@@ -28,7 +29,7 @@ export function useWorkbenchLayout(
   const opening = ref(false)
   async function openLayoutStep(
     step: string,
-    options?: { silent?: boolean; macroEdit?: boolean },
+    options?: { silent?: boolean; macroEdit?: boolean; routeEdit?: boolean },
   ): Promise<boolean> {
     if (!path.value || !step || opening.value) return false
     opening.value = true
@@ -36,6 +37,15 @@ export function useWorkbenchLayout(
     try {
       await getDesktopApi().chipViewer.open({
         ...buildChipViewerOpenRequest(path.value, step),
+        ...(options?.routeEdit
+          ? {
+              mode: 'edit' as const,
+              editDomain:
+                eccFlowStepKey(step) === 'postfloorplan'
+                  ? ('pdn' as const)
+                  : ('routing' as const),
+            }
+          : {}),
         ...(options?.macroEdit ? ({ mode: 'edit', editDomain: 'macro' } as const) : {}),
       })
       status.complete()

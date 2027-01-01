@@ -361,6 +361,27 @@ export class WorkspaceResourceService {
 
     await this.discoverReportFiles(resources, directory, errors)
     await this.describeBuckets(resources, errors)
+    const { image, geometryManifest } = resources.output
+    await Promise.all([
+      image && !image.exists && geometryManifest
+        ? this.describeFile(
+            join(directory, 'output', 'thumbnail.png'),
+            image.kind,
+            errors,
+          ).then((thumbnail) => {
+            if (thumbnail.exists) resources.output.image = thumbnail
+          })
+        : undefined,
+      geometryManifest && !geometryManifest.exists
+        ? this.describeFile(
+            join(directory, 'output', 'geometry', 'geometry.manifest'),
+            geometryManifest.kind,
+            errors,
+          ).then((manifest) => {
+            resources.output.geometryManifest = manifest
+          })
+        : undefined,
+    ])
 
     return {
       name: step.name,
@@ -990,7 +1011,7 @@ function addEccLikeResources(
   )
   resources.output.geometry = createFile(join(directory, 'output', 'geometry'), 'output')
   resources.output.geometryManifest = createFile(
-    join(directory, 'output', 'geometry', 'geometry.manifest'),
+    join(directory, 'output', 'design.edb'),
     'output',
   )
   resources.output.lef = createFile(

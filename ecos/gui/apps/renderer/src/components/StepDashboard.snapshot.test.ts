@@ -218,6 +218,9 @@ describe('StepDashboard committed Snapshot rendering', () => {
     expect(wrapper.get('.step-metrics .metric-row').text()).toContain('6,400 µm²')
     expect(wrapper.find('.data-highlights, .qor-step-list').exists()).toBe(false)
     expect(wrapper.text()).toContain('Layout preview is missing')
+    expect(
+      wrapper.get('[aria-label="Open Chip Viewer"]').attributes('disabled'),
+    ).toBeDefined()
     expect(wrapper.text()).toContain('timing_max.rpt')
     expect(wrapper.text()).toContain('MAX_125 / RCworst')
 
@@ -228,6 +231,18 @@ describe('StepDashboard committed Snapshot rendering', () => {
   })
 
   it('shows launch status while the native viewer startup request is pending', async () => {
+    const saved = detail()
+    saved.artifacts.push({
+      artifactId: 'geometry-place',
+      availability: 'available',
+      kind: 'layout_geometry',
+      name: 'design.edb',
+      stepId: 'Place',
+    })
+    testState.dashboard = {
+      ...testState.dashboard,
+      data: ref(snapshotStepDashboardData(saved)),
+    }
     let resolveOpen: ((result: object) => void) | undefined
     testState.chipViewerOpen.mockImplementation(
       () =>
@@ -263,9 +278,25 @@ describe('StepDashboard committed Snapshot rendering', () => {
     wrapper.unmount()
   })
 
-  it.each(['preFloorplan', 'macroPlacement'])(
-    'opens the macro placement edit session from %s geometry',
-    async (step) => {
+  it.each([
+    ['preFloorplan', 'preFloorplan', 'Place Macros', 'edit'],
+    ['macroPlacement', 'macroPlacement', 'Place Macros', 'edit'],
+    ['pre_floorplan', 'preFloorplan', 'Place Macros', 'edit'],
+    ['macro_placement', 'macroPlacement', 'Place Macros', 'edit'],
+    ['pre_floorplan', 'preFloorplan', 'Open Chip Viewer', 'view'],
+    ['post_floorplan', 'postFloorplan', 'Open Chip Viewer', 'view'],
+    ['placement', 'place', 'Open Chip Viewer', 'view'],
+    ['diff_sizing', 'diff_sizing', 'Open Chip Viewer', 'view'],
+    ['cts', 'CTS', 'Open Chip Viewer', 'view'],
+    ['routing', 'route', 'Open Chip Viewer', 'view'],
+    ['routing', 'route', 'Edit routes', 'edit'],
+    ['post_floorplan', 'postFloorplan', 'Edit PDN', 'edit'],
+    ['filler', 'filler', 'Edit routes', 'edit'],
+    ['filler', 'filler', 'Open Chip Viewer', 'view'],
+    ['drc', 'drc', 'Open Chip Viewer', 'view'],
+  ])(
+    'launches Chip Viewer for %s as %s using %s',
+    async (step, requestStep, button, mode) => {
       const layoutDetail = detail()
       layoutDetail.step = {
         stepId: step,
@@ -277,7 +308,7 @@ describe('StepDashboard committed Snapshot rendering', () => {
         artifactId: `geometry-${step}`,
         availability: 'available',
         kind: 'layout_geometry',
-        name: `gcd_${step}`,
+        name: 'design.edb',
         stepId: step,
       })
       testState.projected = []
@@ -307,14 +338,14 @@ describe('StepDashboard committed Snapshot rendering', () => {
         },
       })
 
-      const viewerButton = wrapper.get('[aria-label="Open Chip Viewer"]')
-      await viewerButton.trigger('click')
+      await wrapper.get(`[aria-label="${button}"]`).trigger('click')
 
       expect(testState.chipViewerOpen).toHaveBeenCalledWith({
-        mode: 'view',
+        mode,
         projectPath: '/project/ws-a',
-        step,
+        step: requestStep,
       })
+      wrapper.unmount()
     },
   )
 

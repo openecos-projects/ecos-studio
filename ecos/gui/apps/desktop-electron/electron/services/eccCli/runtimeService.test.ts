@@ -1745,6 +1745,47 @@ describe('ECC CLI Workspace configuration boundary', () => {
     )
   })
 
+  it('reads ECCDB history and adopts a restored database without a legacy manifest', async () => {
+    const service = serviceWithSession()
+    const directory = await mkdtemp(join(tmpdir(), 'ecc-route-restore-'))
+    temporaryDirectories.push(directory)
+    ;(service as any).sessions.get('handle-1').directory = directory
+    const db = join(directory, 'design.edb')
+    await writeFile(db, 'EDB')
+    const result = { database_path: db, workspace_revision: 5, ok: true }
+    const history = {
+      schema_version: 2,
+      step: 'routing',
+      backend: 'eccdb',
+      ops: [
+        { revision: 1, applied_count: 2 },
+        { revision: 3, applied_count: 1 },
+      ],
+    }
+    const run = vi
+      .spyOn(EccCliProcess.prototype, 'run')
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify([history]),
+      })
+      .mockResolvedValue({ exitCode: 0, stderr: '', stdout: JSON.stringify([result]) })
+    await expect(service.readLayoutEditHistory('handle-1', 'routing')).resolves.toEqual({
+      count: 3,
+      revisions: [1, 3],
+    })
+    await expect(
+      service.resetLayoutWireEdits({
+        workspaceHandle: 'handle-1',
+        step: 'routing',
+        commandId: 'undo-1',
+        expectedWorkspaceRevision: 4,
+        previous: true,
+      }),
+    ).resolves.toMatchObject({ database_path: db, workspace_revision: 5 })
+    expect(run.mock.calls[1]?.[0].slice(0, 3)).toEqual(['edit', 'reset', '--previous'])
+  })
+
   it('passes wire patches on stdin, verifies without mutation, and adopts committed revisions', async () => {
     const service = serviceWithSession()
     const directory = await mkdtemp(join(tmpdir(), 'ecc-wire-edit-'))
@@ -1919,6 +1960,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
 
     await service.importMacroPlacements({
       commandId: 'viewer-save-1',
+      commitStepOutput: true,
       expectedWorkspaceRevision: 4,
       tcl: 'placeInstance u_ram0 10 20 R0\n',
       workspaceHandle: 'handle-1',
@@ -1938,6 +1980,7 @@ describe('ECC CLI Workspace configuration boundary', () => {
         '--command-id',
         'viewer-save-1',
         '--no-wait',
+        '--commit-step-output',
         '--plain',
       ],
       {
@@ -1949,49 +1992,51 @@ describe('ECC CLI Workspace configuration boundary', () => {
 })
 
 describe('ECC CLI DEF View', () => {
-  it('reuses the open Workspace and returns its geometry manifest', async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-defview-'))
-    temporaryDirectories.push(projectRoot)
-    const workspaceDirectory = join(projectRoot, 'ws_1')
-    const defPath = join(projectRoot, 'selected.def.gz')
-    const geometryManifestPath = join(
-      workspaceDirectory,
-      'defview',
-      'output',
-      'geometry',
-      'geometry.manifest',
-    )
-    await writeFile(defPath, 'VERSION 5.8 ;\n')
-    const commands: string[][] = []
-    vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
-      commands.push([...args])
-      await mkdir(join(workspaceDirectory, 'defview', 'output', 'geometry'), {
-        recursive: true,
+  it.each(['design.edb', 'layout.edb', 'geometry/geometry.manifest'])(
+    'reuses the open Workspace and returns DEF View geometry from %s',
+    async (filename) => {
+      const projectRoot = await mkdtemp(join(tmpdir(), 'ecc-defview-'))
+      temporaryDirectories.push(projectRoot)
+      const workspaceDirectory = join(projectRoot, 'ws_1')
+      const defPath = join(projectRoot, 'selected.def.gz')
+      const geometryManifestPath = join(workspaceDirectory, 'defview', 'output', filename)
+      await writeFile(defPath, 'VERSION 5.8 ;\n')
+      const commands: string[][] = []
+      vi.spyOn(EccCliProcess.prototype, 'run').mockImplementation(async (args) => {
+        commands.push([...args])
+        await mkdir(join(workspaceDirectory, 'defview', 'output', 'geometry'), {
+          recursive: true,
+        })
+        await writeFile(geometryManifestPath, 'geometry')
+        return { exitCode: 0, stderr: '', stdout: '' }
       })
-      await writeFile(geometryManifestPath, 'schema_version=1\n')
-      return { exitCode: 0, stderr: '', stdout: '' }
-    })
-    const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
-    ;(service as any).sessions.set('handle-1', {
-      directory: workspaceDirectory,
-      handle: 'handle-1',
-      projectRoot,
-      workspaceId: 'ws_1',
-      workspaceRevision: 4,
-    })
+      const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })
+      ;(service as any).sessions.set('handle-1', {
+        directory: workspaceDirectory,
+        handle: 'handle-1',
+        projectRoot,
+        workspaceId: 'ws_1',
+        workspaceRevision: 4,
+      })
 
-    await expect(
-      service.defView({ defPath, workspaceHandle: 'handle-1' }),
-    ).resolves.toEqual({
-      defPath,
-      directory: join(workspaceDirectory, 'defview'),
-      geometryManifestPath,
-      workspaceHandle: 'handle-1',
-    })
-    expect(commands).toEqual([
-      workspaceDefViewArgs({ defPath, projectRoot, workspaceId: 'ws_1' }),
-    ])
-  })
+      const result = service.defView({ defPath, workspaceHandle: 'handle-1' })
+      if (filename.endsWith('.edb')) {
+        await expect(result).resolves.toEqual({
+          defPath,
+          directory: join(workspaceDirectory, 'defview'),
+          geometryManifestPath,
+          workspaceHandle: 'handle-1',
+        })
+      } else {
+        await expect(result).rejects.toThrow(
+          'DEF View did not generate an authoritative ECCDB design',
+        )
+      }
+      expect(commands).toEqual([
+        workspaceDefViewArgs({ defPath, projectRoot, workspaceId: 'ws_1' }),
+      ])
+    },
+  )
 
   it('rejects non-DEF inputs before invoking the CLI', async () => {
     const run = vi.spyOn(EccCliProcess.prototype, 'run')
@@ -2019,8 +2064,7 @@ describe('ECC CLI DEF View', () => {
       workspaceDirectory,
       'defview',
       'output',
-      'geometry',
-      'geometry.manifest',
+      'design.edb',
     )
     await writeFile(defPath, 'VERSION 5.8 ;\n')
     let releaseFirst!: () => void
@@ -2039,7 +2083,7 @@ describe('ECC CLI DEF View', () => {
         await mkdir(join(workspaceDirectory, 'defview', 'output', 'geometry'), {
           recursive: true,
         })
-        await writeFile(geometryManifestPath, 'schema_version=1\n')
+        await writeFile(geometryManifestPath, 'fixture design')
         return { exitCode: 0, stderr: '', stdout: '' }
       })
     const service = new EccCliRuntimeService({ resolveLaunch: vi.fn() })

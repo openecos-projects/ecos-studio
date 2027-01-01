@@ -616,6 +616,10 @@ export interface DesktopBridgeServices {
     releaseWorkspace(
       request: EccWorkspaceHandleRequest,
     ): Promise<{ ok: boolean; retained?: boolean }>
+    readLayoutEditHistory(
+      workspaceHandle: string,
+      step: string,
+    ): Promise<{ count: number; revisions?: number[] }>
     resetLayoutWireEdits(
       request: EccLayoutEditResetRequest,
     ): Promise<EccLayoutEditResetResult>
@@ -3593,17 +3597,17 @@ export function registerIpc(
   }
 
   handle(desktopApiIpcChannels.workspaceReadLayoutEditSummary, async (event, request) => {
-    const { directory, step } = ownedEditScope(event, request)
-    const base = join(directory, 'config', `edit_${step}`)
-    const json = await services.workspaceService.readOptionalProjectTextFile(
-      base + '.json',
+    const { directory, step, workspaceHandle } = ownedEditScope(event, request)
+    const history = await services.eccRuntimeService.readLayoutEditHistory(
+      workspaceHandle,
+      step,
     )
-    if (json === null) return null
-    const patch: unknown = JSON.parse(json)
-    if (!isRecord(patch) || !Array.isArray(patch.ops))
-      throw new Error('Invalid saved layout edit history.')
-    const tcl = await services.workspaceService.readOptionalProjectTextFile(base + '.tcl')
-    return { count: patch.ops.length, tcl: tcl ?? '' }
+    if (!history.count) return null
+    if (history.revisions) return { ...history, tcl: '' }
+    const tcl = await services.workspaceService.readOptionalProjectTextFile(
+      join(directory, 'config', `edit_${step}.tcl`),
+    )
+    return { count: history.count, tcl: tcl ?? '' }
   })
 
   handle(desktopApiIpcChannels.workspaceResetLayoutEdits, async (event, request) => {
@@ -3612,6 +3616,7 @@ export function registerIpc(
       throw new Error('Layout reset requires the active workspace.')
     if (
       !isRecord(request) ||
+      (request.previous !== undefined && typeof request.previous !== 'boolean') ||
       typeof request.commandId !== 'string' ||
       !request.commandId.trim() ||
       typeof request.expectedWorkspaceRevision !== 'number' ||
@@ -3620,6 +3625,7 @@ export function registerIpc(
     )
       throw new Error('Invalid layout reset request.')
     const mutation = {
+      ...(request.previous ? { previous: true } : {}),
       workspaceHandle,
       step,
       commandId: request.commandId,

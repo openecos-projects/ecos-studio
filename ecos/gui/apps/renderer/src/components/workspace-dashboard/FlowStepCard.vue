@@ -64,7 +64,7 @@
       </span>
     </header>
     <div class="step-compact-body">
-      <div class="step-visual">
+      <div class="step-visual" :title="layoutTitle">
         <div v-if="ownLayout?.url" class="step-thumb-frame">
           <img
             :src="ownLayout.url"
@@ -219,6 +219,14 @@ const ownLayout = computed(() =>
 const macroPlacementSourceAvailable = computed(
   () => !ownLayout.value && isUsableLayoutThumbnail(props.step.macroPlacementSource),
 )
+const layoutTitle = computed(() => {
+  if (macroPlacementSourceAvailable.value) {
+    return t('flowStepPlaceMacrosTitle')
+  }
+  return ownLayout.value
+    ? t('flowStepOpenChipViewer', { step: stepTitle.value })
+    : (props.step.thumbnail?.reason ?? t('flowStepNoLayout'))
+})
 </script>
 
 <style scoped>

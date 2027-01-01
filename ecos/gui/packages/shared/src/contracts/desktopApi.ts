@@ -447,7 +447,7 @@ export interface DesktopApi {
     ): Promise<EccLayoutEditResetResult>
     readLayoutEditSummary(
       request: Pick<EccLayoutEditResetRequest, 'workspaceHandle' | 'step'>,
-    ): Promise<{ count: number; tcl: string } | null>
+    ): Promise<{ count: number; tcl: string; revisions?: number[] } | null>
     runFastcheck(input: WorkspaceFastcheckRequest): Promise<FastcheckResult>
     isProjectDirectory(path: string): Promise<boolean>
     openOrFocus(path: string): Promise<WorkspaceOpenOrFocusResult>

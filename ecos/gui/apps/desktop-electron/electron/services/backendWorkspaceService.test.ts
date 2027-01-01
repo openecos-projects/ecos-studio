@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   projectManifestForPresentation,
   validateEngineeringSnapshot,
+  type EccEngineeringAnalysisArtifactRef,
   type EccEngineeringMetric,
   type EccEngineeringSnapshot,
   type WorkspaceResourceIndex,
@@ -1919,16 +1920,66 @@ describe('BackendWorkspaceService', () => {
     })
   })
 
-  it('reads a declared layout Artifact by identity and Snapshot revision', async () => {
+  it('never reads an invalidated layout from the current snapshot', async () => {
+    const snapshot = engineeringSnapshot()
+    snapshot.workspaceRevision = 2
+    snapshot.stalePredecessor = { workspaceRevision: 1, invalidatedStepIds: ['Place'] }
+    const artifacts: EccEngineeringAnalysisArtifactRef[] = [
+      {
+        artifactId: 'layout-place',
+        availability: 'stale',
+        kind: 'layout_image',
+        name: 'gcd_Place.png',
+        reference: 'Place_ecc/output/gcd_Place.png',
+        stepId: 'Place',
+      },
+    ]
+    snapshot.artifacts = artifacts
+    const readVerifiedArtifact = vi.fn()
+    const service = new BackendWorkspaceService({
+      projectManagementReadService: {
+        ...persistedReadService(snapshot),
+        readVerifiedArtifact,
+      },
+      workspaceRootProvider: workspaceRootProvider(),
+    })
+    const overview = await runWithWindowScope(50, () => service.getOverview())
+    expect(overview).toMatchObject({
+      overview: {
+        artifacts: {
+          status: 'ready',
+          data: { items: [{ artifactId: 'layout-place', availability: 'stale' }] },
+        },
+      },
+    })
+    const result = await runWithWindowScope(50, () =>
+      service.getArtifact({
+        artifactId: 'layout-place',
+        workspaceContextId: overview.workspaceContextId,
+        workspaceRevision: 2,
+      }),
+    )
+    expect(result.workspaceRevision).toBe(2)
+    expect(result.artifact).toMatchObject({
+      status: 'unavailable',
+      issues: [{ code: 'ARTIFACT_REFERENCE_MISSING' }],
+    })
+    expect(readVerifiedArtifact).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['layout_image', 'gcd_Place.png'],
+    ['layout_thumbnail', 'thumbnail.png'],
+  ])('reads %s by artifact ID and Snapshot revision', async (kind, name) => {
     const snapshot = engineeringSnapshot()
     snapshot.workspaceRevision = 2
     snapshot.artifacts = [
       {
         artifactId: 'layout-place',
         availability: 'available',
-        kind: 'layout_image',
-        name: 'gcd_Place.png',
-        reference: 'Place_ecc/output/gcd_Place.png',
+        kind,
+        name,
+        reference: `Place_ecc/output/${name}`,
         sizeBytes: 3,
         stepId: 'Place',
       },
@@ -1968,7 +2019,7 @@ describe('BackendWorkspaceService', () => {
 
     expect(projectManagementReadService.readVerifiedArtifact).toHaveBeenCalledWith({
       artifact: {
-        reference: 'Place_ecc/output/gcd_Place.png',
+        reference: `Place_ecc/output/${name}`,
       },
       projectRoot: '/project',
       workspacePath: '/project/ws-a',
@@ -1993,7 +2044,7 @@ describe('BackendWorkspaceService', () => {
     )
     expect(projectManagementReadService.readVerifiedArtifact).toHaveBeenLastCalledWith({
       artifact: {
-        reference: 'Place_ecc/output/gcd_Place.png',
+        reference: `Place_ecc/output/${name}`,
       },
       projectRoot: '/project',
       workspacePath: '/project/ws-a',
@@ -2894,6 +2945,11 @@ describe('BackendWorkspaceService', () => {
               schema_version: 1,
               layout: {
                 die_area: 2724.2,
+                utilization_schema_version: 1,
+                row_area: 2300,
+                usable_row_area: 2200,
+                filler_area: 500,
+                overlap_excess_area: 0,
                 die_usage: 0.2536,
                 die_width: 51.4,
                 die_height: 53,
@@ -3002,7 +3058,15 @@ describe('BackendWorkspaceService', () => {
             },
           ],
           database: {
-            layout: { dieArea: 2724.2, coreUsage: 0.2975, dbu: 1000 },
+            layout: {
+              dieArea: 2724.2,
+              coreUsage: 0.2975,
+              dbu: 1000,
+              rowArea: 2300,
+              usableRowArea: 2200,
+              fillerArea: 500,
+              overlapExcessArea: 0,
+            },
             statistics: { ioPins: 54, instances: 1064, nets: 337, pdn: 2 },
             instanceClasses: [{ kind: 'logic', count: 301, pinCount: 1078 }],
             instanceTotal: { count: 1064, area: 2322 },

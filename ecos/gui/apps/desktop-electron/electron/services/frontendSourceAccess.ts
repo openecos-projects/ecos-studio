@@ -238,6 +238,7 @@ export async function saveSharedRtl(
     if (
       after.ino !== before.ino ||
       after.dev !== before.dev ||
+      after.size !== before.size ||
       after.ctimeMs !== before.ctimeMs
     )
       throw new Error('The source changed on disk. Reload before saving.')

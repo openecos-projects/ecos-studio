@@ -591,6 +591,12 @@ function databaseFactsFromSummary(value: unknown): WorkspaceDatabaseFacts | null
       effectiveStdCellUtilization: finiteNumber(layout?.std_cell_utilization),
       corePhysicalOccupancy: finiteNumber(layout?.core_physical_occupancy),
       diePhysicalOccupancy: finiteNumber(layout?.die_physical_occupancy),
+      ...(layout?.utilization_schema_version === 1 && {
+        rowArea: finiteNumber(layout.row_area),
+        usableRowArea: finiteNumber(layout.usable_row_area),
+        fillerArea: finiteNumber(layout.filler_area),
+        overlapExcessArea: finiteNumber(layout.overlap_excess_area),
+      }),
       coreWidth: finiteNumber(layout?.core_width),
       coreHeight: finiteNumber(layout?.core_height),
       dbu: finiteNumber(layout?.dbu),
@@ -819,6 +825,7 @@ export async function readWorkspaceArtifact(
     artifact.availability !== 'available' ||
     ![
       'layout_image',
+      'layout_thumbnail',
       'sta_timing_issues',
       'timing_paths',
       'timing_summary',
@@ -886,7 +893,9 @@ export async function readWorkspaceArtifact(
           ? 'text/plain'
           : 'application/json',
       name: artifact.name,
-      ...(artifact.kind === 'layout_image' ? { bytes: read.bytes } : {}),
+      ...(artifact.kind === 'layout_image' || artifact.kind === 'layout_thumbnail'
+        ? { bytes: read.bytes }
+        : {}),
       ...(text === undefined ? {} : { text }),
       ...(parsedQorHotspots ? { hotspots: parsedQorHotspots } : {}),
       ...(parsedQorSummary ? { summary: parsedQorSummary } : {}),

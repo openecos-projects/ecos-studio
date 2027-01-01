@@ -38,6 +38,7 @@ import {
   staOverviewFromSnapshot,
 } from './snapshotFlowInsights'
 import { designStatistics, physicalInsights } from './stepDashboardPhysicalSnapshot'
+import { preferredSnapshotLayoutImage } from './snapshotLayoutImage'
 
 export interface StepDashboardReport {
   artifactId: string
@@ -303,12 +304,13 @@ export function snapshotStepDashboardData(
     timingAnalysis: sta.timing,
     layoutUrl: null,
     layoutAvailability:
-      detail.artifacts.find((artifact) => artifact.kind === 'layout_image')
-        ?.availability ?? null,
+      preferredSnapshotLayoutImage(detail.artifacts)?.availability ?? null,
     designStatis: designStatistics(detail),
     hasGeometry: detail.artifacts.some(
       (artifact) =>
-        artifact.kind === 'layout_geometry' && artifact.availability === 'available',
+        artifact.kind === 'layout_geometry' &&
+        !artifact.materializable &&
+        artifact.availability === 'available',
     ),
     reports: detail.artifacts
       .filter(

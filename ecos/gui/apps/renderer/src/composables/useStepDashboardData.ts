@@ -12,6 +12,7 @@ import { useWorkspace } from '@/composables/useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
 import { mapWithConcurrency } from '@/views/project-management/asyncConcurrency'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { preferredSnapshotLayoutImage } from './snapshotLayoutImage'
 import {
   snapshotStepDashboardData,
   applyTimingArtifacts,
@@ -252,7 +253,7 @@ export function useStepDashboardData() {
         return artifact.artifact.data
       }
       const available = artifacts.filter((a) => a.availability === 'available')
-      const layout = available.find((a) => a.kind === 'layout_image')
+      const layout = preferredSnapshotLayoutImage(available)
       const timingPathArtifacts = new Map<string, WorkspaceArtifactDescriptor>()
       for (const descriptor of available) {
         if (descriptor.kind === 'timing_paths' && descriptor.timingCorner) {

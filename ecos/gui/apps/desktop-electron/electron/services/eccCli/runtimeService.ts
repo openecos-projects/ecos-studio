@@ -7,7 +7,13 @@ import {
 import { checkCapabilities } from '../cliSelfCheck'
 import { isDeepStrictEqual } from 'node:util'
 import { writeLegacyEccDbConfig } from './legacyEccDbConfig'
-import { runLayoutEdit, verificationReceipt } from './layoutEdits'
+import {
+  publishRouteSnapshot,
+  type RouteSnapshotRequest,
+  readEditHistory,
+  runLayoutEdit,
+  verificationReceipt,
+} from './layoutEdits'
 import { RunTelemetryTail } from './runTelemetry'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -33,6 +39,7 @@ import {
   resolve,
 } from 'node:path'
 import { MPC66_V1_INTERFACE } from '@ecos-studio/shared'
+import { findEccdbSnapshot } from '../eccdbSnapshotReader'
 import type {
   EccLayoutEditApplyRequest,
   EccLayoutEditApplyResult,
@@ -1269,6 +1276,13 @@ export class EccCliRuntimeService {
     })
   }
 
+  async readLayoutEditHistory(workspaceHandle: string, step: string) {
+    const session = this.requireSession(workspaceHandle)
+    return this.parameterAccess.run(session.directory, 'read', () =>
+      readEditHistory(this.cli, session, step),
+    )
+  }
+
   async resetLayoutWireEdits(
     request: EccLayoutEditResetRequest,
   ): Promise<EccLayoutEditResetResult> {
@@ -1291,24 +1305,25 @@ export class EccCliRuntimeService {
     session: WorkspaceSession,
     receipt: Record<string, unknown>,
   ): Promise<EccLayoutEditResetResult> {
+    const native = receipt.database_path !== undefined
+    const path = native ? receipt.database_path : receipt.geometry_manifest_path
+    const expected = native ? 'design.edb' : 'geometry.manifest'
     if (
-      typeof receipt.geometry_manifest_path !== 'string' ||
-      !receipt.geometry_manifest_path.trim() ||
-      receipt.ok === false
+      receipt.ok === false ||
+      typeof path !== 'string' ||
+      !isAbsolute(path) ||
+      basename(path) !== expected
     )
       throw new Error('ECC did not confirm a published layout snapshot.')
-    if (
-      !isAbsolute(receipt.geometry_manifest_path) ||
-      basename(receipt.geometry_manifest_path) !== 'geometry.manifest'
-    ) {
-      throw new Error('ECC returned an invalid layout geometry manifest path.')
-    }
     const [geometryManifest, workspaceRoot] = await Promise.all([
-      realpath(receipt.geometry_manifest_path),
+      realpath(path),
       realpath(session.directory),
     ])
-    if (!isPathWithinRoot(geometryManifest, workspaceRoot))
-      throw new Error('ECC layout geometry manifest is outside the workspace.')
+    if (
+      basename(geometryManifest) !== expected ||
+      !isPathWithinRoot(geometryManifest, workspaceRoot)
+    )
+      throw new Error('ECC layout snapshot is outside the workspace.')
     const revision = receipt.workspace_revision
     if (revision === undefined) await this.refreshSessionRevision(session)
     else if (
@@ -1319,13 +1334,29 @@ export class EccCliRuntimeService {
       session.workspaceRevision = Math.max(session.workspaceRevision, revision)
     else throw new Error('Invalid workspace revision in ECC layout edit receipt.')
     return {
-      geometry_manifest_path: geometryManifest,
+      ...(native
+        ? { database_path: geometryManifest }
+        : { geometry_manifest_path: geometryManifest }),
       workspace_revision: revision ?? session.workspaceRevision,
     }
   }
 
+  async publishRouteSnapshot(request: RouteSnapshotRequest) {
+    const session = this.requireSession(request.workspaceHandle)
+    this.assertProjectWritable(session.projectRoot)
+    return this.parameterAccess.run(session.directory, 'write', async () => {
+      const receipt = await publishRouteSnapshot(this.cli, session, request)
+      session.workspaceRevision = Math.max(
+        session.workspaceRevision,
+        receipt.workspaceRevision,
+      )
+      return receipt
+    })
+  }
+
   async importMacroPlacements(request: {
     commandId: string
+    commitStepOutput?: boolean
     expectedWorkspaceRevision: number
     tcl: string
     workspaceHandle: string
@@ -1347,6 +1378,7 @@ export class EccCliRuntimeService {
           '--command-id',
           request.commandId,
           '--no-wait',
+          ...(request.commitStepOutput ? ['--commit-step-output'] : []),
           '--plain',
         ],
         { cwd: session.projectRoot, stdin: request.tcl },
@@ -1609,16 +1641,14 @@ export class EccCliRuntimeService {
         { cwd: session.projectRoot },
       )
       const directory = join(session.directory, 'defview')
-      const geometryManifestPath = join(
-        directory,
-        'output',
-        'geometry',
-        'geometry.manifest',
+      const outputDirectory = join(directory, 'output')
+      const geometryManifestPath = await findEccdbSnapshot(
+        outputDirectory,
+        session.directory,
       )
-      const manifest = await stat(geometryManifestPath).catch(() => null)
-      if (!manifest?.isFile()) {
+      if (!geometryManifestPath) {
         throw new Error(
-          `DEF View did not generate a geometry manifest: ${geometryManifestPath}`,
+          `DEF View did not generate an authoritative ECCDB design in ${outputDirectory}.`,
         )
       }
       return {

@@ -67,12 +67,11 @@ ALL_DECISIONS = (
 DEPENDENCIES = (VIEWER, BUNDLES, RUNTIME, GUI_P0, MATRIX, NATIVE)
 
 CURATED_PIXEL_TESTS = (
-    "axis_raster_integer_strokes_match_original_gl_at_fractional_positions_and_clips",
-    "texture_batch_all_managed_masks_and_ordered_alpha_are_byte_exact_at_fractional_dpr",
-    "layer_schedule_actual_gl_matches_baseline_with_translucent_overlapping_layers",
-    "initial_progress_does_not_starve_visible_layers_behind_layer_zero",
-    "retained_regions_match_fresh_gl_at_every_declared_pixel_after_interrupted_pans",
-    "initial_progress_real_gl_seeds_preserve_textures_and_exact_completion_order",
+    "canvas_pipeline_accepts_visibility_uniforms",
+    "staged_reveal_preserves_background_at_uncovered_samples_in_both_draw_orders",
+    "test_canvas_3d_render_pass_execution_all_styles",
+    "test_grid_vbo_and_pipeline_creation",
+    "interaction_preserves_every_fill_pattern_pixel",
 )
 
 
@@ -748,6 +747,9 @@ class PathFilterBehaviorTests(unittest.TestCase):
             # Chip Viewer-only PR triggers native E2E + AppImage, skips gui-p0 and flow.
             (["ecos/chip-viewer/apps/chip-viewer-native/src/main.rs"],
              {"chip_viewer"}, False, False, True, True),
+            (["ecos/scripts/chip-viewer-eccdb.sh"], {"chip_viewer", "build"}, False, False, True, True),
+            (["ecos/scripts/test-chip-viewer-eccdb.sh"], {"chip_viewer", "build"}, False, False, True, True),
+            (["ecos/scripts/stage-chip-viewer-linux.sh"], {"chip_viewer", "build"}, False, False, True, True),
         ]
         for files, expected_filters, exp_p0, exp_flow, exp_native, exp_appimage in cases:
             with self.subTest(files=files):
@@ -816,6 +818,19 @@ class WorkflowTests(unittest.TestCase):
         tests_step = step("chip-viewer-rust", "Run Rust Tests")
         pixel_step = step("chip-viewer-rust", "Run Curated Render Pixel Smoke Tests")
 
+        setup = step("chip-viewer-rust", "Setup native ECCDB")
+        build = step("chip-viewer-rust", "Build native ECCDB")
+        self.assertIn("uses: ./.github/actions/setup-chip-viewer-linux", setup)
+        self.assertIn("build_viewer_eccdb", build)
+        for variable in ("ECCDB_SOURCE_DIR", "ECCDB_BUILD_DIR", "LD_LIBRARY_PATH"):
+            self.assertRegex(build, rf'echo "{variable}=.+?" >> "\$GITHUB_ENV"')
+        self.assertLess(rust.index(setup), rust.index(build))
+        self.assertLess(rust.index(build), rust.index(clippy_step))
+        self.assertIn("test-chip-viewer-eccdb.sh", step("chip-viewer-rust", "Test the offline ECCDB checkout"))
+        smoke = step("chip-viewer-rust", "Test workspace and AppImage smoke scripts")
+        for script in ("workspace", "appimage"):
+            self.assertIn(f"test-chip-viewer-{script}-smoke.sh", smoke)
+
         self.assertIn("cargo fmt --all -- --check", fmt_step)
         self.assertIn("cargo clippy --workspace --all-targets -- -D warnings", clippy_step)
         self.assertIn(
@@ -833,8 +848,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("cargo test --workspace", tests_step)
         self.assertIn("LIBGL_ALWAYS_SOFTWARE: '1'", pixel_step)
         self.assertIn("cargo test -p chip-viewer-native --features render-pixel-tests --", pixel_step)
-        for test_name in CURATED_PIXEL_TESTS:
-            self.assertIn(test_name, pixel_step)
+        result = run_step(pixel_step, {}, prelude='cargo() { echo "$@"; }')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(" -- ", 1)[1].split(), list(CURATED_PIXEL_TESTS))
 
         self.assertLess(rust.index(fmt_step), rust.index(clippy_step))
         self.assertLess(rust.index(clippy_step), rust.index(tests_step))
@@ -849,10 +865,10 @@ class WorkflowTests(unittest.TestCase):
         for name, packages in {
             "gui-checks": "xvfb libasound2",
             "chip-viewer-rust": "libgl1-mesa-dri libgl1 libegl1 libegl-mesa0",
-            LINUX: "jq",
+            LINUX: "jq squashfs-tools",
             GUI_P0: "xvfb jq lbzip2",
             MATRIX: "xvfb jq lbzip2",
-            NATIVE: ("xvfb jq lbzip2 at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl "
+            NATIVE: ("xvfb x11-utils jq lbzip2 at-spi2-core dbus python3-gi python3-pil gir1.2-atspi-2.0 libx11-protocol-perl "
                      "libgl1-mesa-dri libgl1 libegl1 libegl-mesa0 libglib2.0-bin libxkbcommon-x11-0"),
         }.items():
             with self.subTest(job=name):
@@ -888,26 +904,72 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("git rev-parse HEAD:ecos/chip-viewer", action)
         self.assertIn("^[0-9a-fA-F]{40}$", action)
         self.assertIn("uses: actions/cache/restore@v4", action)
-        self.assertIn("key: chip-viewer-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.ci-fast-release }}-"
-                      "${{ hashFiles('.github/actions/setup-rust-cache/action.yml', "
-                      "'.github/actions/build-chip-viewer-cached/action.yml') }}-${{ steps.meta.outputs.sha }}", action)
+        key = next(line for line in action.splitlines() if "key: chip-viewer-stage-" in line)
+        for token in ("runner.os", "runner.arch", "inputs.ci-fast-release", "steps.meta.outputs.sha",
+                      "hashFiles(", "ecos/chip-viewer/ecc-tools.rev", "ecos/scripts/chip-viewer-eccdb.sh",
+                      "ecos/scripts/stage-chip-viewer-linux.sh", ".github/actions/setup-rust-cache/action.yml",
+                      ".github/actions/setup-chip-viewer-linux/action.yml", ".github/actions/build-chip-viewer-cached/action.yml"):
+            self.assertIn(token, key)
+        stage_path = "path: ${{ runner.temp }}/chip-viewer-stage"
+        self.assertEqual(action.count(stage_path), 2)
         self.assertIn("uses: actions/cache/save@v4", action)
-        self.assertIn("key: ${{ steps.bin_cache.outputs.cache-primary-key }}", action)
-        verify = action.index("- name: Verify Chip Viewer Binary")
-        save = action.index("- name: Save Chip Viewer Binary")
-        self.assertLess(action.index("cargo build --release"), verify)
-        self.assertLess(verify, save)
-        self.assertNotIn("if:", action[verify:save])
-        self.assertIn("name: chip-viewer-native-linux-x86_64", step(VIEWER, "Upload Native Chip Viewer"))
-        for name in (VIEWER, *CROSS):
-            with self.subTest(job=name):
-                binary = "chip-viewer-native.exe" if name == "build-windows" else "chip-viewer-native"
-                build = step(name, "Build Native Chip Viewer")
-                self.assertIn("uses: ./.github/actions/build-chip-viewer-cached", build)
-                self.assertIn(f"          binary-name: {binary}", build.splitlines())
-                self.assertIn("ci-fast-release: 'true'", build)
-                self.assertNotIn("setup-rust-cache", job(name))
-                self.assertNotIn("cargo build", job(name))
+        self.assertIn("key: ${{ steps.stage_cache.outputs.cache-primary-key }}", action)
+        for title in ("Setup native ECCDB", "Install patchelf", "Set Up Rust",
+                      "Build and Stage Native Chip Viewer", "Save Chip Viewer Stage"):
+            block = action.split(f"- name: {title}\n", 1)[1].split("- name:", 1)[0]
+            self.assertIn("if: ${{ steps.stage_cache.outputs.cache-hit != 'true' }}", block)
+        ordered = (
+            "actions/cache/restore@v4", "uses: ./.github/actions/setup-chip-viewer-linux",
+            "apt-get install -y patchelf", "build_viewer_eccdb",
+            "cargo build --locked --release -p chip-viewer-native",
+            "cargo build --locked --release -p chip-view-backend --example stage_route --example stage_macros",
+            "bash ecos/scripts/stage-chip-viewer-linux.sh", "patchelf --force-rpath --set-rpath '$ORIGIN/../eccdb'",
+            "- name: Verify Chip Viewer Stage", "actions/cache/save@v4",
+        )
+        positions = [action.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions))
+        build = step(VIEWER, "Build Native Chip Viewer")
+        self.assertIn("uses: ./.github/actions/build-chip-viewer-cached", build)
+        self.assertIn("ci-fast-release: 'true'", build)
+        upload = step(VIEWER, "Upload Native Chip Viewer")
+        self.assertIn("name: chip-viewer-native-linux-x86_64", upload)
+        self.assertIn(stage_path, upload)
+
+    def test_cached_viewer_requires_complete_stage_even_on_cache_hit(self):
+        action = (ACTIONS / "build-chip-viewer-cached/action.yml").read_text()
+        verify = action.split("- name: Verify Chip Viewer Stage", 1)[1].split("- name:", 1)[0]
+        self.assertNotIn("if:", verify)
+        script = dedent(verify.split("run: |", 1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "chip-viewer-stage"
+            files = ("chip-viewer-native", "examples/stage_route", "examples/stage_macros",
+                     "eccdb/libeccdb_core.so.1", "eccdb/libxxhash.so.0", "eccdb/libzstd.so.1")
+            for name in files:
+                path = stage / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("#!/bin/sh\nexit 0\n")
+                path.chmod(0o755)
+            for missing in (None, *files):
+                with self.subTest(missing=missing):
+                    if missing:
+                        (stage / missing).rename(stage / "removed")
+                    result = subprocess.run(["bash", "-c", script], env={"RUNNER_TEMP": tmp},
+                                            capture_output=True, text=True)
+                    if missing:
+                        (stage / "removed").rename(stage / missing)
+                    self.assertEqual(result.returncode == 0, missing is None, result.stderr)
+
+    def test_cross_platform_viewer_packaging(self):
+        for workflow, name in product((CI, RELEASE.read_text()), CROSS):
+            with self.subTest(job=name, ci=workflow == CI):
+                build = job(name, workflow)
+                self.assertIn("submodules: true", build)
+                self.assertIn("uses: ./.github/actions/package-chip-viewer", build)
+                self.assertNotIn("build-chip-viewer-cached", build)
+        action = (ACTIONS / "package-chip-viewer/action.yml").read_text()
+        self.assertIn("dylibbundler -od -b", action)
+        self.assertIn("msys2/setup-msys2", action)
+        self.assertIn("bash ecos/scripts/stage-chip-viewer-windows.sh", action)
 
     def test_electron_bundle_cache_inputs(self):
         meta = step(BUNDLES, "Resolve Electron Bundle Inputs")
@@ -1052,6 +1114,17 @@ class WorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0 if files else 1, result.stderr)
                 self.assertEqual(result.stdout.split(), command + files if files else [])
 
+    def test_native_editing_uses_staged_viewer_runtime(self):
+        setup = step(NATIVE, "Make Native Chip Viewer Executable")
+        for example in ("stage_route", "stage_macros"):
+            self.assertLess(setup.index(f'"$RUNNER_TEMP/chip-viewer/examples/{example}"'),
+                            setup.index("ECOS_E2E_STAGE_ROUTE_BIN="))
+        self.assertIn("ECOS_E2E_STAGE_ROUTE_BIN=$RUNNER_TEMP/chip-viewer/examples/stage_route", setup)
+        drag = step(NATIVE, "Edit and Reopen Native Layouts with X11 Input")
+        self.assertIn("if: matrix.slice == 'wire-pdn'", drag)
+        self.assertIn('--eccdb-library-dir "$RUNNER_TEMP/chip-viewer/eccdb"', drag)
+        self.assertNotIn("ECCDB_BUILD_DIR", job(NATIVE))
+
     def test_lightweight_ci_packaging(self):
         build = job("build-appimage")
         self.assertIn("--linux AppImage", build)
@@ -1074,6 +1147,7 @@ class WorkflowTests(unittest.TestCase):
                                ("e2e-native-editing", "ECOS_CHIP_VIEWER_BIN")):
             with self.subTest(job=name):
                 steps = job(name).split("    steps:\n", 1)[1]
+                self.assertIn("path: ${{ runner.temp }}/chip-viewer", step(name, "Download Native Chip Viewer"))
                 download = steps.index("name: chip-viewer-native-linux-x86_64")
                 chmod = steps.index('chmod +x "$RUNNER_TEMP/chip-viewer/chip-viewer-native"')
                 self.assertLess(download, chmod)
@@ -1085,6 +1159,12 @@ class WorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp) / "build"
             build.mkdir()
+            smoke = Path(tmp) / "ecos/scripts/chip-viewer-appimage-smoke.sh"
+            smoke.parent.mkdir(parents=True)
+            smoke.write_text("""set -eu
+test "$*" = "--appimage $PWD/build/ECOS-Studio_test.AppImage"
+test "$BROKEN" != smoke
+""")
             app = build / "ECOS-Studio_test.AppImage"
             app.write_text("""#!/bin/bash
 set -eu
@@ -1095,11 +1175,11 @@ echo binary > "squashfs-root/$2"
 if [[ "$2" != "resources/binaries/$BROKEN" ]]; then chmod +x "squashfs-root/$2"; fi
 """)
             app.chmod(0o755)
-            for broken in ("ecosup", "chip-viewer-native", ""):
+            for broken in ("ecosup", "chip-viewer-native", "smoke", ""):
                 with self.subTest(broken=broken):
                     result = subprocess.run(
                         ["bash", "-c", script], cwd=tmp, capture_output=True, text=True,
                         env={"TMPDIR": tmp, "BROKEN": broken},
                     )
                     self.assertEqual(result.returncode == 0, not broken, result.stderr)
-                    self.assertEqual(list(Path(tmp).iterdir()), [build])
+                    self.assertCountEqual(Path(tmp).iterdir(), [build, Path(tmp) / "ecos"])

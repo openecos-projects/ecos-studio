@@ -4,6 +4,7 @@ import {
   isAdvisoryChecklistStep,
   reconcileAdvisoryChecklistFindings,
   reconcileAdvisoryStepChecklistStatus,
+  eccFlowStepKey,
   type ChecklistFinding,
   type FlowStepSummary,
 } from '@ecos-studio/shared'
@@ -69,8 +70,9 @@ export function dashboardFlowSteps(
         checklist,
         checkState: dashboardStepCheckState(step, checklist),
         thumbnail:
-          thumbnails.find((thumbnail) => sameFlowStepName(thumbnail.step, step.stepId)) ??
-          null,
+          thumbnails.find(
+            (thumbnail) => eccFlowStepKey(thumbnail.step) === eccFlowStepKey(step.stepId),
+          ) ?? null,
         macroPlacementSource: macroPlacementSourceThumbnail(step.stepId, thumbnails),
       }
     })

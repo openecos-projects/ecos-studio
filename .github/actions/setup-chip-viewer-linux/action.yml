@@ -1,0 +1,22 @@
+name: Setup ChipViewer Linux Backend
+description: Install build dependencies for the pinned native ECCDB.
+
+runs:
+  using: composite
+  steps:
+    - name: Install ECCDB dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential gcc-12 g++-12 cmake ninja-build bison flex zlib1g-dev libxxhash-dev libzstd-dev
+        echo "CC=gcc-12" >> "$GITHUB_ENV"
+        echo "CXX=g++-12" >> "$GITHUB_ENV"
+        boost_dir="$RUNNER_TEMP/chip-viewer-boost"
+        mkdir -p "$boost_dir"
+        archive="$boost_dir/boost_1_91_0.tar.bz2"
+        # Match the pinned archive used by the ECCDB standalone CI.
+        curl --fail --location --retry 3 --output "$archive" \
+          "${ECC_BOOST_ARCHIVE_URL:-https://archives.boost.io/release/1.91.0/source/boost_1_91_0.tar.bz2}"
+        echo "de5e6b0e4913395c6bdfa90537febd9028ea4c0735d2cdb0cd9b45d5f51264f5  $archive" | sha256sum --check
+        tar -xf "$archive" -C "$boost_dir"
+        echo "BOOST_INCLUDEDIR=$boost_dir/boost_1_91_0" >> "$GITHUB_ENV"

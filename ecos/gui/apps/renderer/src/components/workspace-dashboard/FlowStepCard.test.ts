@@ -242,6 +242,9 @@ describe('compact workspace flow cards', () => {
     expect(wrapper.find('.step-check-dot').exists()).toBe(false)
     await wrapper.setProps({ step: { ...step, thumbnail: { ...thumbnail, url: null } } })
     expect(wrapper.get('.step-visual > .step-visual-box').text()).toBe('Layout')
+    expect(wrapper.get('.step-visual').attributes('title')).toBe(
+      'Open Placement in Chip Viewer',
+    )
     await wrapper.setProps({ step: { ...step, macroPlacementSource: thumbnail } })
     expect(wrapper.get('.step-visual > .step-visual-box').text()).toBe('Place macros')
     wrapper.unmount()

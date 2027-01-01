@@ -782,8 +782,16 @@ export default {
     'Diagnose this failing timing path and suggest next steps.\nCheck: {type}\nCorner: {corner}\nSlack: {slack} ns\nEndpoints: {start} → {end}\nStages: {stages}',
   manualLayoutEditCount: 'Manual Edits ({count})',
   manualLayoutReset: 'Reset Manual Edits',
+  manualLayoutUndo: 'Undo last save',
+  manualLayoutUndoPrompt:
+    'Restore the layout before the last save and invalidate downstream results?',
+  manualLayoutStale:
+    'Restorable workspace revisions include {versions}. Recompute reports and heatmaps for the edited layout.',
   manualLayoutResetPrompt:
     'Restore the original layout and invalidate downstream results?',
+  chipViewerPlaceMacros: 'Place Macros',
+  chipViewerEditPdn: 'Edit PDN',
+  chipViewerEditRoutes: 'Edit routes',
   chipViewerOpen: 'Open Chip Viewer',
   chipViewerHighlight: 'Highlight in Chip Viewer',
   chipViewerHighlightFailed: 'Unable to highlight in Chip Viewer',

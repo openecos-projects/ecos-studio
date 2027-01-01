@@ -3,12 +3,11 @@ set -euo pipefail
 
 SCRIPT_FILE="$(dirname "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$SCRIPT_FILE/../.." && pwd)"
+ECCDB_LIBRARIES=(libeccdb_core.so.1 libxxhash.so.0 libzstd.so.1)
 
 build_chip_viewer() {
-  cd "$REPO_ROOT/ecos/chip-viewer"
-
-  cargo build --release \
-    -p chip-viewer-native
+  source "$REPO_ROOT/ecos/scripts/chip-viewer-eccdb.sh"
+  bash "$REPO_ROOT/ecos/scripts/chip-viewer-native-wrapper.sh" --build-only
 }
 
 is_portable_sizer_runtime() {
@@ -226,7 +225,7 @@ stage_ecosup_binary() {
 
 validate_packaged_binaries() {
   local binary_dir="$REPO_ROOT/ecos/gui/apps/desktop-electron/resources/binaries"
-  local missing=0
+  local missing=0 library required_file
   validate_ecosup_binary "$binary_dir/ecosup"
 
   local required_files=(
@@ -235,9 +234,12 @@ validate_packaged_binaries() {
     "$binary_dir/sizer/libexec/Sizer"
     "$binary_dir/sizer/lib/ld-linux-x86-64.so.2"
   )
+  for library in "${ECCDB_LIBRARIES[@]}"; do
+    required_files+=("$binary_dir/eccdb/$library")
+  done
 
   for required_file in "${required_files[@]}"; do
-    if [[ ! -x "$required_file" ]]; then
+    if [[ ! -f "$required_file" || ! -x "$required_file" ]]; then
       printf 'required packaged binary is missing or not executable: %s\n' "$required_file" >&2
       missing=1
     fi
@@ -270,12 +272,22 @@ if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
     printf 'PREBUILT_CHIP_VIEWER_BIN must be an executable file: %s\n' "$PREBUILT_CHIP_VIEWER_BIN" >&2
     exit 1
   fi
+  prebuilt_lib_dir="$(dirname -- "$PREBUILT_CHIP_VIEWER_BIN")/eccdb"
+  for library in "${ECCDB_LIBRARIES[@]}"; do
+    if [[ ! -f "$prebuilt_lib_dir/$library" || ! -s "$prebuilt_lib_dir/$library" ]]; then
+      printf 'PREBUILT_CHIP_VIEWER_BIN requires a nonempty library: %s\n' "$prebuilt_lib_dir/$library" >&2
+      exit 1
+    fi
+  done
 fi
 
 prepare_ecosup_binary
 if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
   # The input may be in resources/. Share ecosup's temporary directory and EXIT trap.
   cp -- "$PREBUILT_CHIP_VIEWER_BIN" "$ECOSUP_TMP/chip-viewer-native"
+  for library in "${ECCDB_LIBRARIES[@]}"; do
+    install -Dm755 -- "$prebuilt_lib_dir/$library" "$ECOSUP_TMP/eccdb/$library"
+  done
 else
   build_chip_viewer
 fi
@@ -288,11 +300,15 @@ if [[ -d ecos/gui/apps/desktop-electron/resources/binaries/sizer ]]; then
   find ecos/gui/apps/desktop-electron/resources/binaries/sizer -type d -exec chmod u+w {} +
 fi
 rm -rf ecos/gui/apps/desktop-electron/resources
-mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
+binary_dir=ecos/gui/apps/desktop-electron/resources/binaries
+mkdir -p "$binary_dir"
 if [[ -v PREBUILT_CHIP_VIEWER_BIN ]]; then
-  install -Dm755 -- "$ECOSUP_TMP/chip-viewer-native" ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native
+  install -m755 -- "$ECOSUP_TMP/chip-viewer-native" "$binary_dir/"
+  cp -a "$ECOSUP_TMP/eccdb" "$binary_dir/"
 else
-  cp ecos/chip-viewer/target/release/chip-viewer-native ecos/gui/apps/desktop-electron/resources/binaries
+  bash ecos/scripts/stage-chip-viewer-linux.sh \
+    "${CARGO_TARGET_DIR:-$REPO_ROOT/ecos/chip-viewer/target}/release/chip-viewer-native" \
+    "$ECCDB_BUILD_DIR" "$binary_dir"
 fi
 stage_ecosup_binary
 stage_sizer_runtime

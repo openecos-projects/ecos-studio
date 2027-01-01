@@ -38,7 +38,7 @@ describe('layout thumbnail actions', () => {
     },
   )
 
-  it('requires an available layout with geometry before opening Chip Viewer', () => {
+  it('requires geometry before opening Chip Viewer', () => {
     expect(isUsableLayoutThumbnail(thumbnail('preFloorplan'))).toBe(true)
     expect(isUsableLayoutThumbnail(null)).toBe(false)
     expect(isUsableLayoutThumbnail(thumbnail('preFloorplan', { url: null }))).toBe(true)
@@ -50,9 +50,12 @@ describe('layout thumbnail actions', () => {
     ).toBe(false)
   })
 
-  it('opens an available headless layout but never a stale one', () => {
-    const headless = thumbnail('route', { hasGeometry: false, materializable: true })
-    expect(isUsableLayoutThumbnail(headless)).toBe(true)
+  it('does not open headless markers', () => {
+    const headless = {
+      ...thumbnail('route', { hasGeometry: false }),
+      materializable: true,
+    }
+    expect(isUsableLayoutThumbnail(headless)).toBe(false)
     expect(isUsableLayoutThumbnail({ ...headless, availability: 'stale' })).toBe(false)
   })
 

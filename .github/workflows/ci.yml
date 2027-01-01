@@ -269,6 +269,9 @@ jobs:
               - 'ecos/gui/apps/desktop-electron/electron/services/eccCli/runtimeEnv.ts'
             chip_viewer:
               - 'ecos/chip-viewer/**'
+              - 'ecos/scripts/chip-viewer-*.sh'
+              - 'ecos/scripts/test-chip-viewer-*.sh'
+              - 'ecos/scripts/stage-chip-viewer-*.sh'
             build:
               - 'ecos-agent'
               - 'flake.nix'
@@ -606,6 +609,9 @@ jobs:
           mode: runtime
           extra-packages: libgl1-mesa-dri libgl1 libegl1 libegl-mesa0
 
+      - name: Setup native ECCDB
+        uses: ./.github/actions/setup-chip-viewer-linux
+
       - name: Set Up Rust
         uses: ./.github/actions/setup-rust-cache
         with:
@@ -613,6 +619,24 @@ jobs:
 
       - name: Check Rust Formatting
         run: cargo fmt --all -- --check
+
+      - name: Test the offline ECCDB checkout
+        run: bash ../scripts/test-chip-viewer-eccdb.sh
+
+      - name: Test workspace and AppImage smoke scripts
+        run: |
+          bash ../scripts/test-chip-viewer-workspace-smoke.sh
+          bash ../scripts/test-chip-viewer-appimage-smoke.sh
+
+      - name: Build native ECCDB
+        env:
+          ECCDB_NATIVE_ROOT: ${{ runner.temp }}/cv-native
+        run: |
+          source ../scripts/chip-viewer-eccdb.sh
+          BUILD_JOBS=2 build_viewer_eccdb
+          echo "ECCDB_SOURCE_DIR=$ECCDB_SOURCE_DIR" >> "$GITHUB_ENV"
+          echo "ECCDB_BUILD_DIR=$ECCDB_BUILD_DIR" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$ECCDB_BUILD_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Run Rust Clippy
         run: |
@@ -628,19 +652,18 @@ jobs:
             -A clippy::enum_variant_names
 
       - name: Run Rust Tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Run Curated Render Pixel Smoke Tests
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           cargo test -p chip-viewer-native --features render-pixel-tests -- \
-            axis_raster_integer_strokes_match_original_gl_at_fractional_positions_and_clips \
-            texture_batch_all_managed_masks_and_ordered_alpha_are_byte_exact_at_fractional_dpr \
-            layer_schedule_actual_gl_matches_baseline_with_translucent_overlapping_layers \
-            initial_progress_does_not_starve_visible_layers_behind_layer_zero \
-            retained_regions_match_fresh_gl_at_every_declared_pixel_after_interrupted_pans \
-            initial_progress_real_gl_seeds_preserve_textures_and_exact_completion_order
+            canvas_pipeline_accepts_visibility_uniforms \
+            staged_reveal_preserves_background_at_uncovered_samples_in_both_draw_orders \
+            test_canvas_3d_render_pass_execution_all_styles \
+            test_grid_vbo_and_pipeline_creation \
+            interaction_preserves_every_fill_pattern_pixel
 
   build-electron-bundles:
     name: Build Electron Bundles
@@ -723,14 +746,13 @@ jobs:
       - name: Build Native Chip Viewer
         uses: ./.github/actions/build-chip-viewer-cached
         with:
-          binary-name: chip-viewer-native
           ci-fast-release: 'true'
 
       - name: Upload Native Chip Viewer
         uses: actions/upload-artifact@v4
         with:
           name: chip-viewer-native-linux-x86_64
-          path: ecos/chip-viewer/target/release/chip-viewer-native
+          path: ${{ runner.temp }}/chip-viewer-stage
           if-no-files-found: error
           retention-days: 1
 
@@ -1046,7 +1068,7 @@ jobs:
         with:
           mode: runtime
           extra-packages: >-
-            xvfb jq lbzip2 at-spi2-core dbus python3-gi gir1.2-atspi-2.0 libx11-protocol-perl
+            xvfb x11-utils jq lbzip2 at-spi2-core dbus python3-gi python3-pil gir1.2-atspi-2.0 libx11-protocol-perl
             libgl1-mesa-dri libgl1 libegl1 libegl-mesa0 libglib2.0-bin libxkbcommon-x11-0
 
       - name: Download Native Chip Viewer
@@ -1057,8 +1079,10 @@ jobs:
 
       - name: Make Native Chip Viewer Executable
         run: |
-          chmod +x "$RUNNER_TEMP/chip-viewer/chip-viewer-native"
+          chmod +x "$RUNNER_TEMP/chip-viewer/chip-viewer-native" \
+            "$RUNNER_TEMP/chip-viewer/examples/stage_route" "$RUNNER_TEMP/chip-viewer/examples/stage_macros"
           echo "ECOS_CHIP_VIEWER_BIN=$RUNNER_TEMP/chip-viewer/chip-viewer-native" >> "$GITHUB_ENV"
+          echo "ECOS_E2E_STAGE_ROUTE_BIN=$RUNNER_TEMP/chip-viewer/examples/stage_route" >> "$GITHUB_ENV"
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
@@ -1106,6 +1130,28 @@ jobs:
           esac
           xvfb-run --auto-servernum pnpm --filter @ecos-studio/desktop-electron \
             exec vitest run --config vitest.e2e.config.ts "${files[@]}"
+
+      - name: Edit and Reopen Native Layouts with X11 Input
+        if: matrix.slice == 'wire-pdn'
+        timeout-minutes: 14
+        env:
+          LP_NUM_THREADS: '3'
+        run: |
+          set -euo pipefail
+          viewer_root="$GITHUB_WORKSPACE/ecos/chip-viewer"
+          tests="$viewer_root/apps/chip-viewer-native/tests"
+          # Exercise the actual pointer and keyboard paths on a fresh display per case.
+          native_edit() {
+            local output="$ECOS_E2E_OUT/$1"
+            shift
+            xvfb-run -a -s '-screen 0 1600x1000x24' timeout 180s /usr/bin/python3 -E "$@" \
+              --binary "$ECOS_CHIP_VIEWER_BIN" --eccdb-library-dir "$RUNNER_TEMP/chip-viewer/eccdb" --output "$output"
+          }
+          for scenario in wires macros staged; do
+            native_edit "drag-$scenario" "$tests/native_drag_edit_e2e.py" --scenario "$scenario" --renderer egui-only
+          done
+          native_edit wire-controls "$tests/native_wire_edit_e2e.py" --def-file "$tests/fixtures/wire_move.def" \
+            --lef "$viewer_root/crates/chip-view-backend/tests/fixtures/placed_pin.lef"
 
       - name: Upload E2E Evidence
         if: always()
@@ -1235,7 +1281,7 @@ jobs:
         uses: ./.github/actions/install-gui-linux-deps
         with:
           mode: runtime
-          extra-packages: jq
+          extra-packages: jq squashfs-tools
 
       - name: Download Native Chip Viewer
         uses: actions/download-artifact@v4
@@ -1300,6 +1346,7 @@ jobs:
                 test -x "squashfs-root/$path"
               done
             )
+            bash ecos/scripts/chip-viewer-appimage-smoke.sh --appimage "$package"
           done
 
       - name: Upload CI AppImage Artifact
@@ -1349,34 +1396,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
+
+      - name: Set Up Rust
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          workspaces: ecos/chip-viewer
 
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Checkout and stage ecos-agent
+      - name: Stage ecos-agent
         shell: bash
         env:
           PYTHON: python
-        run: |
-          git submodule update --init ecos-agent
-          bash ecos/scripts/stage-ecos-agent.sh
+        run: bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build Native Chip Viewer
-        uses: ./.github/actions/build-chip-viewer-cached
-        with:
-          binary-name: chip-viewer-native
-          ci-fast-release: 'true'
-
-      - name: Stage Resources
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_RELEASE_LTO: 'off'
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui
@@ -1441,35 +1487,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Set Up Node.js
         uses: ./.github/actions/setup-node-pnpm
+
+      - name: Set Up Rust
+        uses: ./.github/actions/setup-rust-cache
+        with:
+          workspaces: ecos/chip-viewer
 
       - name: Set Up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Checkout and stage ecos-agent
+      - name: Stage ecos-agent
         shell: bash
         env:
           PYTHON: python
-        run: |
-          git submodule update --init ecos-agent
-          bash ecos/scripts/stage-ecos-agent.sh
+        run: bash ecos/scripts/stage-ecos-agent.sh
 
-      - name: Build Native Chip Viewer
-        uses: ./.github/actions/build-chip-viewer-cached
-        with:
-          binary-name: chip-viewer-native.exe
-          ci-fast-release: 'true'
-
-      - name: Stage Resources
-        shell: bash
-        run: |
-          mkdir -p ecos/gui/apps/desktop-electron/resources/binaries
-          cp ecos/chip-viewer/target/release/chip-viewer-native.exe \
-             ecos/gui/apps/desktop-electron/resources/binaries/
+      - name: Build and stage native ChipViewer
+        uses: ./.github/actions/package-chip-viewer
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_RELEASE_LTO: 'off'
 
       - name: Install GUI Dependencies
         working-directory: ecos/gui

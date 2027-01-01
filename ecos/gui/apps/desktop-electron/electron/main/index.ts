@@ -594,8 +594,6 @@ function getDesktopServices() {
     (root, id, runId) => eccRuntimeService.isProjectProcessAlive(root, id, runId),
   )
   const backendWorkspaceService = new BackendWorkspaceService({
-    onOverviewPublished: (workspaceRoot, overview) =>
-      chipViewerService.prewarmLatestMaterializableStep(workspaceRoot, overview),
     projectManagementReadService,
     qualityService: new WorkspaceQualityService(
       eccCliProcess,
@@ -647,7 +645,6 @@ function getDesktopServices() {
     envProvider: runtimeEnvProvider,
     isPackaged: app.isPackaged,
     platform: process.platform,
-    resolveEccExecutable: () => resolveDurableEccExecutable(eccRuntimeOptions),
     resourcesPath: process.resourcesPath,
     viewerLogDirectory: join(logSessionDirectory, 'chip-viewer'),
     layoutEditRuntime: eccRuntimeService,

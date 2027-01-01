@@ -5,7 +5,12 @@ import type {
   ChipViewerSnapshotPaths,
   WorkspaceStepInfoResult,
 } from '@ecos-studio/shared'
-import { canMaterialize } from './chipViewerMaterialize'
+import {
+  findEccdbDomains,
+  findEccdbSnapshot,
+  resolveSnapshotFile,
+  validateEccdbSnapshot,
+} from '../eccdbSnapshotReader'
 import { isPathWithinRoot } from '../pathScope'
 import {
   assertContainedPath,
@@ -28,6 +33,8 @@ export interface SnapshotInputs {
   gdsPath: string
   imagePath: string
   lvsDataPath?: string
+  outputDirectory: string
+  declaredEccdb?: string
   manifestPath: string
   mapRootPath?: string
   viewStep?: string
@@ -125,16 +132,22 @@ export function isDefViewStep(step: unknown): boolean {
 type ChipViewerMode = NonNullable<ChipViewerOpenRequest['mode']>
 
 interface SnapshotResolverOptions {
-  materialize(workspacePath: string, step: string): Promise<void>
   resolveStepInfo(step: string, workspacePath?: string): Promise<WorkspaceStepInfoResult>
   fileExists(path: string): boolean
   readTextFile(path: string): Promise<string>
   realPath(path: string): Promise<string>
 }
 
-export function snapshotPaths(inputs: SnapshotInputs): ChipViewerSnapshotPaths {
+interface EccdbInputs extends SnapshotInputs {
+  eccdbPath: string
+  eccdbDomains?: [string, string, string]
+  geometryCompanion?: string
+}
+
+export function snapshotPaths(inputs: EccdbInputs): ChipViewerSnapshotPaths {
   return {
-    manifest: inputs.manifestPath,
+    manifest: inputs.eccdbPath,
+    geometry_companion: inputs.geometryCompanion,
     drc_data: inputs.drcDataPath,
     drc_statis: inputs.drcStatisPath,
     antenna_data: inputs.antennaDataPath,
@@ -155,6 +168,60 @@ export class ChipViewerSnapshotResolver {
     return findInvalidSnapshotManifest(manifest, this.options, requireDrc)
   }
 
+  async resolveEccdb(
+    projectPath: string,
+    step: string,
+    fixedScope = false,
+  ): Promise<EccdbInputs> {
+    const snapshot = await this.findEccdb(projectPath, step, fixedScope)
+    if (!snapshot) {
+      throw new Error(
+        isDefViewStep(step)
+          ? 'No authoritative ECCDB design is available for DEF View. Run DEF View again.'
+          : `Workspace step ${step} has no authoritative ECCDB design. Run this step again to generate layout data before opening Chip Viewer.`,
+      )
+    }
+    return snapshot
+  }
+
+  // Only an absent snapshot permits a legacy fallback. Scope and format errors propagate.
+  async findEccdb(
+    projectPath: string,
+    step: string,
+    fixedScope: boolean,
+  ): Promise<EccdbInputs | undefined> {
+    const inputs = isDefViewStep(step)
+      ? this.resolveDefViewSnapshotInputs(projectPath)
+      : await this.resolveSnapshotInputs(projectPath, step, 'eccdb', fixedScope)
+    const { workspaceStepDirectory, manifestPath } = inputs
+    const eccdbPath = await findEccdbSnapshot(
+      inputs.outputDirectory,
+      projectPath,
+      inputs.declaredEccdb,
+    )
+    if (!eccdbPath) return undefined
+    const result: EccdbInputs = { ...inputs, eccdbPath }
+    let hasDrc = false
+    try {
+      result.eccdbDomains = await findEccdbDomains(eccdbPath, projectPath)
+      if (!result.eccdbDomains) hasDrc = (await validateEccdbSnapshot(eccdbPath)).hasDrc
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(
+        `No saved layout data is available for ${step}: ${reason}. Run this step again to generate layout data before opening Chip Viewer.`,
+      )
+    }
+    if (this.options.fileExists(manifestPath))
+      result.geometryCompanion = await resolveSnapshotFile(manifestPath, projectPath)
+    if (!hasDrc && isDrcWorkspaceStep(step, step, workspaceStepDirectory)) {
+      const sidecar = join(workspaceStepDirectory, 'feature', 'drc.step.json')
+      if (this.options.fileExists(sidecar))
+        result.drcDataPath = await resolveSnapshotFile(sidecar, projectPath)
+    }
+    return result
+  }
+
+  // Legacy Copilot macro inventory uses the versioned geometry projection and DEF.
   async resolveSaved(
     projectPath: string,
     step: string,
@@ -191,7 +258,12 @@ export class ChipViewerSnapshotResolver {
     return firstPath === secondPath
   }
 
-  private async resolveLayout(projectPath: string, step: string, fixedScope: boolean) {
+  private async resolveSnapshotInputs(
+    projectPath: string,
+    step: string,
+    mode: ChipViewerMode | 'eccdb',
+    fixedScope = false,
+  ): Promise<SnapshotInputs> {
     const layoutInfo = await this.options.resolveStepInfo(
       step,
       fixedScope ? projectPath : undefined,
@@ -208,9 +280,13 @@ export class ChipViewerSnapshotResolver {
     }
     const declaredManifest = readStringInfo(layoutInfo, 'geometryManifest')
     const outputFile = defPath || imagePath || gdsPath || dbPath
-    const manifestPath =
-      declaredManifest ||
-      (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
+    const declaredEccdb = declaredManifest?.toLowerCase().endsWith('.edb')
+      ? declaredManifest
+      : undefined
+    const manifestPath = declaredEccdb
+      ? join(dirname(declaredEccdb), 'geometry', 'geometry.manifest')
+      : declaredManifest ||
+        (outputFile && join(dirname(outputFile), 'geometry', 'geometry.manifest'))
     if (manifestPath) {
       await assertContainedPath(
         projectPath,
@@ -219,83 +295,36 @@ export class ChipViewerSnapshotResolver {
         'Geometry manifest',
       )
     }
-    return { layoutInfo, dbPath, defPath, gdsPath, imagePath, stepLabel, manifestPath }
-  }
-
-  /** Resolve against the published workspace, never the currently focused tab. */
-  async prewarmCandidate(projectPath: string, step: string) {
-    const { materialization } = await this.resolveCandidate(projectPath, step, true)
-    return materialization
-  }
-
-  private async resolveCandidate(projectPath: string, step: string, fixedScope: boolean) {
-    const layout = await this.resolveLayout(projectPath, step, fixedScope)
-    if (!layout.manifestPath || this.options.fileExists(layout.manifestPath)) {
-      return { layout, materialization: null }
-    }
-    const possible = await canMaterialize(
-      this.options,
-      projectPath,
-      layout.manifestPath,
-      layout.stepLabel,
-      layout.defPath && !layout.layoutInfo.missing.includes(layout.defPath)
-        ? layout.defPath
-        : null,
-    )
-    // Canonicalize before the final existence check and synchronous in-flight lookup.
-    const workspace = possible ? await this.options.realPath(projectPath) : null
-    const materialization =
-      workspace && !this.options.fileExists(layout.manifestPath)
-        ? { workspace, step: layout.stepLabel }
-        : null
-    return { layout, materialization }
-  }
-
-  private async resolveSnapshotInputs(
-    projectPath: string,
-    step: string,
-    mode: ChipViewerMode,
-    fixedScope: boolean,
-  ): Promise<SnapshotInputs> {
-    const candidate = await this.resolveCandidate(projectPath, step, fixedScope)
-    let layout = candidate.layout
-    if (candidate.materialization) {
-      const { workspace, step: label } = candidate.materialization
-      await this.options.materialize(workspace, label)
-      // Re-read the same workspace even if Studio changed tabs while ECC held the lock.
-      layout = await this.resolveLayout(projectPath, step, true)
-      if (!layout.manifestPath || !this.options.fileExists(layout.manifestPath)) {
-        throw new Error(`ECC did not publish a geometry manifest for ${step}`)
-      }
-    }
-    const { layoutInfo, dbPath, defPath, gdsPath, imagePath, stepLabel, manifestPath } =
-      layout
     const viewManifest =
-      mode === 'view' && manifestPath && this.options.fileExists(manifestPath)
+      (mode === 'view' || mode === 'eccdb') &&
+      manifestPath &&
+      this.options.fileExists(manifestPath)
         ? manifestPath
         : null
 
-    if (
-      layoutInfo.response === 'missing' &&
-      !viewManifest &&
-      (!defPath || layoutInfo.missing.includes(defPath))
-    ) {
-      throw new Error(
-        `Workspace step ${stepLabel} layout resources are missing.${workspaceStepDetails(layoutInfo)}`,
-      )
-    }
+    if (mode !== 'eccdb') {
+      if (
+        layoutInfo.response === 'missing' &&
+        !viewManifest &&
+        (!defPath || layoutInfo.missing.includes(defPath))
+      ) {
+        throw new Error(
+          `Workspace step ${stepLabel} layout resources are missing.${workspaceStepDetails(layoutInfo)}`,
+        )
+      }
 
-    if (!defPath && !viewManifest) {
-      throw new Error(`Workspace step ${step} does not expose an output DEF.`)
-    }
-    if (!dbPath && !viewManifest) {
-      throw new Error(`Workspace step ${step} does not expose an output DB path.`)
-    }
-    if (!gdsPath && !viewManifest) {
-      throw new Error(`Workspace step ${step} does not expose an output GDS path.`)
-    }
-    if (!imagePath && !viewManifest) {
-      throw new Error(`Workspace step ${step} does not expose an output image path.`)
+      if (!defPath && !viewManifest) {
+        throw new Error(`Workspace step ${step} does not expose an output DEF.`)
+      }
+      if (!dbPath && !viewManifest) {
+        throw new Error(`Workspace step ${step} does not expose an output DB path.`)
+      }
+      if (!gdsPath && !viewManifest) {
+        throw new Error(`Workspace step ${step} does not expose an output GDS path.`)
+      }
+      if (!imagePath && !viewManifest) {
+        throw new Error(`Workspace step ${step} does not expose an output image path.`)
+      }
     }
     for (const [label, path] of [
       ['DEF', defPath],
@@ -312,13 +341,22 @@ export class ChipViewerSnapshotResolver {
         )
       }
     }
-    if (!viewManifest && defPath && !this.options.fileExists(defPath)) {
+    if (
+      mode !== 'eccdb' &&
+      !viewManifest &&
+      defPath &&
+      !this.options.fileExists(defPath)
+    ) {
       throw new Error(`Workspace step DEF does not exist: ${defPath}`)
     }
 
     const outputDirectory = viewManifest
       ? dirname(dirname(viewManifest))
-      : dirname(defPath!)
+      : declaredEccdb
+        ? dirname(declaredEccdb)
+        : outputFile && dirname(outputFile)
+    if (!outputDirectory)
+      throw new Error(`Workspace step ${step} has no authoritative ECCDB design.`)
     const workspaceStepDirectory = dirname(outputDirectory)
     await assertContainedPath(
       projectPath,
@@ -422,6 +460,8 @@ export class ChipViewerSnapshotResolver {
     }
     return {
       ...sidecars,
+      declaredEccdb,
+      outputDirectory,
       dbPath: dbPath ?? '',
       defPath: defPath ?? '',
       editCommandDirectory: join(editDirectory, 'commands'),
@@ -439,6 +479,7 @@ export class ChipViewerSnapshotResolver {
     const outputDirectory = join(workspaceStepDirectory, 'output')
     const editDirectory = join(workspaceStepDirectory, '.chip-viewer', 'layout-edit')
     return {
+      outputDirectory,
       dbPath: join(outputDirectory, 'defview_db'),
       defPath: join(outputDirectory, 'defview.def'),
       editCommandDirectory: join(editDirectory, 'commands'),

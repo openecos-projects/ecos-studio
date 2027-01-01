@@ -169,17 +169,33 @@ cp "$ENGINE" "$2/release/ecosup"
         self.assertEqual(trusted.returncode, 0, trusted.stderr)
         self.assertNotIn("bootstrap-root.json", trusted.stderr)
 
-    def test_appimage_check_requires_executable_ecosup_and_cleans_up(self):
+    def test_appimage_check_requires_executable_ecosup_and_viewer_libraries(self):
         workflow = Path(__file__).parents[2] / "workflows/release.yml"
         step = workflow.read_text().split("- name: Verify Linux packages", 1)[1]
         script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
         root = self.binary.parent
+        smoke = root / "ecos/scripts/chip-viewer-appimage-smoke.sh"
+        smoke.parent.mkdir(parents=True)
+        shutil.copy(Path(__file__).parents[3] / smoke.relative_to(root), smoke)
+        unsquashfs = root / "unsquashfs"
+        unsquashfs.write_text("""#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "-ll -o 123" ]
+for file in chip-viewer-native sizer/bin/Sizer sizer/libexec/Sizer \
+    sizer/lib/ld-linux-x86-64.so.2 sizer/src/sizer_os.tcl \
+    eccdb/libeccdb_core.so.1 eccdb/libxxhash.so.0 eccdb/libzstd.so.1; do
+  if [ "$file" = "$MISSING" ]; then file="$file.bak"; fi
+  echo "-rwxr-xr-x root/root 42 2026-01-01 01:00 squashfs-root/resources/binaries/$file"
+done
+""")
+        unsquashfs.chmod(0o755)
         build = root / "build"
         build.mkdir()
         app = build / "ECOS-Studio_test.AppImage"
         app.write_text("""#!/bin/sh
 set -eu
 [ "$1" != --appimage-version ] || exit 0
+if [ "$1" = --appimage-offset ]; then echo 123; exit 0; fi
 [ "$*" = "--appimage-extract resources/binaries/ecosup" ]
 pwd > "$TMPDIR/extracted"
 mkdir -p squashfs-root/resources/binaries
@@ -191,14 +207,24 @@ chmod "$MODE" "squashfs-root/$2"
         dpkg = root / "dpkg-deb"
         dpkg.write_text("#!/bin/sh\necho ./resources/binaries/ecosup\n")
         dpkg.chmod(0o755)
-        for mode in ["644", "755"]:
-            with self.subTest(mode=mode):
+        for mode, missing in [
+            ("644", ""), ("755", ""), ("755", "eccdb/libeccdb_core.so.1"),
+            ("755", "eccdb/libxxhash.so.0"), ("755", "eccdb/libzstd.so.1"),
+        ]:
+            with self.subTest(mode=mode, missing=missing):
+                extracted = root / "extracted"
+                extracted.unlink(missing_ok=True)
                 result = subprocess.run(
                     ["bash", "-c", script], cwd=root, capture_output=True, text=True,
-                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root), MODE=mode),
+                    env=dict(
+                        PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root), MODE=mode,
+                        MISSING=missing, CHIP_VIEWER_APPIMAGE_SMOKE_OUT=str(root / "reports"),
+                    ),
                 )
-                self.assertEqual(result.returncode == 0, mode == "755", result.stderr)
-                self.assertFalse(Path((root / "extracted").read_text().strip()).exists())
+                self.assertEqual(result.returncode == 0, mode == "755" and not missing, result.stderr)
+                if missing:
+                    self.assertIn(f"resources/binaries/{missing}", result.stderr)
+                self.assertFalse(Path(extracted.read_text().strip()).exists())
 
 
 class SizerPackagingTests(unittest.TestCase):
@@ -369,13 +395,31 @@ class SizerRevisionTests(PackagingFixture):
 
 
 class ChipViewerPackagingTests(PackagingFixture):
+    libraries = ("libeccdb_core.so.1", "libxxhash.so.0", "libzstd.so.1")
+
     def setUp(self):
         super().setUp()
         self.viewer = self.root / "prebuilt viewer"
         self.target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native"
         (self.root / "ecos/chip-viewer").mkdir(parents=True)
-        (self.root / "ecos/scripts").mkdir()
-        (self.root / "ecos/scripts/stage-ecos-agent.sh").write_text("exit 0\n")
+        scripts = self.root / "ecos/scripts"
+        scripts.mkdir()
+        (scripts / "stage-ecos-agent.sh").write_text("exit 0\n")
+        (scripts / "chip-viewer-eccdb.sh").write_text("""viewer_root="$PWD/ecos/chip-viewer"
+export ECCDB_BUILD_DIR="$PWD/core build"
+build_viewer_eccdb() { test -d "$ECCDB_BUILD_DIR"; }
+""")
+        wrapper = "chip-viewer-native-wrapper.sh"
+        shutil.copy(Path(__file__).parents[3] / "ecos/scripts" / wrapper, scripts / wrapper)
+        (scripts / "stage-chip-viewer-linux.sh").write_text("""set -eu
+test "$2" = "$PWD/core build"
+install -m755 "$1" "$3/chip-viewer-native"
+for lib in libeccdb_core.so.1 libxxhash.so.0 libzstd.so.1; do
+  if [ "$lib" != "${MISSING:-}" ]; then
+    install -Dm755 "$2/$lib" "$3/eccdb/$lib"
+  fi
+done
+""")
         ecosup = self.root / "ecosup"
         ecosup.write_text('#!/bin/sh\ntest "$*" = "--version"\n')
         ecosup.chmod(0o755)
@@ -389,6 +433,8 @@ chmod +x target/release/chip-viewer-native
 """)
         cargo.chmod(0o755)
         self.cargo_log = self.root / "ecos/chip-viewer/cargo.log"
+        self.env.pop("CARGO_TARGET_DIR", None)
+        self.env.pop("ECCDB_RUST_CARGO_CONFIG", None)
         self.env.pop("PREBUILT_CHIP_VIEWER_BIN", None)
         self.env.update(ECOSUP_BIN=str(ecosup), CHIPCOMPILER_ECC_SIZER_ROOT=str(self.make_runtime()))
 
@@ -398,20 +444,40 @@ chmod +x target/release/chip-viewer-native
             capture_output=True, text=True, timeout=10,
         )
 
+    def make_libraries(self, directory):
+        directory.mkdir(parents=True)
+        for name in self.libraries:
+            library = directory / name
+            library.write_text(name)
+            # Downloaded artifacts lose executable permissions.
+            library.chmod(0o644)
+
+    def assert_libraries_installed(self):
+        for name in self.libraries:
+            library = self.target.parent / "eccdb" / name
+            self.assertEqual(library.read_text(), name)
+            self.assertEqual(library.stat().st_mode & 0o777, 0o755)
+
     def test_prebuilt_viewer_skips_cargo_and_installs_executable(self):
         self.viewer.write_text("prebuilt")
         self.viewer.chmod(0o700)
+        self.make_libraries(self.viewer.parent / "eccdb")
+        (self.root / "examples").mkdir()
+        (self.root / "examples/stage_route").touch()
         result = self.stage(PREBUILT_CHIP_VIEWER_BIN=self.viewer.name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.cargo_log.exists())
         self.assertEqual(self.target.read_bytes(), self.viewer.read_bytes())
         self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
+        self.assert_libraries_installed()
+        self.assertFalse((self.target.parent / "examples").exists())
 
     def test_reuses_prebuilt_viewer_from_resources_before_cleanup(self):
         payload = b"#!/bin/sh\necho existing-viewer\n"
         self.target.parent.mkdir(parents=True)
         self.target.write_bytes(payload)
         self.target.chmod(0o700)
+        self.make_libraries(self.target.parent / "eccdb")
         tmp = self.root / "tmp"
         tmp.mkdir()
         result = self.stage(PREBUILT_CHIP_VIEWER_BIN=str(self.target), TMPDIR=str(tmp))
@@ -419,7 +485,25 @@ chmod +x target/release/chip-viewer-native
         self.assertFalse(self.cargo_log.exists())
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
+        self.assert_libraries_installed()
         self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_incomplete_prebuilt_runtime_preserves_existing_resources(self):
+        self.viewer.write_text("prebuilt")
+        self.viewer.chmod(0o755)
+        self.make_libraries(self.viewer.parent / "eccdb")
+        self.target.parent.mkdir(parents=True)
+        self.target.write_text("existing")
+        for name in self.libraries:
+            with self.subTest(library=name):
+                library = self.viewer.parent / "eccdb" / name
+                library.unlink()
+                result = self.stage(PREBUILT_CHIP_VIEWER_BIN=str(self.viewer))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertFalse(self.cargo_log.exists())
+                self.assertEqual(self.target.read_text(), "existing")
+                library.write_text(name)
 
     def test_invalid_prebuilt_viewer_never_falls_back_to_cargo(self):
         self.viewer.write_text("not executable")
@@ -432,7 +516,18 @@ chmod +x target/release/chip-viewer-native
                 self.assertFalse(self.target.exists())
 
     def test_unset_override_builds_from_source(self):
+        self.make_libraries(self.root / "core build")
         result = self.stage()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.cargo_log.read_text().strip(), "build --release -p chip-viewer-native")
+        self.assertEqual(self.cargo_log.read_text().strip(),
+                         "build --release --locked --package chip-viewer-native --bin chip-viewer-native")
         self.assertEqual(self.target.read_text(), "compiled\n")
+        self.assert_libraries_installed()
+
+    def test_incomplete_source_staging_fails_validation(self):
+        self.make_libraries(self.root / "core build")
+        for name in self.libraries:
+            with self.subTest(library=name):
+                result = self.stage(MISSING=name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"resources/binaries/eccdb/{name}", result.stderr)

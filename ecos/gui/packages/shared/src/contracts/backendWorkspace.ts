@@ -191,6 +191,10 @@ export interface WorkspaceDatabaseFacts {
     effectiveStdCellUtilization: number | null
     corePhysicalOccupancy: number | null
     diePhysicalOccupancy: number | null
+    rowArea?: number | null
+    usableRowArea?: number | null
+    fillerArea?: number | null
+    overlapExcessArea?: number | null
     coreWidth: number | null
     coreHeight: number | null
     dbu: number | null

@@ -1,9 +1,13 @@
-import { type WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
+import { eccFlowStepKey, type WorkspaceArtifactDescriptor } from '@ecos-studio/shared'
 import { onScopeDispose, ref, watch } from 'vue'
 import { onWorkspaceRerunPrepared } from './homeRunArtifacts'
 import { useWorkspace } from './useWorkspace'
 import { getDesktopApi } from '@/platform/desktop'
 import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import {
+  isSnapshotLayoutImage,
+  preferredSnapshotLayoutImage,
+} from './snapshotLayoutImage'
 
 export interface HomeLayoutThumbnail {
   id: string
@@ -12,7 +16,6 @@ export interface HomeLayoutThumbnail {
   step: string
   url: string | null
   hasGeometry: boolean
-  materializable?: boolean
   availability: WorkspaceArtifactDescriptor['availability']
   reason: string | null
 }
@@ -90,15 +93,6 @@ function rememberWorkspacePreview(
 
 onWorkspaceRerunPrepared(({ projectPath }) => clearWorkspacePreviewCache(projectPath))
 
-function availableArtifacts(
-  artifacts: WorkspaceArtifactDescriptor[],
-  kind: string,
-): WorkspaceArtifactDescriptor[] {
-  return artifacts.filter(
-    (artifact) => artifact.kind === kind && artifact.availability === 'available',
-  )
-}
-
 export function useHomeSnapshots() {
   const { currentProject } = useWorkspace()
   const session = useBackendWorkspaceSession()
@@ -145,47 +139,43 @@ export function useHomeSnapshots() {
     const successfulSteps = new Set(
       flowSection.data.steps
         .filter((step) => step.state === 'succeeded' || step.state === 'skipped')
-        .map((step) => step.stepId.trim().toLowerCase()),
+        .map((step) => eccFlowStepKey(step.stepId)),
     )
-    const images = artifacts.filter(
-      (artifact) =>
-        artifact.kind === 'layout_image' &&
-        artifact.availability !== 'missing' &&
-        artifact.stepId &&
-        (artifact.sourceRevision !== undefined ||
-          successfulSteps.has(artifact.stepId.trim().toLowerCase())),
-    )
-
-    const geometries = availableArtifacts(artifacts, 'layout_geometry').filter(
-      (artifact) =>
-        artifact.stepId && successfulSteps.has(artifact.stepId.trim().toLowerCase()),
-    )
-    const geometryByStep = new Map(
-      geometries.map((artifact) => [artifact.stepId!.trim().toLowerCase(), artifact]),
-    )
-    const imageSteps = new Set(
-      images
-        .filter((image) => image.availability === 'available')
-        .map((image) => image.stepId!.trim().toLowerCase()),
-    )
-    const entries = [
-      ...images.filter(
-        (image) =>
-          image.availability === 'available' ||
-          !geometryByStep.has(image.stepId!.trim().toLowerCase()),
-      ),
-      ...geometries.filter(
-        (geometry) => !imageSteps.has(geometry.stepId!.trim().toLowerCase()),
-      ),
-    ]
+    const geometryByStep = new Map<string, WorkspaceArtifactDescriptor>()
+    const imagesByStep = new Map<string, WorkspaceArtifactDescriptor[]>()
+    for (const artifact of artifacts) {
+      if (!artifact.stepId) continue
+      const key = eccFlowStepKey(artifact.stepId)
+      if (
+        artifact.kind === 'layout_geometry' &&
+        !artifact.materializable &&
+        artifact.availability === 'available' &&
+        successfulSteps.has(key)
+      ) {
+        geometryByStep.set(key, artifact)
+      } else if (isSnapshotLayoutImage(artifact) && artifact.availability !== 'missing') {
+        const images = imagesByStep.get(key) ?? []
+        images.push(artifact)
+        imagesByStep.set(key, images)
+      }
+    }
+    const layoutSteps = new Set([...imagesByStep.keys(), ...geometryByStep.keys()])
     loading.value = true
     error.value = null
     try {
       const thumbnails = await Promise.all(
-        entries.map(async (artifact) => {
-          const step = artifact.stepId!.trim()
-          const geometry = geometryByStep.get(step.toLowerCase())
-          const materializable = geometry?.materializable === true
+        [...layoutSteps].map(async (key) => {
+          const geometry = geometryByStep.get(key)
+          const image = preferredSnapshotLayoutImage(
+            (imagesByStep.get(key) ?? []).filter(
+              (artifact) =>
+                artifact.sourceRevision !== undefined || successfulSteps.has(key),
+            ),
+          )
+          const artifact =
+            image?.availability === 'available' ? image : (geometry ?? image)
+          if (!artifact?.stepId) return null
+          const step = artifact.stepId.trim()
           const thumbnail = (
             url: string | null,
             availability: WorkspaceArtifactDescriptor['availability'] = artifact.availability,
@@ -196,8 +186,7 @@ export function useHomeSnapshots() {
             label: `${step} Layout`,
             step,
             url,
-            hasGeometry: !!geometry && !materializable,
-            ...(materializable && { materializable }),
+            hasGeometry: !!geometry,
             availability,
             reason,
           })
@@ -328,7 +317,7 @@ export function cachedHomeLayoutThumbnail(
   artifacts: readonly WorkspaceArtifactDescriptor[],
 ): string | null {
   for (const artifact of artifacts.slice().reverse()) {
-    if (artifact.kind !== 'layout_image' || artifact.availability !== 'available')
+    if (!isSnapshotLayoutImage(artifact) || artifact.availability !== 'available')
       continue
     const key = `${contextId}:${generation}:${artifact.sourceRevision ?? revision}:${artifact.artifactId}`
     const layout = layoutUrls.get(key)

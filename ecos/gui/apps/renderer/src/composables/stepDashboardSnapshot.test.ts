@@ -200,6 +200,7 @@ describe('snapshotStepDashboardData', () => {
         effectiveStdCellUtilization: null,
         corePhysicalOccupancy: null,
         diePhysicalOccupancy: null,
+        usableRowArea: 5900,
         coreWidth: 80,
         coreHeight: 80,
         dbu: 1000,
@@ -242,6 +243,11 @@ describe('snapshotStepDashboardData', () => {
       id: 'core-area',
       label: 'Core Area',
       value: '6400 um2',
+    })
+    expect(result.designStatis?.groups[0]?.rows).toContainEqual({
+      id: 'usable-row-area',
+      label: 'Usable Row Area',
+      value: '5900 um2',
     })
     expect(result.layoutAvailability).toBe('missing')
   })

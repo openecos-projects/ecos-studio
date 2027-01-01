@@ -109,6 +109,7 @@ export interface EccLayoutEditVerifyRequest extends EccWorkspaceHandleRequest {
   patch: EccLayoutEditPatch
 }
 export interface EccLayoutEditResetRequest extends EccWorkspaceMutationRequest {
+  previous?: boolean
   commandId: string
   step: string
 }
@@ -122,7 +123,8 @@ export interface EccLayoutEditVerifyResult {
 }
 export interface EccLayoutEditResetResult {
   workspace_revision: number
-  geometry_manifest_path: string
+  geometry_manifest_path?: string
+  database_path?: string
 }
 export type EccLayoutEditApplyResult = EccLayoutEditVerifyResult &
   (({ ok: true; applied_count: number } & EccLayoutEditResetResult) | { ok: false })
@@ -382,13 +384,13 @@ export interface EccWorkspaceRuntimeSnapshot extends EccWorkspaceHandleRequest {
 
 /**
  * Snapshot v6 artifact index entry: identity, kind, workspace-relative path,
- * and existence only — never content fingerprints (ADR-0010). `stepId` names
+ * and availability only — never content fingerprints (ADR-0010). `stepId` names
  * the owning flow step; workspace-level artifacts (for example the home
  * checklist) carry an empty `stepId`.
  */
 export interface EccEngineeringAnalysisArtifactRef {
   artifactId: string
-  availability: 'available' | 'missing'
+  availability: 'available' | 'missing' | 'stale'
   kind: string
   name: string
   reference: string
@@ -659,12 +661,12 @@ export interface EccHotspotPreview {
 
 /**
  * Snapshot v6 artifact descriptor exposed over IPC: identity, kind, and
- * existence only. The workspace-relative `reference` stays behind the backend
+ * availability only. The workspace-relative `reference` stays behind the backend
  * boundary (`EccPersistedEngineeringSnapshot`).
  */
 export interface EccSnapshotArtifactDescriptor {
   artifactId: string
-  availability: 'available' | 'missing'
+  availability: EccEngineeringAnalysisArtifactRef['availability']
   kind: string
   name: string
   /** Producer declaration for the step's analysis contract. */
