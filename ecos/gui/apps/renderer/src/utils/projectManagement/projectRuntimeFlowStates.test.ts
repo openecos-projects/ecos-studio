@@ -50,7 +50,7 @@ describe('Project runtime flow states', () => {
               peakMemory: 0,
               runtime: '',
               state: 'Unstart',
-              tool: 'dreamplace',
+              tool: 'placeopt',
             },
             {
               name: 'future-step',

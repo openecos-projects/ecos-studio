@@ -47,7 +47,7 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
           path: 'macroPlacement',
           stepId: 'macro_placement',
           icon: 'macro',
-          tool: 'dreamplace',
+          tool: 'ecc',
         },
         {
           label: 'Post Floorplan',
@@ -61,16 +61,15 @@ vi.mock('@/composables/useBackendFlowStages', () => ({
           path: 'place',
           stepId: 'placement',
           icon: 'place',
-          tool: 'dreamplace',
+          tool: 'placeopt',
         },
-        { label: 'CTS', path: 'CTS', stepId: 'cts', icon: 'cts', tool: 'ecc' },
-        { label: 'Route', path: 'route', stepId: 'routing', icon: 'route', tool: 'ecc' },
+        { label: 'CTS', path: 'CTS', stepId: 'cts', icon: 'cts', tool: 'placeopt' },
         {
-          label: 'Legalization',
-          path: 'legalization',
-          stepId: 'legalization',
-          icon: 'legal',
-          tool: 'dreamplace',
+          label: 'Route',
+          path: 'route',
+          stepId: 'routing',
+          icon: 'route',
+          tool: 'placeopt',
         },
         { label: 'DRC', path: 'drc', stepId: 'drc', icon: 'drc', tool: 'ecc' },
       ].map((step) => ({ ...step, state: testState.flowState })),
@@ -264,9 +263,9 @@ describe('WorkspaceStepConfigDialog', () => {
       'ECC DBdb_ecc.json',
       'SynthesisYosys · 2 params',
       'FloorplanECC · 2 params',
-      'PlacementDreamPlace · 2 params',
-      'CTSECC · 1 param',
-      'RoutingECC · 1 param',
+      'PlacementPlaceOpt · 2 params',
+      'CTSPlaceOpt · 1 param',
+      'RoutingPlaceOpt · 1 param',
     ])
     expect(wrapper.text()).not.toContain('DRC')
     expect(wrapper.text()).not.toContain('Legalization')
@@ -374,11 +373,11 @@ describe('WorkspaceStepConfigDialog', () => {
 
   it('searches the entire catalog, selects the matching step, and navigates by knob', async () => {
     const wrapper = await mountDialog()
-    await wrapper.get('input[type="search"]').setValue('movable node area')
+    await wrapper.get('input[type="search"]').setValue('spread movable cells')
     expect(wrapper.findAll('.workspace-step-config-list button')).toHaveLength(1)
     expect(wrapper.get('button[aria-pressed="true"]').text()).toContain('Placement')
     expect(wrapper.get('[title="1 matches"]').text()).toBe('1')
-    expect(wrapper.get('[data-query]').text()).toBe('movable node area')
+    expect(wrapper.get('[data-query]').text()).toBe('spread movable cells')
     expect(wrapper.get('[data-match]').text()).toBe('place.target_density')
     await clickButton(wrapper, 'Navigate')
     expect(wrapper.get<HTMLInputElement>('input[type="search"]').element.value).toBe('')
@@ -412,6 +411,24 @@ describe('WorkspaceStepConfigDialog', () => {
       '1',
     )
     expect(wrapper.findAll('[title="1 pending changes"]')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('persists synthesis frequency as an unscoped workspace parameter', async () => {
+    testState.flowProjectionAvailable = true
+    testState.synthesisParameter = 'design.frequency_mhz'
+    const wrapper = await mountDialog(StepEnum.SYNTHESIS, true)
+    await wrapper.get('.step-config-root input').setValue('200')
+    await clickButton(wrapper, 'Save active')
+    await flushPromises()
+    expect(testState.persist).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stepId: 'synthesis',
+        parameters: { 'design.frequency_mhz': 200 },
+        expectedWorkspaceRevision: 1,
+      }),
+    )
+    expect(wrapper.emitted('saved')).toEqual([[new Map([['design.frequency_mhz', 200]])]])
     wrapper.unmount()
   })
 
@@ -621,8 +638,8 @@ describe('WorkspaceStepConfigDialog', () => {
     expect(
       wrapper.findAll('li').filter((item) => item.text().includes('route.top_layer')),
     ).toHaveLength(1)
-    expect(wrapper.text()).toContain('Save & Rerun Macro placement')
-    await clickButton(wrapper, 'Save & Rerun Macro placement')
+    expect(wrapper.text()).toContain('Save & Rerun Placement')
+    await clickButton(wrapper, 'Save & Rerun Placement')
     await flushPromises()
     expect(testState.persist).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -631,7 +648,7 @@ describe('WorkspaceStepConfigDialog', () => {
       }),
     )
     expect(testState.runFlow).toHaveBeenCalledWith(
-      expect.objectContaining({ step: 'macro_placement' }),
+      expect.objectContaining({ step: 'placement' }),
     )
     wrapper.unmount()
   })

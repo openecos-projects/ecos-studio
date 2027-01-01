@@ -18,9 +18,10 @@ const { loadRecentProjects, openProject, push, removeRecentProject } = vi.hoiste
   push: vi.fn(),
   removeRecentProject: vi.fn(),
 }))
+const catalog = vi.fn()
 const openFrontend = vi.fn()
 vi.mock('@/platform/desktop', () => ({
-  getDesktopApi: () => ({ dialog: { openFrontend } }),
+  getDesktopApi: () => ({ dialog: { openFrontend }, runtime: { frontend: { catalog } } }),
 }))
 const recentProjects = ref<Project[]>([])
 let routeQuery: LocationQuery = {}
@@ -69,6 +70,23 @@ function button(
 }
 
 describe('Frontend start screen', () => {
+  it('guides users to install missing ecc-fe in Resource Manager', async () => {
+    catalog.mockResolvedValueOnce({ availability: 'unavailable', code: 'ecc_fe_missing' })
+    const wrapper = mountStart()
+    await flushPromises()
+    const notice = wrapper.get('[role=alert]')
+    expect(notice.text()).toContain('ecc-fe')
+    expect(notice.text()).toContain('Frontend Flow')
+    await notice.get('button').trigger('click')
+    expect(push).toHaveBeenCalledWith('/tools')
+  })
+  it('does not label other catalog failures as a missing tool', async () => {
+    catalog.mockRejectedValueOnce(Error('malformed response'))
+    const wrapper = mountStart()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('ecc-fe is missing')
+  })
+
   beforeEach(() => {
     vi.resetAllMocks()
     recentProjects.value = []

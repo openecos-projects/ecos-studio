@@ -29,7 +29,7 @@ it.each([
   },
 )
 
-it('registers Hold and preserves the floorplan when rerunning CTS', () => {
+it('registers Hold and preserves the floorplan when rerunning from placement', () => {
   expect(buildIcs55_9tClosureRecipes().some((r) => r.id === 'hold_closure_9t')).toBe(true)
   for (const [holdMargin, target] of [
     [undefined, 0.14],
@@ -44,7 +44,7 @@ it('registers Hold and preserves the floorplan when rerunning CTS', () => {
       'cts.skew_bound': '0.05',
     })
     expect(recipe.tradeoff).toContain('禁止降低 floorplan.core_util')
-    expect(buildIcs55_9tSweepRequest([recipe]).from).toBe('CTS')
+    expect(buildIcs55_9tSweepRequest([recipe]).from).toBe('placement')
   }
 })
 

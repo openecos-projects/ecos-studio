@@ -37,13 +37,29 @@ it('shares ECC file checks only for an unchanged file and pin, and retries failu
 })
 
 describe('parseVersionFromSelfCheckDetail', () => {
-  it('preserves PEP 440 prerelease versions', () => {
+  it('preserves PEP 440 prerelease and post-release versions', () => {
     expect(parseVersionFromSelfCheckDetail('ecc 0.1.0a12')).toBe('0.1.0a12')
     expect(parseVersionFromSelfCheckDetail('ecc 0.1.0rc1')).toBe('0.1.0rc1')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2')).toBe('0.2.0a2')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2.post1')).toBe('0.2.0a2.post1')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0b1.post2')).toBe('0.2.0b1.post2')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0rc1.post1')).toBe('0.2.0rc1.post1')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0.post1')).toBe('0.2.0.post1')
+    expect(parseVersionFromSelfCheckDetail('ecc, version 0.2.0a2.post1+g123')).toBe(
+      '0.2.0a2.post1+g123',
+    )
   })
 
-  it('preserves semver prerelease and build suffixes', () => {
+  it('preserves semver final, prerelease, post-release, and build suffixes', () => {
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0')).toBe('0.2.0')
     expect(parseVersionFromSelfCheckDetail('ecc 0.1.0-alpha.12')).toBe('0.1.0-alpha.12')
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0-alpha.2.post1')).toBe(
+      '0.2.0-alpha.2.post1',
+    )
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0-alpha--test')).toBe(
+      '0.2.0-alpha--test',
+    )
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0-beta-')).toBe('0.2.0-beta-')
     expect(parseVersionFromSelfCheckDetail('ecc 1.0.0+build.7')).toBe('1.0.0+build.7')
   })
 
@@ -60,9 +76,14 @@ describe('parseVersionFromSelfCheckDetail', () => {
     )
   })
 
-  it('returns null when no version is present', () => {
+  it('returns null when no version is present or suffixes are malformed', () => {
     expect(parseVersionFromSelfCheckDetail(null)).toBeNull()
     expect(parseVersionFromSelfCheckDetail('loader error')).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2.')).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2..post1')).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2.anything')).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2.post1+build..7')).toBeNull()
+    expect(parseVersionFromSelfCheckDetail('ecc 0.2.0a2.post1+build.')).toBeNull()
   })
 })
 
@@ -120,6 +141,15 @@ describe('ADR-D7 compatibility', () => {
       expect(() =>
         checkCompatibility({ ...info, supported_pdk_profiles }, '0.1.0-alpha.12'),
       ).not.toThrow()
+    expect(() =>
+      checkCompatibility({ ...info, version: '0.2.0a2.post1' }, '0.2.0-alpha.2.post1'),
+    ).not.toThrow()
+    expect(() =>
+      checkCompatibility({ ...info, version: '0.2.0a2.post1' }, '0.2.0-alpha.2'),
+    ).toThrow('Incompatible')
+    expect(() =>
+      checkCompatibility({ ...info, version: '0.2.0a2' }, '0.2.0-alpha.2.post1'),
+    ).toThrow('Incompatible')
     expect(() => checkCompatibility(info, '0.1.0-alpha.13')).toThrow('Incompatible')
   })
   it('rejects extra fields, incorrect schemas and invalid tier lists in both paths', () => {

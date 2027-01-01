@@ -124,7 +124,7 @@ describe('Autopilot timeline', () => {
 
   it('keeps filler in implementation and clears its hint before LVS starts', async () => {
     const flowSteps = (state: string, lvs: string) => [
-      { id: '13_filler_ecc', label: 'Filler', state },
+      { id: '08_filler_ecc', label: 'Filler', state },
       { id: 'lvs', label: 'LVS', state: lvs },
     ]
     const card = mount(AiAutopilotTimeline, {
@@ -165,7 +165,7 @@ describe('Autopilot timeline', () => {
     expect(card.get('[data-stage="repair"]').attributes('data-state')).toBe('pending')
   })
 
-  it('allows STA to start signoff when filler was skipped', () => {
+  it('keeps implementation active when filler was skipped even if STA is ongoing', () => {
     const card = mount(AiAutopilotTimeline, {
       props: {
         session: firstPass,
@@ -175,7 +175,8 @@ describe('Autopilot timeline', () => {
         ],
       },
     })
-    expect(card.get('[data-stage="repair"] .step-hint').text()).toBe('STA')
+    expect(card.get('[data-stage="first_pass"]').attributes('data-state')).toBe('active')
+    expect(card.get('[data-stage="repair"]').attributes('data-state')).toBe('pending')
   })
 
   it('follows live steps and resets the step clock without resetting the session', async () => {
@@ -189,8 +190,8 @@ describe('Autopilot timeline', () => {
       await card.setProps({
         activeStep: null,
         flowSteps: [
-          { id: 'routing', state: 'succeeded' },
-          { id: '17_sta_ecc', label: 'STA', state: 'running' },
+          { id: '08_filler_ecc', label: 'Filler', state: 'succeeded' },
+          { id: '14_sta_ecc', label: 'STA', state: 'running' },
           { id: 'harden', state: 'pending' },
           { id: 'gds_lvs', state: 'failed' },
         ],

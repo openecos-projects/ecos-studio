@@ -3,7 +3,9 @@ import {
   frontendWorkspaceOptions,
   frontendInputsRequireBackup,
 } from '@/utils/frontendWorkspaceConfig'
-import { ref, getCurrentInstance } from 'vue'
+import { useBackendWorkspaceSession } from '@/stores/backendWorkspaceSession'
+import { isHistoricalStep } from '@/api/type'
+import { computed, ref, getCurrentInstance } from 'vue'
 import { getActivePinia } from 'pinia'
 import type {
   DesignRuntimeEvent,
@@ -98,6 +100,19 @@ import {
 } from './recentProjects'
 
 const currentProject = ref<Project | null>()
+
+const historicalWorkspace = computed(() => {
+  const project = currentProject.value
+  if (!project?.path || project.designTool === 'frontend' || !getActivePinia())
+    return false
+  const session = useBackendWorkspaceSession()
+  if (session.workspacePath !== normalizePath(project.path)) return false
+  const flow = session.projection.data?.flow
+  return (
+    (flow?.status === 'ready' || flow?.status === 'partial') &&
+    flow.data.steps.some((step) => isHistoricalStep(step.stepId))
+  )
+})
 let openProjectRequestSequence = 0
 let activeCurrentProjectPathOwner: number | null = null
 let activeProjectRootOwner: number | null = null
@@ -1066,6 +1081,14 @@ export function useWorkspace() {
     config?: WorkspaceConfig,
     options: { shouldActivate?: () => boolean } = {},
   ) => {
+    if (
+      config?.replaceExistingWorkspace &&
+      historicalWorkspace.value &&
+      normalizePath(config.directory) === normalizePath(currentProject.value?.path ?? '')
+    ) {
+      lastWorkspaceCreationError.value = ui('Historical flow steps are read-only.')
+      return false
+    }
     if (activeWorkspaceCreationRequest) {
       lastWorkspaceCreationError.value =
         'A workspace creation request is already in progress.'
@@ -1418,6 +1441,16 @@ export function useWorkspace() {
 
         if (claimedCreatePath && claimedCreatePath !== canonicalProjectRoot) {
           await unbindWorkspaceWindow(claimedCreatePath)
+          if (!isLatestCreation()) return false
+        }
+        // Register the manifest-verified owner before activation triggers reads,
+        // just as when opening an existing backend workspace.
+        if (designTool === 'backend') {
+          const projectRoot = creationConfig?.project_context?.project_root
+          await registerProjectManagedReadScope(
+            canonicalProjectRoot,
+            projectRoot ? { projectRoot } : null,
+          )
           if (!isLatestCreation()) return false
         }
         await persistCurrentProjectPath(createdProject.path, candidateRootOwner)
@@ -2291,6 +2324,7 @@ export function useWorkspace() {
     backendNonLogEventVersion,
     resourceVersions: workspaceLifecycle.resourceVersions,
     workspaceSession: workspaceLifecycle.session,
+    historicalWorkspace,
     invalidateWorkspaceResources,
     waitForRuntimeOperation,
     // 准备工作区时的全屏遮罩（见 App.vue）

@@ -32,7 +32,7 @@ afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
 })
 
-async function recording(directory = 'place_dreamplace'): Promise<string> {
+async function recording(directory = '05_placement_placeopt'): Promise<string> {
   const root = join(workspace, directory, 'output/geometry/replay')
   await json(join(root, 'manifest.json'), {
     schema: 'ecos.replay.v1',
@@ -116,7 +116,12 @@ describe('Replay workspace boundary', () => {
       await recording()
       await json(join(workspace, 'home/flow.json'), {
         steps: [
-          { name: 'place', tool: 'dreamplace', state: 'Success' },
+          {
+            name: 'placement',
+            tool: 'placeopt',
+            directory: '05_placement_placeopt',
+            state: 'Success',
+          },
           { name: 'harden', tool: 'ecc', state: 'Success' },
         ],
       })
@@ -135,7 +140,14 @@ describe('Replay workspace boundary', () => {
     await recording()
     const home = join(workspace, 'home')
     await json(join(home, 'flow.json'), {
-      steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Success',
+        },
+      ],
     })
     await mkdir(join(home, 'replay-view.json'))
 
@@ -151,7 +163,12 @@ describe('Replay workspace boundary', () => {
     'isolates a step with a %s manifest',
     async (failure) => {
       const bad = { name: 'route', tool: 'ecc', state: 'Success', runtime: '00:00:08' }
-      const good = { name: 'place', tool: 'dreamplace', state: 'Success' }
+      const good = {
+        name: 'placement',
+        tool: 'placeopt',
+        directory: '05_placement_placeopt',
+        state: 'Success',
+      }
       const flow = join(workspace, 'home/flow.json')
       await json(flow, { steps: [bad, good] })
       await recording()
@@ -174,7 +191,7 @@ describe('Replay workspace boundary', () => {
         metrics: [],
       })
       expect(catalog.steps[1]).toMatchObject({
-        name: 'place',
+        name: 'placement',
         manifest: expect.any(String),
         seconds: 4.5,
       })
@@ -228,7 +245,14 @@ describe('Replay workspace boundary', () => {
 
   it('uses real runner subflow boundaries including analysis without geometry', async () => {
     await json(join(workspace, 'home/flow.json'), {
-      steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Success',
+        },
+      ],
     })
     const root = await recording()
     const path = join(root, 'attempts/a/manifest.json')
@@ -249,11 +273,25 @@ describe('Replay workspace boundary', () => {
 
   it('does not expose stale attempts or an executing flow', async () => {
     await json(join(workspace, 'home/flow.json'), {
-      steps: [{ name: 'place', tool: 'dreamplace', state: 'Ongoing' }],
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Ongoing',
+        },
+      ],
     })
     await expect(buildReplayCatalog(workspace)).rejects.toThrow('after the flow stops')
     await json(join(workspace, 'home/flow.json'), {
-      steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Success',
+        },
+      ],
     })
     const root = await recording()
     await json(join(root, 'manifest.json'), { schema: 'ecos.replay.v1', status: 'stale' })
@@ -262,7 +300,14 @@ describe('Replay workspace boundary', () => {
 
   it('rejects capture paths escaping through symlinks', async () => {
     await json(join(workspace, 'home/flow.json'), {
-      steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Success',
+        },
+      ],
     })
     const root = await recording()
     const manifest = join(root, 'attempts/a/manifest.json')
@@ -294,7 +339,16 @@ it('opens a current failed-check diagnostic without changing the failed flow sta
   manifest.flow_state = 'Incomplete'
   await json(pointerPath, pointer)
   await json(manifestPath, manifest)
-  const flow = { steps: [{ name: 'place', tool: 'dreamplace', state: 'Incomplete' }] }
+  const flow = {
+    steps: [
+      {
+        name: 'placement',
+        tool: 'placeopt',
+        directory: '05_placement_placeopt',
+        state: 'Incomplete',
+      },
+    ],
+  }
   await json(join(workspace, 'home/flow.json'), flow)
   const catalog = JSON.parse(await readFile(await buildReplayCatalog(workspace), 'utf8'))
   expect(catalog.steps[0].manifest).toBe(manifestPath)
@@ -318,7 +372,14 @@ it.skipIf(!process.env.ECOS_REPLAY_TEST_WORKSPACE)(
 it('accepts v2 only when the pointer and attempt schemas agree', async () => {
   const root = await recording()
   await json(join(workspace, 'home/flow.json'), {
-    steps: [{ name: 'place', tool: 'dreamplace', state: 'Success' }],
+    steps: [
+      {
+        name: 'placement',
+        tool: 'placeopt',
+        directory: '05_placement_placeopt',
+        state: 'Success',
+      },
+    ],
   })
   for (const name of ['manifest.json', 'attempts/a/manifest.json']) {
     const path = join(root, name)

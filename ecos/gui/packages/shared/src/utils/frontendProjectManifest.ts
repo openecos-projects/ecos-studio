@@ -5,7 +5,7 @@ import {
 import { resolveFrontendProjectKind } from './frontendProjectProfile.ts'
 import type { PdkRequirement } from '../contracts/pdkInventory.ts'
 import {
-  projectManifestFlowSteps,
+  parseProjectManifestFlowStep,
   projectManifestProfileFor,
   type ProjectManifest,
   type ProjectManifestBaseDesign,
@@ -36,42 +36,6 @@ interface ProjectManifestResolvedReplacementBackupInput {
   fallbackEndStep?: ProjectManifestStage | string
   fallbackStartStep?: ProjectManifestStage | string
   targetPath: string
-}
-
-const FLOW_STEP_ALIASES: Record<string, ProjectManifestFlowStep> = {
-  synthesis: 'Synth',
-  synth: 'Synth',
-  floorplan: 'Floor',
-  floor: 'Floor',
-  fanout: 'Floor',
-  fixfanout: 'Floor',
-  place: 'Place',
-  placement: 'Place',
-  cts: 'CTS',
-  legalization: 'Legal',
-  legal: 'Legal',
-  // Timing Opt runs between Legal and Route; keep the coarse boundary at the
-  // preceding catalog step so branching from it starts at Route.
-  timingopt: 'Legal',
-  timingoptimization: 'Legal',
-  route: 'Route',
-  routing: 'Route',
-  drc: 'DRC',
-  antennacheck: 'Antenna Check',
-  antenna: 'Antenna Check',
-  lvs: 'LVS',
-  filler: 'Filler',
-  // postRouteLec runs between Filler and RCX; same preceding-step rationale.
-  postlec: 'Filler',
-  postroutelec: 'Filler',
-  rcx: 'RCX',
-  sta: 'STA',
-  // Power Analysis runs between STA and LVS; same preceding-step rationale.
-  poweranalysis: 'STA',
-  emir: 'EMIR',
-  gds: 'Harden',
-  signoff: 'Harden',
-  harden: 'Harden',
 }
 
 const FRONTEND_FLOW_STEP_ALIASES: Record<string, ProjectManifestFrontendFlowStep> = {
@@ -528,16 +492,8 @@ export function recordReplacementBackupInManifest(
 export function normalizeProjectManifestFlowStep(
   step: ProjectManifestFlowStep | string,
 ): ProjectManifestFlowStep {
-  if ((projectManifestFlowSteps as readonly string[]).includes(step)) {
-    return step as ProjectManifestFlowStep
-  }
-  return (
-    FLOW_STEP_ALIASES[
-      String(step)
-        .toLowerCase()
-        .replace(/[_\-\s]+/g, '')
-    ] ?? 'Synth'
-  )
+  if (/^(?:fix)?fanout$/i.test(step)) return 'Floor'
+  return parseProjectManifestFlowStep(step) ?? 'Synth'
 }
 
 export function normalizeProjectManifestStage(
@@ -551,7 +507,7 @@ export function normalizeProjectManifestStage(
   )
 }
 
-function nextProjectManifestStage(
+export function nextProjectManifestStage(
   projectType: ProjectManifestType,
   step: ProjectManifestStage | string,
   designKind?: FrontendDesignKind,
@@ -559,6 +515,7 @@ function nextProjectManifestStage(
 ): ProjectManifestStage {
   const profile = projectManifestProfileFor(projectType, designKind, includeSimulation)
   const normalized = normalizeProjectManifestStage(projectType, step)
+  if (normalized === 'Legal' || normalized === 'Timing Opt') return 'Route'
   const index = profile.flowSteps.indexOf(normalized)
   return profile.flowSteps[
     Math.min(Math.max(index, 0) + 1, profile.flowSteps.length - 1)

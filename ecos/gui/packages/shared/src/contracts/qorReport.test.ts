@@ -334,7 +334,30 @@ describe('parseQorReport', () => {
       ],
     }
 
+    // Keep historical prescriptions intact for read-only reports.
     expect(parseQorReport(JSON.stringify(v5Report))).toEqual(v5Report)
+    const placeopt = {
+      ...v5Report,
+      stage_trajectory: {
+        ...v5Report.stage_trajectory,
+        points: ['placement', 'cts', 'routing'].map((step) => ({
+          ...v5Report.stage_trajectory.points[1],
+          step,
+        })),
+        sharpest_growth_step: 'cts',
+      },
+      diagnoses: [],
+      prescriptions: [
+        {
+          ...v5Report.prescriptions[0],
+          rerun_from_step: 'cts',
+          param_patch: { 'cts.skew_bound': 0.05 },
+          summary: 'Tighten CTS skew',
+          cli_command: 'ecc param apply --set "cts.skew_bound=0.05"',
+        },
+      ],
+    }
+    expect(parseQorReport(JSON.stringify(placeopt))).toEqual(placeopt)
     const warning = {
       ...v5Report.pre_route_early_warning,
       severity: 'WATCH',

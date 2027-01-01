@@ -6,7 +6,7 @@
  * R-notation orientations). After a macro-placement save publishes the
  * layout, ECOS Studio re-records those placements as the
  * `macro.placements` workspace parameter so parameters stay the single
- * source of truth and macroPlacement skips DreamPlace.
+ * source of truth and manual positions survive either macro.engine (ifp or placeopt).
  */
 
 /** R-notation orientations shared with the ECC place_instance operation. */

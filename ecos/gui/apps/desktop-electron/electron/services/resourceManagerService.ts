@@ -79,6 +79,7 @@ import { isUpdateCheckStale } from './resourceUpdatePolicy'
 import { includeCrossingTools, reconcileFrontendLocks } from './frontendResourceLocks'
 import { requiredToolHealthMarkers, type ToolHealthMarkerKind } from './toolHealthPolicy'
 import {
+  normalizeEccVersion,
   DEFAULT_ICS55_FAMILY_ID,
   EXPECTED_ECC_BUNDLE_VERSION,
   ECOS_AGENT_RESOURCE_ID,
@@ -386,9 +387,9 @@ const ECOSUP_STANDALONE_TOOL_META: Readonly<
     description: 'Local EDA Agent & ECC MCP runtime managed by ecosup.',
     category: 'agent',
   },
-  'ecc-sizer': {
-    display_name: 'ECC Sizer',
-    description: 'Gate sizing and timing optimization engine managed by ecosup.',
+  'ecc-placeopt': {
+    display_name: 'ECC PlaceOpt',
+    description: 'Placement, clock tree synthesis and routing engine managed by ecosup.',
     category: 'backend',
   },
 }
@@ -1279,7 +1280,7 @@ export class ResourceManagerService {
     if (resourceId.startsWith('tool:')) {
       const toolName = resourceId.slice('tool:'.length)
       const tool = registry?.tools.find((candidate) => candidate.name === toolName)
-      const version = selectRegistryVersion(tool?.versions, requestedVersion)
+      const version = selectRegistryVersion(tool?.versions, requestedVersion, toolName)
       return version?.requires ?? []
     }
     if (resourceId.startsWith('pdk:')) {
@@ -1388,7 +1389,7 @@ export class ResourceManagerService {
     const tool = state.registry?.tools.find((candidate) => candidate.name === name)
     if (!tool) throw new Error(`Tool '${name}' not found in registry`)
     const versionEntry = version
-      ? tool.versions.find((candidate) => candidate.version === version)
+      ? findToolVersion(name, tool.versions, version)
       : tool.versions[0]
     if (!versionEntry) {
       throw new Error(
@@ -1486,9 +1487,7 @@ export class ResourceManagerService {
         const state = await this.fetchRegistry(false, signal)
         const tool = state.registry?.tools.find((candidate) => candidate.name === name)
         if (!tool) throw new Error(`Tool '${name}' not found in registry`)
-        const versionEntry = tool.versions.find(
-          (candidate) => candidate.version === request.version,
-        )
+        const versionEntry = findToolVersion(name, tool.versions, request.version)
         if (!versionEntry) {
           throw new Error(
             `Version ${request.version} of tool '${name}' not found in registry`,
@@ -1897,7 +1896,7 @@ export class ResourceManagerService {
       const tool = state.registry?.tools.find((candidate) => candidate.name === name)
       if (!tool) throw new Error(`Tool '${name}' not found in registry`)
       const versionEntry = requestedVersion
-        ? tool.versions.find((candidate) => candidate.version === requestedVersion)
+        ? findToolVersion(name, tool.versions, requestedVersion)
         : tool.versions[0]
       if (!versionEntry) throw new Error(`Version not found for ${name}`)
       const { platform, asset } = selectPlatformAsset(versionEntry)
@@ -2875,7 +2874,7 @@ export class ResourceManagerService {
     } catch {
       diagnostics.push('No registry data available')
       return {
-        registry: createBuiltInMpcRegistry(this.registryUrl),
+        registry: createBuiltInRegistry(this.registryUrl),
         diagnostics,
       }
     }
@@ -3152,7 +3151,9 @@ export class ResourceManagerService {
       this.ecosupRuntime,
     )
     let status: ResourceStatus = 'available'
-    let actions: ResourceAction[] = ['install']
+    const catalogOnly =
+      tool.name === 'ecc' && this.registryUrl === DEFAULT_REGISTRY_URL && !asset
+    let actions: ResourceAction[] = catalogOnly ? [] : ['install']
     let update: { kind: ResourceUpdateKind } | null = null
 
     if (this.installCoordinator.isActive(resourceId)) {
@@ -3169,16 +3170,22 @@ export class ResourceManagerService {
     } else if (local) {
       if (localHealth?.status !== 'ok') {
         status = localHealth?.status ?? 'invalid'
-        actions = local.managed ? ['update', 'uninstall'] : ['remove_reference']
+        actions = local.managed
+          ? catalogOnly
+            ? ['uninstall']
+            : ['update', 'uninstall']
+          : ['remove_reference']
       } else {
-        update = local.managed
-          ? toolHasUpdate(
-              local,
-              versions[0],
-              asset,
-              getUpdateCheck(updateChecks, resourceId),
-            )
-          : null
+        update =
+          local.managed && !catalogOnly
+            ? toolHasUpdate(
+                tool.name,
+                local,
+                versions[0],
+                asset,
+                getUpdateCheck(updateChecks, resourceId),
+              )
+            : null
         status = update ? 'update_available' : 'installed'
         actions = local.managed
           ? status === 'update_available'
@@ -3846,11 +3853,15 @@ function selectPlatformAsset(
 function selectRegistryVersion<T extends { version: string }>(
   versions: T[] | undefined,
   requestedVersion?: string,
+  toolName?: string,
 ): T | undefined {
   if (!versions || versions.length === 0) return undefined
   if (!requestedVersion) return versions[0]
   return (
-    versions.find((candidate) => candidate.version === requestedVersion) ?? versions[0]
+    (toolName
+      ? findToolVersion(toolName, versions, requestedVersion)
+      : versions.find((candidate) => candidate.version === requestedVersion)) ??
+    versions[0]
   )
 }
 
@@ -3929,10 +3940,10 @@ function resourceMatchesRegistryLock(
   if (!isInstalledResource(manifest, resourceId, toolHealth)) return false
   const entry = manifest.installed[resourceId]
   if (!entry) return false
-  return (
-    entry.version === lock.version &&
-    sourceDigests(lock.asset).includes(entry.sha256.toLowerCase())
-  )
+  const versionMatches = resourceId.startsWith('tool:')
+    ? toolVersionMatches(resourceId.slice('tool:'.length), entry.version, lock.version)
+    : entry.version === lock.version
+  return versionMatches && sourceDigests(lock.asset).includes(entry.sha256.toLowerCase())
 }
 
 function registryLockForResource(
@@ -3974,6 +3985,26 @@ function isInstalledResource(
   return false
 }
 
+function toolVersionMatches(name: string, candidate: string, requested: string): boolean {
+  return name === 'ecc'
+    ? normalizeEccVersion(candidate) === normalizeEccVersion(requested)
+    : candidate === requested
+}
+
+function findToolVersion<T extends { version: string }>(
+  name: string,
+  versions: T[] | undefined,
+  requestedVersion: string,
+): T | undefined {
+  if (!versions || versions.length === 0) return undefined
+  const exact = versions.find((candidate) => candidate.version === requestedVersion)
+  if (exact || name !== 'ecc') return exact
+  const normalized = normalizeEccVersion(requestedVersion)
+  return versions.find(
+    (candidate) => normalizeEccVersion(candidate.version) === normalized,
+  )
+}
+
 function resourceNameFromAnyId(resourceId: string): string {
   return resourceId.replace(/^(tool|pdk):/, '')
 }
@@ -4002,18 +4033,40 @@ function withBuiltinResources(
   registryUrl: string,
 ): ResourceRegistry {
   if (registryUrl !== DEFAULT_REGISTRY_URL) return registry
+  // The public registry and the cache can predate this Studio release. Never
+  // attach a previous release's asset, size or checksum to the expected version.
+  const tools = includeCrossingTools(registry.tools, currentPlatform()).slice()
+  const index = tools.findIndex((tool) => tool.name === 'ecc')
+  const ecc = tools[index]
+  const matching = findToolVersion('ecc', ecc?.versions, EXPECTED_ECC_BUNDLE_VERSION)
+  const pinned = {
+    ...(ecc ?? {
+      name: 'ecc',
+      display_name: 'ECOS Chip Compiler',
+      description: 'Backend RTL-to-GDS compiler',
+      category: 'backend',
+      homepage: '',
+    }),
+    versions: [
+      matching
+        ? { ...matching, version: normalizeEccVersion(matching.version) }
+        : { version: EXPECTED_ECC_BUNDLE_VERSION, platforms: {}, requires: [] },
+    ],
+  }
+  if (ecc) tools[index] = pinned
+  else tools.unshift(pinned)
   const mpcs = new Map(registry.mpcs.map((mpc) => [mpc.id, mpc]))
   for (const mpc of BUILTIN_MPCS) {
     if (!mpcs.has(mpc.id)) mpcs.set(mpc.id, mpc)
   }
   return {
     ...registry,
-    tools: includeCrossingTools(registry.tools, currentPlatform()),
+    tools,
     mpcs: Array.from(mpcs.values()),
   }
 }
 
-function createBuiltInMpcRegistry(registryUrl: string): ResourceRegistry | null {
+function createBuiltInRegistry(registryUrl: string): ResourceRegistry | null {
   if (registryUrl !== DEFAULT_REGISTRY_URL) return null
   return withBuiltinResources(
     {
@@ -4594,7 +4647,7 @@ function collectUpdateCheckCandidates(
       !isToolEntry(entry) ||
       !entry.managed ||
       !readSha256(entry.sha256) ||
-      latest.version !== entry.version
+      !toolVersionMatches(tool.name, entry.version, latest.version)
     ) {
       continue
     }
@@ -4699,13 +4752,16 @@ export function assetShaDrift(
 }
 
 function toolHasUpdate(
+  toolName: string,
   entry: ToolInventoryEntry,
   latestVersion: string | undefined,
   latestAsset: PlatformAsset | null,
   updateCheck: CachedResourceUpdateCheckItem | null,
 ): { kind: ResourceUpdateKind } | null {
   if (!latestVersion) return null
-  if (latestVersion !== entry.version) return { kind: 'version' }
+  if (!toolVersionMatches(toolName, entry.version, latestVersion)) {
+    return { kind: 'version' }
+  }
   const updateSource = getAssetUpdateSource(latestAsset)
   if (updateSource) {
     if (latestVersion === 'latest' && updateCheck?.status === 'checked') {

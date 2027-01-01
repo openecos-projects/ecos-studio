@@ -16,8 +16,8 @@ This repository is organized into four main components:
 ### 1. GUI Application (`ecos/`)
 Desktop application providing an integrated development environment for chip design.
 - **Visual Workspace Management** - Create and manage chip design projects
-- **Automated RTL-to-GDS Flow** - One-click execution from Verilog to layout
-- **Integrated Tools** - Yosys (synthesis), ECC-Tools (placement & routing), KLayout (visualization)
+- **Automated RTL-to-GDS Flow** - Run the 17-step `rtl2gds` flow from Verilog to layout
+- **Integrated Tools** - Yosys (synthesis), PlaceOpt (placement, clock tree synthesis and routing), KLayout (visualization)
 - See [ecos/README.md](ecos/README.md) for usage guide
 - See [ECOS Studio User Guide](ecos/docs/user-guide.md) for detailed documentation
 
@@ -26,7 +26,7 @@ Pre-verified infrastructure for composable design, including configurable SoC te
 - [retroSoC](https://github.com/retroSoC)
 
 ### 3. Open Source EDA (`ecc/`)
-**ECOS Chip Compiler (ECC)**: An open-source chip design automation solution that integrates EDA tools (Yosys, ECC-Tools, KLayout) to achieve complete RTL-to-GDS design flow.
+**ECOS Chip Compiler (ECC)**: An open-source chip design automation solution that integrates EDA tools (Yosys, PlaceOpt, ECC-Tools, KLayout) to achieve complete RTL-to-GDS design flow.
 - [ECC Documentation](https://github.com/openecos-projects/ecc)
 
 ### 4. Open Source PDK (`pdk/`)
@@ -38,36 +38,41 @@ Studio and ECC use the mainline ICS55 v2 (9T) data and standard cells.
 ## Download ECOS Studio Alpha
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
 To download and install the Debian package, run:
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
 Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
-corners or **CCS** as needed. The regional routes use CNB and OSS in China
-and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
-components without downloading them twice. The packaged Sizer works as an
-offline seed and stays available to `ecos-ecc` after the AppImage exits.
+corners or **CCS** as needed. Downloads use CNB in China and GitHub Releases
+elsewhere. Both routes fall back to Cloudflare R2 at <https://release.openecos.com>
+using the existing mirror ID `cn-oss`. Studio and ECC CLI reuse verified
+components without downloading them twice.
+
+The AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install
+`tool:ecc-placeopt` on demand. Once installed, it remains available to
+`ecos-ecc` after Studio exits.
 See the [installation guide](ecos/docs/user-guide.md#managing-resources).
 
 [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
 
 ```shell
 # Download and run ECOS Studio on Linux x86_64
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
-**Note:** The AppImage uses the static FUSE 3 runtime and runs on modern distributions such as Ubuntu 24.04 without installing `libfuse2`. In environments where FUSE is unavailable (such as unprivileged containers), bypass FUSE by running `./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage --appimage-extract-and-run`.
+**Note:** The AppImage uses the static FUSE 3 runtime and runs on modern distributions such as Ubuntu 24.04 without installing `libfuse2`. In environments where FUSE is unavailable (such as unprivileged containers), bypass FUSE by running `./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage --appimage-extract-and-run`.
 
 ## Quick Start (For Developers)
 
@@ -78,7 +83,7 @@ make setup
 # Prepare ECC. If Nix is available, enter the dev shell before syncing.
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 
 # Install GUI dependencies and start the desktop app.
 cd ../ecos/gui
@@ -91,6 +96,11 @@ Python code or the native workspace packages, importing the package again uses
 the updated sources and rebuilds editable native extensions when needed.
 If Nix is not available, skip `nix develop` and run the `uv sync` command in the
 normal shell.
+
+For a local PlaceOpt installation, set `CHIPCOMPILER_ECC_PLACEOPT_ROOT` to
+the portable directory containing `bin/ecc-placeopt`. See the
+[release guide](ecos/docs/release.md#ecc-compatibility-and-linux-artifacts)
+for the package layout and download fallback.
 
 Release builds currently require Linux x86_64 with glibc 2.34 or newer:
 

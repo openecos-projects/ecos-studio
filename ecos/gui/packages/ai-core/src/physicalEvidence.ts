@@ -1,3 +1,5 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
+
 /** Planning policy for new ICS55 v2 designs. Existing and fixed outlines take precedence. */
 export const ICS55_DEFAULT_CORE_UTIL = 0.45
 export const ICS55_AUTO_CORE_UTIL_FLOOR = 0.4
@@ -60,6 +62,7 @@ const utilizationScopes = [
   ['cts'],
   ['diff_sizing', 'diff_opt'],
   ['placement'],
+  ['preplace'],
   floorplanScopes,
   ['macro_placement'],
   ['pre_floorplan'],
@@ -93,9 +96,11 @@ function readingValue(row: Reading, ratio: boolean): number | null {
  */
 export function readPpaPhysicalMetrics(readings: readonly Reading[]) {
   function at(ids: string[], checkpoints: string[][], ratio = false) {
-    const candidates = readings.filter((row) => ids.includes(row.id))
+    const candidates = readings
+      .filter((row) => ids.includes(row.id))
+      .map((row) => ({ ...row, scope: normalizeAutopilotStepToken(row.scope) }))
     for (const aliases of checkpoints) {
-      const group = candidates.filter((row) => aliases.includes(row.scope ?? ''))
+      const group = candidates.filter((row) => aliases.includes(row.scope))
       if (!group.length) continue
       const values = new Set(group.map((row) => readingValue(row, ratio)))
       const [value] = values

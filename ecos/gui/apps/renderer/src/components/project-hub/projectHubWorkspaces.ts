@@ -1,9 +1,11 @@
 import {
   eccCliFlowStepId,
-  flowStepRegistry,
+  activeFlowStepRegistry,
   joinLocalPath,
   type ProjectManifest,
 } from '@ecos-studio/shared'
+import { isHistoricalStep } from '@/api/type'
+import { hasHistoricalSteps } from './workspaceStepChoices'
 import { workspaceParameterKey } from '@/components/step-config/stepConfigSession'
 import { closeWorkspaceApi, createWorkspaceApi } from '@/api/workspace'
 import { registerCreatedWorkspace } from '@/composables/recentProjects'
@@ -54,7 +56,7 @@ export function sweepWorkspaceStatus(workspace: ProjectWorkspace): SweepStatus {
   const state = workspace.flowStatusHint.state
   if (state === 'success' || state === 'warning') return 'succeeded'
   if (state === 'failed' || workspace.status === 'archived') return 'failed'
-  if (state === 'running') return 'running'
+  if (state === 'running' || state === 'cancelled') return state
   return 'queued'
 }
 
@@ -65,6 +67,12 @@ export async function createProjectHubFork(
   variant: SweepVariant,
   toStep?: string,
 ): Promise<void> {
+  if (
+    hasHistoricalSteps(source) ||
+    isHistoricalStep(fromStep) ||
+    isHistoricalStep(toStep)
+  )
+    throw new Error('Historical flow steps are read-only.')
   const parameters = Object.fromEntries(
     variant.sets.map((set) => {
       const separator = set.indexOf('=')
@@ -76,9 +84,9 @@ export async function createProjectHubFork(
     }),
   )
   const flowFrom =
-    flowStepRegistry.find(({ id }) => id === fromStep)?.eccNames[0] ?? fromStep
+    activeFlowStepRegistry.find(({ id }) => id === fromStep)?.eccNames[0] ?? fromStep
   const endNames =
-    flowStepRegistry.find(({ id }) => id === source.endStep)?.eccNames ?? []
+    activeFlowStepRegistry.find(({ id }) => id === source.endStep)?.eccNames ?? []
   const flowThrough = endNames[endNames.length - 1] ?? source.endStep
   const targetDirectory = joinLocalPath(project.path, variant.id)
   const response = await createWorkspaceApi({

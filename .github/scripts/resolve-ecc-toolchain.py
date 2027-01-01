@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recover the toolchain actually used by a successful pinned ECC design job."""
+"""Recover toolchain provenance from a pinned ECC CI run."""
 
 import argparse
 import json
@@ -12,6 +12,15 @@ import time
 
 ECC_REPO = "openecos-projects/ecc"
 KEPLER_REPO = "openecos-projects/kepler-formal"
+ECC_ARTIFACTS = ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-placeopt")
+BUNDLE_PUBLISHER_JOB = "Build PyInstaller Bundle"
+REQUIRED_PUBLISHER_JOBS = (
+    "Check Version Consistency",
+    "List dependency versions",
+    BUNDLE_PUBLISHER_JOB,
+    "Fetch PDK",
+    "Fetch PlaceOpt",
+)
 
 # ECC dependency-version log key -> lock/GITHUB_OUTPUT field and format.
 TOOLCHAIN_OUTPUTS = {
@@ -28,12 +37,54 @@ def is_packaged_design_job(name):
     return bool(re.fullmatch(r"E2E \(.+\)", name))
 
 
+def runtime_publisher_job(run, jobs):
+    """Only completed pushes to main may establish provenance without E2E."""
+    if (run.get("event") != "push" or run.get("head_branch") != "main"
+            or run.get("status") != "completed"):
+        return None
+    publishers = {}
+    for job in jobs:
+        name = job["name"]
+        if is_packaged_design_job(name) and job["conclusion"] != "skipped":
+            return None
+        if name in REQUIRED_PUBLISHER_JOBS:
+            if name in publishers or job["conclusion"] != "success":
+                return None
+            publishers[name] = job
+    if len(publishers) != len(REQUIRED_PUBLISHER_JOBS):
+        return None
+    return publishers[BUNDLE_PUBLISHER_JOB]
+
+
 def api(path, *, raw=False):
     cmd = ["gh", "api", "--allow-escape-sequences", path] if raw else ["gh", "api", path]
     result = subprocess.run(
         cmd, check=True, capture_output=True, text=True, timeout=120
     )
     return result.stdout if raw else json.loads(result.stdout)
+
+
+def fetch_run_jobs(run_id):
+    path = f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100"
+    page_payload = api(path)
+    jobs = list(page_payload["jobs"])
+    total_count = page_payload.get("total_count")
+    if total_count is None:
+        if len(jobs) >= 100:
+            raise ValueError("Incomplete ECC jobs pagination")
+        return jobs
+    if type(total_count) is not int or total_count < len(jobs):
+        raise ValueError("Invalid ECC jobs total_count")
+    page = 1
+    while len(jobs) < total_count:
+        page += 1
+        next_jobs = api(f"{path}&page={page}")["jobs"]
+        if not next_jobs:
+            raise ValueError("Incomplete ECC jobs pagination")
+        jobs.extend(next_jobs)
+    if len(jobs) != total_count:
+        raise ValueError("Incomplete ECC jobs pagination")
+    return jobs
 
 
 def unique_match(pattern, logs, label):
@@ -65,14 +116,20 @@ def parse_toolchain(logs):
 def artifact_records(payload, names):
     records = {}
     for name in names:
-        matches = [item for item in payload["artifacts"] if item["name"] == name]
+        matches = [item for item in payload["artifacts"] if item.get("name") == name]
         if len(matches) != 1:
             raise ValueError(f"Expected one artifact named {name}")
         artifact = matches[0]
-        if artifact["expired"] or artifact["size_in_bytes"] <= 0:
-            raise ValueError(f"Artifact {name} is expired or empty")
+        if artifact.get("expired") is not False:
+            raise ValueError(f"Artifact {name} must have expired=false")
+        for key in ("id", "size_in_bytes"):
+            if type(artifact.get(key)) is not int or artifact[key] <= 0:
+                raise ValueError(f"Invalid ECC artifact {key} for {name}")
+        digest = artifact.get("digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            raise ValueError(f"Invalid ECC artifact digest for {name}")
         records[name] = {
-            key: artifact.get(key) for key in ("id", "name", "digest", "size_in_bytes")
+            key: artifact[key] for key in ("id", "name", "digest", "size_in_bytes")
         }
     return records
 
@@ -99,23 +156,25 @@ def verify_kepler_release(release, expected_sha, archive, expected_sha256):
 
 
 def resolve(run_id, sha, timeout):
-    run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
-    if run["head_sha"] != sha:
-        raise ValueError("ECC runtime run does not match the pinned ECC commit")
+    run_path = f"repos/{ECC_REPO}/actions/runs/{run_id}"
     deadline = time.monotonic() + timeout
     while True:
-        jobs = api(f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+        run = api(run_path)
+        if run["head_sha"] != sha:
+            raise ValueError("ECC runtime run does not match the pinned ECC commit")
+        jobs = fetch_run_jobs(run_id)
         designs = [job for job in jobs if is_packaged_design_job(job["name"])]
         successful = [job for job in designs if job["conclusion"] == "success"]
         if successful:
             job = successful[0]
             break
-        if designs and all(job["status"] == "completed" for job in designs):
-            raise ValueError("ECC run has no successful packaged design job to establish tool provenance")
-        if not designs:
-            run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
-            if run["status"] == "completed":
+        if run.get("status") == "completed" and all(
+            job["status"] == "completed" for job in designs
+        ):
+            job = runtime_publisher_job(run, jobs)
+            if job is None:
                 raise ValueError("ECC run has no successful packaged design job to establish tool provenance")
+            break
         if time.monotonic() >= deadline:
             raise ValueError("Timed out waiting for a successful ECC packaged design job")
         print("Waiting for ECC design validation to establish tool provenance", flush=True)
@@ -129,7 +188,7 @@ def resolve(run_id, sha, timeout):
     manifest.update({"ecc_sha": sha, "ecc_run_id": str(run_id), "ecc_job_id": job["id"]})
     manifest["artifacts"] = artifact_records(
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
-        ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        ECC_ARTIFACTS,
     )
     manifest["kepler_asset"] = verify_kepler_release(
         manifest["kepler_release"], manifest["kepler_sha"],
@@ -146,13 +205,15 @@ def verify_lock(manifest, run_id, sha):
     run = api(f"repos/{ECC_REPO}/actions/runs/{run_id}")
     if run["head_sha"] != sha:
         raise ValueError("ECC runtime run does not match the pinned ECC commit")
-    jobs = api(f"repos/{ECC_REPO}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+    jobs = fetch_run_jobs(run_id)
     if not any(job["id"] == manifest["ecc_job_id"] and job["conclusion"] == "success"
                and is_packaged_design_job(job["name"]) for job in jobs):
-        raise ValueError("Locked ECC design validation job is no longer successful")
+        publisher = runtime_publisher_job(run, jobs)
+        if publisher is None or publisher["id"] != manifest["ecc_job_id"]:
+            raise ValueError("Locked ECC design validation job is no longer successful")
     actual = artifact_records(
         api(f"repos/{ECC_REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
-        ("ecc-cli-linux-x86_64", "icsprout55-pdk", "ecc-sizer"),
+        ECC_ARTIFACTS,
     )
     if actual != manifest["artifacts"]:
         raise ValueError("ECC runtime artifact metadata differs from the validated lock")

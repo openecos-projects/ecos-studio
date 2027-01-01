@@ -530,6 +530,12 @@ it('rejects an external sibling workspace across all four Studio channels, inclu
       expect(scope.managedWorkspaceRoots()).toContain(destination)
       expect(scope.managedWorkspaceRoots()).not.toContain(b)
       await symlink(b, destination)
+      await expect(services.authorize(owner)).rejects.toMatchObject({
+        code: 'PROJECT_PATH_ACCESS_DENIED',
+      })
+      // Removing the escaping declaration restores owner access. The retained
+      // workspace snapshot must still exclude its aliased outputs from edits.
+      await writeStudioManifest(owner, [a])
       await checkRoots([b], 'late-alias.v')
       await writeStudioManifest(owner, [a, b])
       await scope.registerProjectRoot(b)
@@ -676,6 +682,13 @@ it.each([
           await mkdir(sub)
           await symlink(sub, join(owner, 'alias'))
           await writeStudioManifest(owner, [owner + '/alias/../run'])
+          await expect(scope.registerProjectManagementReadRoot(owner)).rejects.toThrow(
+            'workspace path escape',
+          )
+          expect(scope.managedWorkspaceRoots()).not.toContain(workspace)
+          // An explicitly external declaration still protects overlapping outputs.
+          await symlink(sub, join(parent, 'external-alias'))
+          await writeStudioManifest(owner, [parent + '/external-alias/../run'])
           await scope.registerProjectManagementReadRoot(owner)
           if (mode === 'future symlink') await createWorkspace()
         } else await writeStudioManifest(owner, [workspace])

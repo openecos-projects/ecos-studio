@@ -137,7 +137,7 @@ it('scopes native timing IDs to their corner and opens the existing LVS probe', 
 })
 
 it('shows one answer above closed controls and hands off the exact preview, step and candidate', async () => {
-  const report = qualityTuningFixture('ws_sample', 12)
+  const report = qualityTuningFixture('ws_sample', 12, 'ws_trial', 'placeopt')
   report.comparison.catalog.push(
     { metric: 'die_area', direction: 'minimize', unit: 'um2' },
     { metric: 'power_analysis_computed_total_uw', direction: 'minimize', unit: 'µW' },
@@ -170,28 +170,28 @@ it('shows one answer above closed controls and hands off the exact preview, step
   await view.setProps({ canFork: () => true })
   const [inspect, edit, fork] = view.findAll('.qt-suggestion button')
   await edit.trigger('click')
-  expect(view.emitted('open-params-step')).toEqual([['timing_opt']])
+  expect(view.emitted('open-params-step')).toEqual([['cts']])
   await fork.trigger('click')
   expect(view.emitted('fork-suggestion')).toEqual([
-    [{ key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }],
+    [{ key: 'cts.skew_bound', value: 0.05, fromStep: 'cts' }],
   ])
   const result = structuredClone(report)
   Object.assign(result.parameters.preview, {
-    firstAffected: 'timing_opt',
-    affected: ['timing_opt', 'sta'],
+    firstAffected: 'cts',
+    affected: ['cts', 'sta'],
     changes: [
       {
-        key: 'timing_opt.hold_margin',
+        key: 'cts.skew_bound',
         before: 0.1,
         after: 0.05,
         changed: true,
-        firstAffected: 'timing_opt',
+        firstAffected: 'cts',
       },
     ],
     cost: {
       elapsedSeconds: 23,
       peakRssMiB: 112,
-      coveredSteps: ['timing_opt', 'sta'],
+      coveredSteps: ['cts', 'sta'],
       missingSteps: [],
     },
   })
@@ -201,13 +201,13 @@ it('shows one answer above closed controls and hands off the exact preview, step
   expect(source.read).toHaveBeenLastCalledWith(
     {
       objectives: ['sta_setup_wns'],
-      overrides: ['timing_opt.hold_margin=0.05'],
+      overrides: ['cts.skew_bound=0.05'],
       expectedRevision: 12,
     },
     expect.any(AbortSignal),
   )
   const impact = view.get('.qt-impact')
-  expect(impact.text()).toContain('Timing optimization → STA')
+  expect(impact.text()).toContain('CTS → STA')
   expect(impact.text()).toContain('112 MiB')
   expect(impact.text()).toContain('23 s')
   await impact.get('.ea-link').trigger('click')

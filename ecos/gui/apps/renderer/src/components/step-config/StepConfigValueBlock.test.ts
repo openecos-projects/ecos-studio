@@ -61,7 +61,7 @@ describe('StepConfigValueBlock', () => {
   ] as const)(
     'keeps manual inputs and reports %s/%s capability',
     (native, consumption, recommendable, hint) => {
-      const param = 'timing_opt.hold_margin'
+      const param = 'cts.skew_bound'
       const wrapper = mount(StepConfigValueBlock, {
         props: {
           modelValue: { [param]: 0.1 },
@@ -70,10 +70,10 @@ describe('StepConfigValueBlock', () => {
               param,
               value: 0.1,
               type: 'float',
-              description: 'Hold',
+              description: 'Clock skew bound',
               default: 0.1,
-              applies: 'timing_optimization',
-              firstAffected: 'timing_optimization',
+              applies: 'cts',
+              firstAffected: 'cts',
               support: {
                 schemaVersion: 1,
                 catalogued: true,
@@ -87,7 +87,7 @@ describe('StepConfigValueBlock', () => {
         global: { stubs: primevueStubs },
       })
       try {
-        expect(wrapper.text()).toContain('First affected step · timing_optimization')
+        expect(wrapper.text()).toContain('First affected step · CTS')
         if (hint) expect(wrapper.text()).toContain(hint)
         else expect(wrapper.text()).not.toContain('Excluded from tuning')
         expect(wrapper.get('input').attributes('disabled')).toBeUndefined()
@@ -232,7 +232,7 @@ describe('schema-driven parameter controls', () => {
     expect(wrapper.get('.sc-pro-subpanel__title').text()).toBe('Target Density')
     expect(wrapper.findAll('[data-parameter-key]')).toHaveLength(1)
     expect(wrapper.text()).toContain('0.5 → 1.3')
-    expect(wrapper.get('[role="status"]').text()).toContain('[0.1, 0.95]')
+    expect(wrapper.get('[role="status"]').text()).toContain('[0.1, 1]')
     const reset = wrapper.get('button[title="Reset to default (0.5)"]')
     await reset.trigger('click')
     const resetValue = { [param]: 0.5, other: true }

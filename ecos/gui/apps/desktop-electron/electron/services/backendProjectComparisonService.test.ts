@@ -446,7 +446,7 @@ describe('BackendProjectComparisonService', () => {
         id: 'ws_0001',
         score: 72,
         status: 'Orange',
-        metrics: 251,
+        metrics: 223,
         quality: 'complete',
         signoff: 'pass',
       },
@@ -454,7 +454,7 @@ describe('BackendProjectComparisonService', () => {
         id: 'ws_0002',
         score: 84,
         status: 'Yellow',
-        metrics: 251,
+        metrics: 223,
         quality: 'complete',
         signoff: 'pass',
       },
@@ -536,7 +536,7 @@ describe('BackendProjectComparisonService', () => {
       scope: 'final_route',
       analysisGroup: 'route_metrics',
       polarity: 'lower_is_better',
-      value: 1140,
+      value: 1100,
     })
     // Metrics carry their corner context; the baseline workspace leads nothing
     // it owns, and the candidate compares against it under the same context.
@@ -643,7 +643,7 @@ describe('BackendProjectComparisonService', () => {
     const comparison = result.data
     expect(comparison.workspaceSnapshots).toMatchObject({
       data: {
-        flowStates: { ws_0002: { Synth: 'unstart', Legal: 'unstart' } },
+        flowStates: { ws_0002: { Synth: 'unstart', CTS: 'unstart' } },
         items: expect.arrayContaining([
           expect.objectContaining({
             workspaceId: 'ws_0002',
@@ -676,7 +676,7 @@ describe('BackendProjectComparisonService', () => {
       data: {
         steps: expect.arrayContaining([
           expect.objectContaining({
-            stepId: 'Legal',
+            stepId: 'CTS',
             workspaces: expect.arrayContaining([
               { workspaceId: 'ws_0002', status: 'unstart', metrics: [] },
             ]),

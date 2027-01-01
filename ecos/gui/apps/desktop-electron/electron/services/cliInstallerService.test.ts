@@ -141,6 +141,8 @@ interface ServiceFixture {
 function createService(
   options: {
     resourcesPath?: string
+    env?: NodeJS.ProcessEnv
+    isPackaged?: boolean
     spawnResult?: FakeSpawnResult | (() => FakeSpawnResult)
     resourceManager?: CliInstallerResourceManager
     expectedVersion?: string
@@ -159,9 +161,9 @@ function createService(
   )
   const service = new CliInstallerService({
     resourceManager,
-    env: { PATH: '/usr/bin' },
+    env: { PATH: '/usr/bin', ...options.env },
     platform: 'linux',
-    isPackaged: true,
+    isPackaged: options.isPackaged ?? true,
     appPath: join(root, 'app'),
     resourcesPath: options.resourcesPath ?? '',
     userDataPath: join(root, 'user-data'),
@@ -196,6 +198,50 @@ afterEach(() => {
 })
 
 describe('CliInstallerService', () => {
+  it.each([
+    [true, undefined],
+    [true, '/verified/bin/ecc-placeopt'],
+    [false, undefined],
+    [false, '/verified/bin/ecc-placeopt'],
+  ])(
+    'sources the managed PlaceOpt root (isPackaged=%s, explicit binary=%s)',
+    async (isPackaged, binary) => {
+      const { service, root, dataDir } = createService({
+        isPackaged,
+        env: { ECC_PLACEOPT_BINARY: '/bin/true' },
+      })
+      await service.bindSharedRuntime(createExternalEccBinDir(root), {
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/verified',
+        ECC_PLACEOPT_BINARY: binary,
+      })
+      const path = join(dataDir, 'env')
+      const content = readFileSync(path, 'utf8')
+      expect(content).toContain("CHIPCOMPILER_ECC_PLACEOPT_ROOT='/verified'")
+      if (binary) {
+        expect(content).toContain(`ECC_PLACEOPT_BINARY='${binary}'`)
+        expect(content).not.toContain('unset ECC_PLACEOPT_BINARY')
+      } else {
+        expect(content).not.toContain('ECC_PLACEOPT_BINARY=')
+        expect(content).toContain('unset ECC_PLACEOPT_BINARY')
+      }
+      const shell = spawnSync(
+        '/bin/sh',
+        [
+          '-ec',
+          'set -a; . "$1"; set +a; printf "%s" "${ECC_PLACEOPT_BINARY-unset}"',
+          'sh',
+          path,
+        ],
+        {
+          env: { ECC_PLACEOPT_BINARY: '/untrusted/ecc-placeopt' },
+          encoding: 'utf8',
+        },
+      )
+      expect(shell.status).toBe(0)
+      expect(shell.stdout).toBe(binary ?? 'unset')
+    },
+  )
+
   it('retains the active environment when a replacement shim is refused', async () => {
     const { service, root, dataDir, binDir } = createService()
     const first = createExternalEccBinDir(root)
@@ -242,12 +288,7 @@ describe('CliInstallerService', () => {
     // Directories are single-quoted; the caller's own value stays expanded
     // outside the quotes.
     expect(envFile).toMatch(/^PATH='[^']+':\$PATH$/m)
-    expect(envFile).toMatch(
-      new RegExp(
-        `^LD_LIBRARY_PATH='${join(versionDir, 'binaries', '_internal', 'ecc_tools_bin', 'lib')}':\\$LD_LIBRARY_PATH$`,
-        'm',
-      ),
-    )
+    expect(envFile).not.toContain('LD_LIBRARY_PATH')
     expect(envFile).toContain('ECOS_SLANG=')
     expect(envFile).toContain('RISCV_TOOLCHAIN=')
     expect(envFile).not.toContain('HOME=')
@@ -272,6 +313,31 @@ describe('CliInstallerService', () => {
     )
     expect(events.at(-1)).toMatchObject({ phase: 'done', progress: 1 })
   })
+
+  it.each([undefined, '/host/lib:/other/lib'])(
+    'leaves LD_LIBRARY_PATH %s unchanged in ECC probes and out of the CLI env file',
+    async (hostPath) => {
+      const bundle = createFakeEccBundle(createTempDir('ecos-cli-libs-'))
+      const { service, spawn } = createService({
+        resourcesPath: bundle.resourcesPath,
+        env: hostPath ? { LD_LIBRARY_PATH: hostPath } : {},
+      })
+      const versionDir = await service.ensureBundle()
+      expect(
+        existsSync(join(versionDir, 'binaries', '_internal', 'ecc_tools_bin', 'lib')),
+      ).toBe(true)
+      expect(spawn).toHaveBeenCalled()
+      for (const [, , options] of spawn.mock.calls) {
+        const { env } = options as { env: NodeJS.ProcessEnv }
+        expect(env.LD_LIBRARY_PATH).toBe(hostPath)
+      }
+      const envPath = join(versionDir, 'env')
+      expect(readFileSync(envPath, 'utf8')).not.toContain('LD_LIBRARY_PATH')
+      // The final binaries directory now exists, unlike during initial staging.
+      await service.regenerateEnvFile()
+      expect(readFileSync(envPath, 'utf8')).not.toContain('LD_LIBRARY_PATH')
+    },
+  )
 
   it('downloads from the registry when the packaged bundle is absent', async () => {
     const { dataDir, service, resourceManager } = createService({

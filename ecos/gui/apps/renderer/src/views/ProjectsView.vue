@@ -465,7 +465,7 @@
                   :is-action-disabled="
                     (workspace, action) => workspaceMenu.disabled(workspace, action)
                   "
-                  :is-action-locked="(workspace) => workspaceMenu.locked(workspace)"
+                  :is-delete-locked="workspaceMenu.deleteLocked"
                   :open-menu-workspace-id="
                     workspaceActionMenuTarget?.projectId === selectedProject.id
                       ? workspaceActionMenuTarget.workspaceId
@@ -1120,7 +1120,7 @@
               selectedProjectMutationsDisabled ||
               deletingWorkspace ||
               !pendingDeleteWorkspace ||
-              workspaceMenu.locked(pendingDeleteWorkspace)
+              workspaceMenu.deleteLocked(pendingDeleteWorkspace)
             "
             @click="confirmDeleteWorkspace"
           >
@@ -1255,6 +1255,7 @@ import { FLOW_START_DISABLED_STEPS } from '@/api/type'
 import { isActiveAutopilotStatus, type AutopilotStatus } from '@ecos/ai-core/autopilot'
 import { isActiveTuningStatus, type TuningSessionStatus } from '@ecos/ai-core/tuning'
 import {
+  projectStepStatus,
   type DesignSpecTargets,
   type EccWorkspaceStepOutputsResult,
   type ProjectManifest,
@@ -2019,28 +2020,6 @@ interface PopoverBranchRow {
   defPath: string | null
 }
 
-function branchStepStatus(state: string): ProjectStepStatus {
-  switch (state.trim().toLowerCase()) {
-    case 'success':
-      return 'success'
-    case 'warning':
-      return 'warning'
-    case 'reused':
-      return 'reused'
-    case 'skipped':
-      return 'skipped'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'failed':
-    case 'invalid':
-    case 'incomplete':
-      return 'failed'
-    default:
-      return 'unstart'
-  }
-}
-
 function branchStepLabel(status: ProjectStepStatus): string {
   const map: Record<ProjectStepStatus, string> = {
     success: 'S',
@@ -2050,6 +2029,7 @@ function branchStepLabel(status: ProjectStepStatus): string {
     unstart: 'U',
     running: '...',
     failed: '!',
+    cancelled: 'C',
   }
   return map[status]
 }
@@ -2082,7 +2062,7 @@ const popoverBranchRows = computed<{
   return {
     status: 'ready',
     rows: result.steps.map((entry, index) => {
-      const status = branchStepStatus(entry.state)
+      const status = projectStepStatus(entry.state) ?? 'unstart'
       const verilogPath = entry.verilog?.exists ? entry.verilog.path : null
       const defPath = entry.def?.exists ? entry.def.path : null
       const nextStep =
@@ -3140,7 +3120,14 @@ async function createWorkspaceForProject(
 function requestDeleteWorkspace(projectId: string, workspaceId: string) {
   closeRowActionMenus()
   const project = workspaceTargetProject({ projectId, workspaceId })
-  if (project && hub.isPinned(project.path, workspaceId)) return
+  const workspace = project?.workspaces.find((w) => w.id === workspaceId)
+  if (
+    !project ||
+    !workspace ||
+    workspaceMenu.deleteLocked(workspace) ||
+    hub.isPinned(project.path, workspaceId)
+  )
+    return
   pendingDeleteWorkspaceTarget.value = { projectId, workspaceId }
   keepWorkspaceDataOnDelete.value = true
   deleteWorkspaceError.value = ''
@@ -3194,7 +3181,7 @@ async function deleteWorkspace(
   const workspace = project.workspaces.find((w) => w.id === target.workspaceId)
   if (
     !workspace ||
-    workspaceMenu.locked(workspace) ||
+    workspaceMenu.deleteLocked(workspace) ||
     selectedProjectMutationsDisabled.value
   )
     return false

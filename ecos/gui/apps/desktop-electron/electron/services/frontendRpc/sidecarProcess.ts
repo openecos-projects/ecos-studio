@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { EventEmitter } from 'node:events'
 import type { Readable, Writable } from 'node:stream'
-import type { EccRuntimeEvent } from '@ecos-studio/shared'
+import { EccRuntimeServiceError } from './errors'
+import { FRONTEND_TOOL_MISSING, type EccRuntimeEvent } from '@ecos-studio/shared'
 
 import { electronLogger } from '../logger'
 import { EccJsonRpcClient, type JsonRpcNotificationPayload } from './jsonRpcClient'
@@ -245,16 +246,30 @@ export class EccRpcSidecarProcess {
       })
     })
 
+    let missingTool = false
     child.once('error', (error) => {
-      const sidecarError =
-        error instanceof Error ? error : new Error(`ECC RPC sidecar error: ${error}`)
+      missingTool =
+        error?.code === 'ENOENT' &&
+        /(?:^|[\\/])ecc-fe(?:\.exe|\.cmd)?$/i.test(launch.command)
+      const sidecarError = missingTool
+        ? new EccRuntimeServiceError({
+            code: FRONTEND_TOOL_MISSING.code,
+            message: 'Install Frontend Flow (ecc-fe) in Resource Manager.',
+          })
+        : error instanceof Error
+          ? error
+          : new Error(`ECC RPC sidecar error: ${error}`)
       this.launchError = sidecarError.message
       this.captureOutput(`[sidecar] ${sidecarError.message}\n`)
       client.rejectPending(sidecarError)
     })
 
     child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      const reason = this.shuttingDown ? 'shutdown' : 'unexpected'
+      const reason = missingTool
+        ? 'unavailable'
+        : this.shuttingDown
+          ? 'shutdown'
+          : 'unexpected'
       const message =
         reason === 'unexpected'
           ? this.formatUnexpectedExitMessage(code, signal)

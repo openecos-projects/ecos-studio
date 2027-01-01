@@ -29,9 +29,27 @@ const messages = {
   onlyStep: ['Step', '步骤'],
   forceRerun: ['Force rerun (--force)', '强制重跑 (--force)'],
   newId: ['New workspace ID', '新工作区 ID'],
+  duplicateId: ['This workspace ID already exists.', '此工作区 ID 已存在。'],
+  forkChecking: [
+    'Checking workspace ID and step range…',
+    '正在检查工作区 ID 和步骤范围…',
+  ],
+  forkLocked: ['The source workspace is read-only or busy.', '源工作区为只读或正忙。'],
+  forkNoSteps: [
+    'No active steps available. Historical workspaces are read-only.',
+    '无可用的活动步骤。历史工作区为只读。',
+  ],
+  forkRange: [
+    'Select a start step. The end cannot be before the start.',
+    '请选择起始步骤，结束步骤不能早于起始步骤。',
+  ],
+  forkUnchecked: [
+    'Preview unavailable. ECC will validate when you fork.',
+    '预检不可用，创建分支时将由 ECC 验证。',
+  ],
   invalidId: [
-    'Enter a unique workspace ID using letters, digits, underscores or hyphens.',
-    '请输入唯一的工作区 ID，仅使用字母、数字、下划线或连字符。',
+    'Start with a letter or digit. Use only letters, digits, underscores or hyphens.',
+    '请以字母或数字开头，仅使用字母、数字、下划线或连字符。',
   ],
   resetConfirm: ['Clear the flow state for {id}?', '清除 {id} 的流程状态？'],
   archiveConfirm: ['Archive workspace {id}?', '归档工作区 {id}？'],

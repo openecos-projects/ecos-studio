@@ -255,7 +255,7 @@
 </template>
 
 <script setup lang="ts">
-import { runtimeText, ui } from '@/i18n/messages'
+import { runtimeText, ui, uiList } from '@/i18n/messages'
 
 import { useEcosupStore } from '@/stores/ecosupStore'
 import { routerKey } from 'vue-router'
@@ -356,9 +356,9 @@ const readinessNotice = computed(() => {
   if (store.refreshing) return ui('正在刷新 Copilot 状态。')
   const agent = store.status.eccMcp
   if (agent?.missingPrerequisites?.length) {
-    const names = agent.missingPrerequisites
-      .map((id) => (id === 'pdk:ics55' ? 'ICS55 9T PDK' : id))
-      .join('、')
+    const names = uiList(
+      agent.missingPrerequisites.map((id) => (id === 'pdk:ics55' ? 'ICS55 9T PDK' : id)),
+    )
     return ui('缺少本地组件（{0}），ECC Agent 暂不可用。', names)
   }
   if (agent && ['error', 'unsupported_cli'].includes(agent.availability)) {

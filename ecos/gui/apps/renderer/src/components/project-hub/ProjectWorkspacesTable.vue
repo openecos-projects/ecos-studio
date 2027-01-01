@@ -66,7 +66,7 @@ const props = defineProps<{
   flowHint: (workspace: ProjectWorkspace) => ProjectWorkspace['flowStatusHint']
   executionActions: (workspace: ProjectWorkspace) => readonly WorkspaceMenuAction[]
   isActionDisabled: (workspace: ProjectWorkspace, action: WorkspaceMenuAction) => boolean
-  isActionLocked: (workspace: ProjectWorkspace) => boolean
+  isDeleteLocked: (workspace: ProjectWorkspace) => boolean
   openMenuWorkspaceId: string | null
   popoverWorkspaceId: string
   popoverBranchRows: {
@@ -390,6 +390,7 @@ function stepStatusClass(status: ProjectStepStatus): string {
     unstart: 'step-unstart',
     running: 'step-running',
     failed: 'step-failed',
+    cancelled: 'step-unstart',
   }
   return map[status]
 }
@@ -923,7 +924,7 @@ function stepStatusClass(status: ProjectStepStatus): string {
         class="row-action-menu-item danger"
         :disabled="
           mutationsDisabled ||
-          isActionLocked(openMenuWorkspace) ||
+          isDeleteLocked(openMenuWorkspace) ||
           isPinned(openMenuWorkspace.id)
         "
         :title="isPinned(openMenuWorkspace.id) ? hubT('unlock') : undefined"

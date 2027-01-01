@@ -67,6 +67,8 @@ it('keeps model inputs, output switches and budget controls out of older catalog
     'routing:route.RT.-thread_number',
     'floorplan.die_builder.mode',
     'pdk.gds',
+    'sizer.hold_stage.hold_margin',
+    'placement:dreamplace.target_density',
   ]) {
     expect(supportsTuningProposal({ param })).toBe(false)
     expect(supportsTuningProposal({ param, support })).toBe(false)
@@ -96,4 +98,42 @@ it('disambiguates exact readers and rejects unknown or conflicting declarations'
   }
   expect(resolveTuningParameter([route, { param: alias }], alias)).toBeUndefined()
   expect(resolveTuningParameter([route, route], key)).toBeUndefined()
+})
+
+it('blocks retired scopes and tools even for otherwise supported rows', () => {
+  for (const param of [
+    'preplace:place.target_density',
+    'diff_opt:place.target_density',
+    'diff_sizing:place.target_density',
+    'legalization:place.target_density',
+    'legal:place.target_density',
+    'lec@diff_opt:place.target_density',
+    'lec@diff_sizing:place.target_density',
+    '11_timing_optimization_sizer:place.target_density',
+    'timing_optimization:timing_opt.hold_margin',
+    'timing_opt:timing_opt.hold_margin',
+    'sizer.hold_stage.hold_margin',
+    'placement:dreamplace.target_density',
+  ]) {
+    expect(supportsTuningProposal({ param })).toBe(false)
+    expect(supportsTuningProposal({ param, support })).toBe(false)
+  }
+  expect(supportsTuningProposal({ param: 'timing_opt.vt_suffixes' })).toBe(false)
+  expect(supportsTuningProposal({ param: 'timing_opt.vt_suffixes', support })).toBe(true)
+  const param = 'timing_opt.hold_margin'
+  for (const field of [
+    'firstAffected',
+    'first_affected',
+    'step',
+    'stepId',
+    'step_id',
+    'tool',
+  ]) {
+    const retired = field === 'tool' ? 'dreamplace' : '11_timing_optimization_sizer'
+    expect(supportsTuningProposal({ param, support, [field]: retired })).toBe(false)
+  }
+  const row = { param, firstAffected: 'placement', tool: 'placeopt', support }
+  expect(supportsTuningProposal(row)).toBe(true)
+  expect(supportsTuningProposal({ ...row, param: 'placement:' + param })).toBe(true)
+  expect(createTuningParameterFilter([row])('timing_opt:' + param)).toBe(false)
 })

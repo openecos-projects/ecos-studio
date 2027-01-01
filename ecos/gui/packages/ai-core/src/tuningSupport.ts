@@ -1,3 +1,5 @@
+import { normalizeAutopilotStepToken } from './flowSteps.js'
+
 export const DISPLAY_PLOT_PARAM_KEYS = [
   'flow.skip_display_plots',
   'geometry.snapshot',
@@ -9,6 +11,7 @@ export function isProtectedWorkspaceParameter(
   valueLiteral: string,
 ): boolean {
   return (
+    /^(?:sizer|dreamplace)\./i.test(unqualifiedKey) ||
     /(^|[._-])(pdk|mpc|paths?|root|filelist|scripts?|command|executable|netlist|sdc|tech_lef|liberty|lef|gds)([._-]|$)/i.test(
       unqualifiedKey,
     ) ||
@@ -38,6 +41,28 @@ const names = (row: CatalogEntry) =>
 
 const unqualified = (key: string) => key.slice(key.lastIndexOf(':') + 1).trim()
 
+const retiredSteps = new Set([
+  'preplace',
+  'diff_opt',
+  'diff_sizing',
+  'legalization',
+  'timing_optimization',
+  'dreamplace',
+])
+
+function retiredStep(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const step = value.trim().replace(/^lec\s*@\s*/i, '')
+  return retiredSteps.has(normalizeAutopilotStepToken(step))
+}
+
+function retiredParameter(key: string): boolean {
+  const name = unqualified(key)
+  return (
+    key.split(':').slice(0, -1).some(retiredStep) || /^(?:sizer|dreamplace)\./i.test(name)
+  )
+}
+
 // Resource budgets and reporting controls do not constitute a design experiment.
 // Keep them out of candidate sets even when an older CLI exposes them as writable.
 function nonDesignControl(key: string): boolean {
@@ -56,6 +81,7 @@ export function isProtectedTuningKey(rawKey: string): boolean {
   const key = unqualified(rawKey).toLowerCase()
   return (
     !key ||
+    retiredParameter(rawKey) ||
     nonDesignControl(key) ||
     isProtectedWorkspaceParameter(key, '') ||
     /(^|[._-])(macros?|rtl|lib|files?)([._-]|$)/.test(key)
@@ -63,17 +89,18 @@ export function isProtectedTuningKey(rawKey: string): boolean {
 }
 
 // Compatibility only. Current ECC evaluates the registered native option and
-// Sizer model destination, which can change independently of the public spelling.
+// optimizer model destination, which can change independently of the public spelling.
 const retiredRoutingOption = /^(?:route|routing)\.(?:RT\.)?-?enable_timing$/i
 const legacyModelInput =
-  /^(?:timing_opt|sizer)\.(?:vt_suffixes|(?:setup_)?global_routing_rc|placement_wire_(?:rc_corner|resistance_ohm_per_um|capacitance_pf_per_um))$/i
+  /^timing_opt\.(?:vt_suffixes|(?:setup_)?global_routing_rc|placement_wire_(?:rc_corner|resistance_ohm_per_um|capacitance_pf_per_um))$/i
 
 export function isUnsupportedTuningKey(key: string): boolean {
   const name = unqualified(key)
   return (
     nonDesignControl(name) ||
     retiredRoutingOption.test(name) ||
-    legacyModelInput.test(name)
+    legacyModelInput.test(name) ||
+    retiredParameter(key)
   )
 }
 
@@ -84,6 +111,14 @@ export function supportsTuningProposal(row: CatalogEntry, key?: string): boolean
   if (key !== undefined) keys.push(key)
   if (
     keys.some(isProtectedTuningKey) ||
+    [
+      row.firstAffected,
+      row.first_affected,
+      row.step,
+      row.stepId,
+      row.step_id,
+      row.tool,
+    ].some(retiredStep) ||
     row.output_only === true ||
     row.outputOnly === true ||
     row.reporting_only === true ||

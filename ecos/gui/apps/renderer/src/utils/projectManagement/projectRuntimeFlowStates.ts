@@ -1,5 +1,7 @@
 import {
   parseProjectManifestFlowStep,
+  projectStepStatus,
+  type EccRuntimeStepSnapshot,
   type BackendProjectActiveOperation,
   type BackendProjectComparison,
   type ProjectManifestFlowStep,
@@ -39,14 +41,14 @@ export function projectWorkspaceFlowStatesWithRuntime(
 }
 
 function runtimeProjectFlowStates(
-  steps: readonly { name: string; state: string }[],
+  steps: readonly EccRuntimeStepSnapshot[],
 ): ProjectWorkspaceFlowStateMap {
   const grouped = new Map<ProjectManifestFlowStep, ProjectStepStatus[]>()
   for (const step of steps) {
     const projectStep = parseProjectManifestFlowStep(step.name)
     if (!projectStep) continue
     const states = grouped.get(projectStep) ?? []
-    states.push(runtimeProjectStepStatus(step.state))
+    states.push(projectStepStatus(step.state, step.failure) ?? 'unstart')
     grouped.set(projectStep, states)
   }
   return Object.fromEntries(
@@ -54,39 +56,10 @@ function runtimeProjectFlowStates(
   )
 }
 
-function runtimeProjectStepStatus(state: string): ProjectStepStatus {
-  switch (state.trim().toLowerCase()) {
-    case 'success':
-    case 'succeeded':
-    case 'complete':
-    case 'completed':
-      return 'success'
-    case 'warning':
-      return 'warning'
-    case 'reused':
-      return 'reused'
-    case 'skipped':
-      return 'skipped'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'incomplete':
-    case 'invalid':
-    case 'failed':
-    case 'failure':
-    case 'error':
-    case 'cancelled':
-    case 'canceled':
-    case 'interrupted':
-      return 'failed'
-    default:
-      return 'unstart'
-  }
-}
-
 function aggregateRuntimeStepStatuses(
   states: readonly ProjectStepStatus[],
 ): ProjectStepStatus {
+  if (states.includes('cancelled')) return 'cancelled'
   if (states.includes('failed')) return 'failed'
   if (states.includes('running')) return 'running'
   if (states.includes('unstart')) return 'unstart'

@@ -118,6 +118,8 @@ function count(value: unknown) {
 async function congestion(lookup: StepLookup) {
   const steps = [
     { stepId: 'placement', stepLabel: 'Placement' },
+    // Historical ledgers may have a separate differential-sizing map.
+    { stepId: 'diff_opt', stepLabel: 'Diff opt' },
     { stepId: 'diff_sizing', stepLabel: 'Diff sizing' },
     { stepId: 'cts', stepLabel: 'CTS' },
   ]

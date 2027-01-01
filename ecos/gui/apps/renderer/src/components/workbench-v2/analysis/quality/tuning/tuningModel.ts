@@ -1,3 +1,5 @@
+import { isUnsupportedTuningKey } from '@ecos/ai-core'
+import { isHistoricalStep } from '@/api/type'
 import {
   QUALITY_ANALYSIS_LIMITS,
   parseQualityAnalysisRequest,
@@ -38,6 +40,8 @@ export function catalogPreviewAvailable(
   record: TuningReport['parameters']['records'][number],
 ) {
   return (
+    !isUnsupportedTuningKey(record.key) &&
+    !isHistoricalStep(record.firstAffected ?? record.step ?? '') &&
     record.support?.native !== 'unsupported' &&
     record.support?.consumption !== 'not_consumed'
   )

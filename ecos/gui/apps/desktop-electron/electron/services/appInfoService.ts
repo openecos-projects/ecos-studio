@@ -4,7 +4,7 @@ import type { VersionInfo } from '@ecos-studio/shared'
 type SpawnLike = typeof spawnChild
 type EccComponentVersions = Pick<
   VersionInfo,
-  'runtime' | 'ecc' | 'dreamplace' | 'eccTools'
+  'runtime' | 'ecc' | 'placeopt' | 'dreamplace' | 'eccTools'
 >
 
 export interface AppInfoServiceOptions {
@@ -29,6 +29,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function stringValue(value: unknown, fallback: string): string {
   return typeof value === 'string' && value ? value : fallback
+}
+
+function componentVersion(value: unknown): string | undefined {
+  const version = stringValue(value, '').trim()
+  return version && !/^(?:unknown|not installed|n\/a)$/i.test(version)
+    ? version
+    : undefined
 }
 
 function parseLegacyEccVersion(stdout: string): string {
@@ -71,7 +78,6 @@ export class AppInfoService {
     }
 
     return {
-      dreamplace: UNKNOWN_VERSION,
       ecc: await this.getLegacyEccVersion(),
       eccTools: UNKNOWN_VERSION,
       runtime: DEFAULT_RUNTIME,
@@ -109,10 +115,26 @@ export class AppInfoService {
   private async getStructuredEccVersions(): Promise<EccComponentVersions | null> {
     const payload = await this.versionPayload()
     if (!payload) return null
+    let placeopt = componentVersion(payload.placeopt)
+    let eccTools =
+      componentVersion(payload.ecc_tools) ?? componentVersion(payload.ecc_tools_bin)
+    const dreamplace = componentVersion(payload.dreamplace)
+    // The current seven-field JSON protocol only exposes ECC identity. Plain
+    // 'ecc version' probes the installed tools in the selected runtime.
+    if (payload.version && (!eccTools || (!placeopt && !dreamplace))) {
+      const report = await this.runEccCommand(['version'])
+      for (const line of report?.split(/\r?\n/) ?? []) {
+        const match = /^(ecc_tools(?:_bin)?|placeopt)\s+(.+)$/i.exec(line.trim())
+        if (!match) continue
+        if (match[1].toLowerCase() === 'placeopt') placeopt ??= componentVersion(match[2])
+        else eccTools ??= componentVersion(match[2])
+      }
+    }
     return {
-      dreamplace: stringValue(payload.dreamplace, UNKNOWN_VERSION),
+      ...(placeopt && { placeopt }),
+      ...(dreamplace && { dreamplace }),
       ecc: stringValue(payload.version ?? payload.ecc, UNKNOWN_VERSION),
-      eccTools: stringValue(payload.ecc_tools, UNKNOWN_VERSION),
+      eccTools: eccTools ?? UNKNOWN_VERSION,
       runtime: DEFAULT_RUNTIME,
     }
   }
@@ -144,7 +166,8 @@ export class AppInfoService {
       let stdout = ''
       const child = this.spawnImpl(command, args, {
         env,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 25000,
       })
 
       child.stdout?.on('data', (data) => {

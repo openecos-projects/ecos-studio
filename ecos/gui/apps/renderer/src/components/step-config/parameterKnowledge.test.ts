@@ -11,7 +11,7 @@ describe('parameter knowledge catalog', () => {
   const specKeys: Record<string, string> = {
     'floorplan.aspect_ratio': 'floorplan.die_builder.die_util.aspect_ratio',
     'floorplan.core_util': 'floorplan.die_builder.die_util.utilization',
-    'place.cell_padding_x': 'place.cell_padding_x',
+    'place.cell_padding_x': 'place.cell_padding_sites',
     'place.density_weight': 'place.density_weight',
     'place.routability_opt': 'place.routability_opt_flag',
     'place.target_density': 'place.target_density',
@@ -34,10 +34,11 @@ describe('parameter knowledge catalog', () => {
       expect(card?.mechanism.length).toBeGreaterThan(0)
       expect(card?.effectivenessConditions.length).toBeGreaterThan(0)
       expect(card?.domain.referenceValues.length).toBeGreaterThan(0)
-      expect(resolveParameterKnowledge(key)).toBe(card)
+      expect(resolveParameterKnowledge(key)?.knobId).toBe(card?.knobId)
       expect(
-        resolveParameterKnowledge(key, buildWorkspaceKnobIndex([{ id: key, knob_id }])),
-      ).toBe(card)
+        resolveParameterKnowledge(key, buildWorkspaceKnobIndex([{ id: key, knob_id }]))
+          ?.knobId,
+      ).toBe(card?.knobId)
     },
   )
 

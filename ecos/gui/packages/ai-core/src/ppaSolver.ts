@@ -20,6 +20,12 @@ export interface DesignSpecTargets {
   maxTdrcCount?: number | null
   maxPowerMw?: number | null
   maxIrDropMv?: number | null
+  maxVddDropMv?: number | null
+  maxVssBounceMv?: number | null
+  maxVddDropRatio?: number | null
+  maxVssBounceRatio?: number | null
+  /** Worst normalized voltage deviation across VDD and VSS, as a fraction. */
+  maxWorstVoltageDeviationRatio?: number | null
   notes?: string | null
 }
 
@@ -41,6 +47,11 @@ export interface WorkspaceMetricsSummary extends RoutingEvidence {
   powerTotalUw: number | null
   frequencyMaxMhz: number | null
   irDropMv?: number | null
+  vddDropMv?: number | null
+  vssBounceMv?: number | null
+  irDropRatio?: number | null
+  vddDropRatio?: number | null
+  vssBounceRatio?: number | null
 }
 
 export interface StaPathAttribution {
@@ -250,9 +261,9 @@ const coreKnobs = new Set([
 const ppaKnobs = new Set([
   'synthesis.strategy',
   'timing_opt.hold_margin',
-  'sizer.hold_stage.hold_margin',
+  'placeopt.hold_margin',
   'timing_opt.vt_suffixes',
-  'sizer.vt_suffixes',
+  'placeopt.vt_suffixes',
   'place.timing_objective_lane',
   'place.timing_sizing_action',
   'qor.profile',
@@ -284,8 +295,9 @@ export function classifyAvailablePpaKnobs(
     summary,
     supportsSynthesisStrategy: ppa.has('synthesis.strategy'),
     supportsHoldMargin:
-      ppa.has('timing_opt.hold_margin') || ppa.has('sizer.hold_stage.hold_margin'),
-    supportsVtSuffixes: ppa.has('timing_opt.vt_suffixes') || ppa.has('sizer.vt_suffixes'),
+      ppa.has('timing_opt.hold_margin') || ppa.has('placeopt.hold_margin'),
+    supportsVtSuffixes:
+      ppa.has('timing_opt.vt_suffixes') || ppa.has('placeopt.vt_suffixes'),
     supportsTimingObjectiveLane: ppa.has('place.timing_objective_lane'),
     supportsQorProfile: ppa.has('qor.profile'),
     supportsPowerBudget: ppa.has('qor.power_budget_w'),
@@ -461,7 +473,10 @@ function canonicalPersistedStepToken(input: string): string {
   const name = input
     .trim()
     .replace(/^\d+_/, '')
-    .replace(/_(ecc|yosys|dreamplace|sizer|kepler_formal|opensta|magic|netgen)$/i, '')
+    .replace(
+      /_(ecc|yosys|dreamplace|sizer|placeopt|kepler_formal|opensta|magic|netgen|klayout)$/i,
+      '',
+    )
     .toLowerCase()
   const insertion = /^lec\s*@\s*([^@]+)$/.exec(name.trim())
   const token = stepAliases.get((insertion?.[1] ?? name).replace(/[\s_-]/g, ''))

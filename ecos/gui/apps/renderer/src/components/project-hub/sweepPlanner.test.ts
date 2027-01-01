@@ -30,6 +30,30 @@ describe('sweep planner', () => {
     })
   })
 
+  it('allows PlaceOpt timing_opt.hold_margin sweeps at CTS', () => {
+    expect(
+      planParameterSweep({
+        ...input,
+        key: 'timing_opt.hold_margin',
+        values: '0.02,0.04',
+      }).plan,
+    ).toMatchObject({
+      fromStep: 'CTS',
+      variants: [
+        { sets: ['timing_opt.hold_margin=0.02'] },
+        { sets: ['timing_opt.hold_margin=0.04'] },
+      ],
+    })
+  })
+
+  it.each([
+    'timing_optimization:timing_opt.hold_margin',
+    'diff_opt:place.target_density',
+    'sizer.vt_suffixes',
+  ])('keeps %s out of new sweeps', (key) => {
+    expect(planParameterSweep({ ...input, key }).error).toBe('key')
+  })
+
   it('rejects malformed, duplicate and out-of-range values', () => {
     expect(planParameterSweep({ ...input, prefix: '../bad' }).error).toBe('prefix')
     expect(planParameterSweep({ ...input, values: '0.55,0.550' }).error).toBe('values')

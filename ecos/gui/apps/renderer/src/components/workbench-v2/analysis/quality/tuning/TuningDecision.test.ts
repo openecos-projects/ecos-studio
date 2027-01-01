@@ -8,7 +8,17 @@ import type { Decision, Query } from './tuningModel'
 
 enableAutoUnmount(afterEach)
 
-function panel(raw = qualityTuningFixture(), options: Query = {}) {
+function placeoptReport() {
+  return qualityTuningFixture('ws_current', 1, 'ws_trial', 'placeopt')
+}
+
+it('displays historical timing changes without offering them as new trials', () => {
+  const view = panel(qualityTuningFixture())
+  expect(view.get('.qt-suggestion').text()).toContain('timing_opt.hold_margin')
+  expect(view.findAll('.qt-suggestion button')).toHaveLength(0)
+})
+
+function panel(raw = placeoptReport(), options: Query = {}) {
   const report = parseQualityAnalysisReport(raw)
   const request = { objectives: [...report.comparison.objectives], ...options }
   return mount(QualityTuning, {
@@ -21,7 +31,7 @@ function button(w: VueWrapper, text: string) {
   return target
 }
 function noSelection(action: Decision['action'], reasons: string[]) {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   report.comparison.experiments = []
   report.tuning.selection = null
   report.tuning.action = action
@@ -31,7 +41,7 @@ function noSelection(action: Decision['action'], reasons: string[]) {
 }
 
 it('shows only the ECC-selected project change and explicitly previews exactly one value', async () => {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   const selection = report.tuning.selection!
   const row = report.tuning.references[0]
   report.tuning.references.push(
@@ -104,7 +114,7 @@ it('shows only the ECC-selected project change and explicitly previews exactly o
 })
 
 it('keeps the manual draft until the user replaces it, and never merges the changes', async () => {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   const w = panel(report, { overrides: ['another=3'] })
   const field = '[aria-label="Proposed value 1"]'
   await w.get(field).setValue('4')
@@ -121,14 +131,14 @@ it('keeps the manual draft until the user replaces it, and never merges the chan
     [
       {
         objectives: report.comparison.objectives,
-        overrides: ['timing_opt.hold_margin=0.05'],
+        overrides: ['cts.skew_bound=0.05'],
       },
     ],
   ])
 })
 
 it('stops a pending replacement when the project evidence changes', async () => {
-  const w = panel(qualityTuningFixture(), { overrides: ['manual=3'] })
+  const w = panel(placeoptReport(), { overrides: ['manual=3'] })
   await button(w, 'Preview impact & rerun cost').trigger('click')
   expect(w.get('[role=alert]').text()).toContain('Draft kept unchanged')
   const report = noSelection('review_evidence', ['measurement_missing'])
@@ -169,7 +179,7 @@ it('explains missing or conflicting evidence without offering unselected referen
   report.tuning.references = [
     {
       source: 'project',
-      key: 'timing_opt.hold_margin',
+      key: 'cts.skew_bound',
       value: 0.09,
       workspaceId: 'ws_trial',
       disposition: 'conflict',
@@ -193,7 +203,7 @@ it('explains missing or conflicting evidence without offering unselected referen
 
 it('labels a benchmark prior as unmeasured for this project and shows the exact release', async () => {
   const report = noSelection('inspect_benchmark', ['benchmark_matched'])
-  const key = 'timing_opt.hold_margin'
+  const key = 'cts.skew_bound'
   report.tuning.selection = {
     source: 'benchmark',
     key,
@@ -289,7 +299,7 @@ it('distinguishes ECC registration, pinned source support and actual consumption
 })
 
 it('never implies a causal gain from measured PPA differences alone', () => {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   report.parameters.records[0].support = {
     schemaVersion: 1,
     catalogued: true,
@@ -317,7 +327,7 @@ it('keeps a rejected project setting and its measured constraint margin inspecta
   report.comparison.points[1].margins = [-0.01]
   report.tuning.references.push({
     source: 'project',
-    key: 'timing_opt.hold_margin',
+    key: 'cts.skew_bound',
     value: 0.05,
     workspaceId: 'ws_trial',
     origin: null,
@@ -336,7 +346,7 @@ it('keeps a rejected project setting and its measured constraint margin inspecta
 })
 
 it('preserves a previous preview as a draft without endorsing it after ECC changes its decision', async () => {
-  const original = qualityTuningFixture()
+  const original = placeoptReport()
   const w = panel(original)
   await button(w, 'Preview impact & rerun cost').trigger('click')
   const report = noSelection('review_constraints', ['constraint_failed'])
@@ -345,7 +355,7 @@ it('preserves a previous preview as a draft without endorsing it after ECC chang
     report: parseQualityAnalysisReport(report),
     request: {
       objectives: original.comparison.objectives,
-      overrides: ['timing_opt.hold_margin=0.05'],
+      overrides: ['cts.skew_bound=0.05'],
     },
   })
   expect(w.text()).toContain('ECC no longer selects')
@@ -376,7 +386,7 @@ it('separates native support from evidence that the parameter was not consumed',
 })
 
 it('explains coupled QoR edits separately from the selected project experiment', () => {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   report.tuning.reasons.push('qor_coupled_parameters')
   const w = panel(report)
   expect(w.get('.qt-primary-reason').text()).toContain('comparable one-parameter trial')
@@ -385,7 +395,7 @@ it('explains coupled QoR edits separately from the selected project experiment',
 })
 
 it('keeps rejection reasons scoped to their sources when another project trial is selected', () => {
-  const report = qualityTuningFixture()
+  const report = placeoptReport()
   report.tuning.reasons.push('constraint_failed', 'no_improvement', 'qor_stale')
   report.tuning.references.push({
     ...report.tuning.references[0],

@@ -91,7 +91,7 @@
         </ul>
       </template>
       <p v-if="inspected.candidate?.dominatedBy.length" class="secondary">
-        {{ ui('支配候选') }} {{ inspected.candidate.dominatedBy.join('、') }}
+        {{ ui('支配候选') }} {{ uiList(inspected.candidate.dominatedBy) }}
       </p>
     </div>
 
@@ -199,7 +199,7 @@
 
 <script setup lang="ts">
 import { stepTitleFor } from '@/i18n/steps'
-import { ui } from '@/i18n/messages'
+import { ui, uiList } from '@/i18n/messages'
 
 import { computed, ref } from 'vue'
 import {

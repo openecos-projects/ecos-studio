@@ -1905,7 +1905,8 @@ import {
   readProjectManagementManifest,
 } from '@/utils/projectManagementRead'
 import { validateMpcDieArea } from '@/utils/mpcWorkspace'
-import { FLOW_START_DISABLED_STEPS, sameFlowStepName } from '@/api/type'
+import { activePlanStep } from '@ecos/ai-core/autopilot'
+import { FLOW_START_DISABLED_STEPS, isHistoricalStep, sameFlowStepName } from '@/api/type'
 import {
   CTS_MAX_FANOUT_RANGE,
   WORKSPACE_FLOW_DEFAULTS,
@@ -1984,11 +1985,6 @@ const FLOW_STEP_NAME_ALIASES: Record<string, FlowStepName> = {
   place: 'place',
   placement: 'place',
   cts: 'CTS',
-  legal: 'legalization',
-  legalization: 'legalization',
-  sizer: 'Timing optimization',
-  timingopt: 'Timing optimization',
-  timingoptimization: 'Timing optimization',
   route: 'route',
   routing: 'route',
   drc: 'drc',
@@ -2338,7 +2334,8 @@ const discoveredFlowStepIds = computed<string[] | null>(() => {
   const definition = discoveredFlowDefinition.value
   if (!definition || !Array.isArray(definition.stepIds)) return null
   const stepIds = definition.stepIds.filter(
-    (id): id is string => typeof id === 'string' && id.trim() !== '',
+    (id): id is string =>
+      typeof id === 'string' && id.trim() !== '' && !isHistoricalStep(id),
   )
   return stepIds.length > 0 ? stepIds : null
 })
@@ -2351,7 +2348,9 @@ const skippableFlowStepNames = computed<ReadonlySet<string>>(() => {
   const ids = discoveredFlowDefinition.value?.skippableStepIds
   if (!Array.isArray(ids)) return NO_FLOW_STEP_NAMES
   return new Set(
-    ids.filter((id): id is string => typeof id === 'string').map(wizardStepName),
+    ids
+      .filter((id): id is string => typeof id === 'string' && !isHistoricalStep(id))
+      .map(wizardStepName),
   )
 })
 
@@ -2359,7 +2358,9 @@ const defaultSkippedFlowStepNames = computed<ReadonlySet<string>>(() => {
   const ids = discoveredFlowDefinition.value?.defaultSkippedStepIds
   if (!Array.isArray(ids)) return NO_FLOW_STEP_NAMES
   return new Set(
-    ids.filter((id): id is string => typeof id === 'string').map(wizardStepName),
+    ids
+      .filter((id): id is string => typeof id === 'string' && !isHistoricalStep(id))
+      .map(wizardStepName),
   )
 })
 
@@ -2836,7 +2837,8 @@ function resolveProjectRelativePath(projectRoot: string, path: string): string {
 }
 
 function normalizeFlowStepName(value: unknown, fallback: FlowStepName): FlowStepName {
-  const candidate = String(value ?? '').trim()
+  const raw = String(value ?? '').trim()
+  const candidate = isHistoricalStep(raw) ? activePlanStep(raw) : raw
   if (!candidate) return fallback
   const alias = FLOW_STEP_NAME_ALIASES[candidate.toLowerCase().replace(/[_\-\s]+/g, '')]
   if (alias) return alias

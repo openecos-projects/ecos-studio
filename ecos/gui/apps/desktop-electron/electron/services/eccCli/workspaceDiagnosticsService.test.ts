@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EccCliCommandError, type EccCliProcess } from './cliProcess'
+import { ProjectScopeService } from '../projectScopeService'
+import { WorkspaceService } from '../workspaceService'
+import { runWithWindowScope } from '../windowScopeContext'
+import { readProjectManifest } from './persistedState'
 import { WorkspaceDiagnosticsService } from './workspaceDiagnosticsService'
 
 let projectPath: string, workspacePath: string
@@ -36,13 +40,85 @@ beforeEach(async () => {
       name: 'demo',
       design_name: 'demo',
       root_path: projectPath,
-      base_design: {},
+      base_design: { sdc: 'inputs/design.sdc' },
       objectives: {},
       workspaces: [{ workspace_id: 'ws', workspace_path: 'ws' }],
     }),
   )
 })
 afterEach(() => rm(projectPath, { recursive: true, force: true }))
+it('keeps doctor and optional metadata scoped across import, activation and reopen', async () => {
+  const scope = new ProjectScopeService({ loadProjectManifest: readProjectManifest })
+  const files = new WorkspaceService({
+    projectScopeProvider: scope,
+    replacementJournalDirectory: projectPath,
+  })
+  const diagnostics = new WorkspaceDiagnosticsService({ run }, (path) =>
+    files.authorizeProjectManagementReadRoot(path),
+  )
+  run.mockResolvedValue({
+    exitCode: 0,
+    stderr: '',
+    stdout: JSON.stringify([
+      { doctor: 'project', status: 'ok', checked: 1, inconsistent: 0 },
+    ]),
+  })
+  await writeFile(join(projectPath, 'ecc.toml'), '[design]')
+  await mkdir(join(workspacePath, 'home'))
+  const params = join(workspacePath, 'home/params.toml')
+  await writeFile(params, '[params]')
+  await runWithWindowScope(7, async () => {
+    await files.registerProjectRoot(projectPath)
+    await files.registerProjectManagementReadRoot(projectPath)
+    await files.clearProjectRoot()
+    async function check() {
+      expect(await diagnostics.inspectProjectDoctor({ projectPath })).toMatchObject({
+        availability: 'checked',
+      })
+      expect(await files.readOptionalProjectTextFile(join(projectPath, 'ecc.toml'))).toBe(
+        '[design]',
+      )
+      expect(await files.readOptionalProjectTextFile(params)).toBe('[params]')
+    }
+    await check()
+    await files.registerProjectRoot(workspacePath)
+    await files.registerProjectReadRoot(projectPath)
+    await mkdir(join(projectPath, 'inputs'))
+    const sdc = join(projectPath, 'inputs/design.sdc')
+    await writeFile(sdc, 'create_clock')
+    expect(await files.readOptionalProjectTextFile(sdc)).toBe('create_clock')
+    await expect(
+      files.readOptionalProjectTextFile(join(projectPath, 'inputs/other.sdc')),
+    ).rejects.toMatchObject({ code: 'PROJECT_PATH_ACCESS_DENIED' })
+    await rm(sdc)
+    await symlink(join(projectPath, 'ecc.toml'), sdc)
+    await expect(files.readOptionalProjectTextFile(sdc)).rejects.toMatchObject({
+      code: 'PROJECT_PATH_ACCESS_DENIED',
+    })
+    await check()
+    await files.registerProjectRoot(workspacePath)
+    await check()
+    await expect(
+      diagnostics.inspectProjectDoctor({ projectPath: tmpdir() }),
+    ).rejects.toMatchObject({ code: 'PROJECT_PATH_ACCESS_DENIED' })
+    await expect(
+      files.readOptionalProjectTextFile(join(tmpdir(), 'ecc.toml')),
+    ).rejects.toMatchObject({ code: 'PROJECT_PATH_ACCESS_DENIED' })
+    await symlink(join(projectPath, 'ecc.toml'), join(workspacePath, 'escape'))
+    await expect(
+      files.readOptionalProjectTextFile(join(workspacePath, 'escape')),
+    ).rejects.toMatchObject({ code: 'PROJECT_PATH_ACCESS_DENIED' })
+  })
+  await runWithWindowScope(8, async () => {
+    await expect(diagnostics.inspectProjectDoctor({ projectPath })).rejects.toMatchObject(
+      { code: 'PROJECT_PATH_ACCESS_DENIED' },
+    )
+    await expect(files.readOptionalProjectTextFile(params)).rejects.toMatchObject({
+      code: 'PROJECT_ROOT_NOT_REGISTERED',
+    })
+  })
+})
+
 it.each(['fast', 'deep'] as const)('reads a blocked %s check on exit 1', async (mode) => {
   const payload = {
     schema_version: 1,
@@ -374,7 +450,7 @@ it.each([
     },
   },
 ])(
-  'checks all settings in both modes including Sizer calibration %j',
+  'checks all settings in both modes including retired calibration %j',
   async (request) => {
     for (const mode of ['previewWorkspaceRepair', 'applyWorkspaceRepair'] as const) {
       for (const support of [

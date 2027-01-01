@@ -1,13 +1,13 @@
 {
   "name": "ecos-studio-gui",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.0.9",
   "scripts": {
     "check": "pnpm run typecheck && pnpm run lint && pnpm run fmt:check && pnpm run test",
     "dev": "pnpm run desktop:dev",
-    "dev:vm": "LIBGL_ALWAYS_SOFTWARE=1 ELECTRON_DISABLE_SANDBOX=1 ECOS_ELECTRON_DISABLE_GPU=1 ECOS_ELECTRON_OPEN_DEVTOOLS=1 CHOKIDAR_USEPOLLING=1 CHOKIDAR_INTERVAL=500 UV_NO_SYNC=1 SKBUILD_EDITABLE_SKIP=../../ecc/chipcompiler/thirdparty/ecc-dreamplace/build:../../ecc/chipcompiler/thirdparty/ecc-tools/build pnpm run desktop:dev",
+    "dev:vm": "LIBGL_ALWAYS_SOFTWARE=1 ELECTRON_DISABLE_SANDBOX=1 ECOS_ELECTRON_DISABLE_GPU=1 ECOS_ELECTRON_OPEN_DEVTOOLS=1 CHOKIDAR_USEPOLLING=1 CHOKIDAR_INTERVAL=500 UV_NO_SYNC=1 SKBUILD_EDITABLE_SKIP=../../ecc/chipcompiler/thirdparty/ecc-tools/build pnpm run desktop:dev",
     "build": "pnpm --filter @ecos-studio/renderer run typecheck && pnpm run desktop:build",
     "preview": "pnpm run desktop:preview",
     "doctor": "node scripts/doctor.mjs",

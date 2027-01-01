@@ -17,21 +17,37 @@ function sameStep(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase()
 }
 
-// The committed metrics section carries every step's bounded QoR projection:
-// per-step groups are prefixed with the lowercased step name (`sta_metrics`,
-// `sta_signoff_coverage`, `rcx_corner_coverage`, ...), while run facts live in
-// the shared `runtime` group scoped as `<step>_execution`.
+function placeoptSourceStep(metric: EccEngineeringMetric): string | null {
+  const { source } = metric
+  if (
+    source === null ||
+    typeof source !== 'object' ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(source)) ||
+    source.kind !== 'feature' ||
+    typeof source.path !== 'string'
+  ) {
+    return null
+  }
+  const path = source.path.trim().replace(/\\/g, '/').toLowerCase()
+  return /^feature\/([a-z0-9_]+)\.step\.json$/.exec(path)?.[1] ?? null
+}
+
+// Most groups use a <step>_ prefix. The shared runtime group uses the
+// <step>_execution scope, while placeopt_optimization identifies the emitting
+// step through its feature/<step>.step.json source.
 function stepMetrics(snapshot: ValidSnapshot, stepId: string): EccEngineeringMetric[] {
   const section = snapshot.sections.metrics
   if (section.status !== 'ready' && section.status !== 'partial') return []
   const stepKey = stepId.trim().toLowerCase()
   const groupPrefix = `${stepKey}_`
   const runtimeScope = `${stepKey}_execution`
-  return section.data.filter((metric) =>
-    metric.analysis_group === 'runtime'
-      ? metric.scope === runtimeScope
-      : metric.analysis_group.startsWith(groupPrefix),
-  )
+  return section.data.filter((metric) => {
+    if (metric.analysis_group === 'runtime') return metric.scope === runtimeScope
+    if (metric.analysis_group === 'placeopt_optimization') {
+      return placeoptSourceStep(metric) === stepKey
+    }
+    return metric.analysis_group.startsWith(groupPrefix)
+  })
 }
 
 export function artifactDescriptor(

@@ -1,3 +1,4 @@
+import type { ProjectStepStatus } from '../contracts/backendProjectComparison.ts'
 import type { FlowStepState } from '../contracts/backendWorkspace.ts'
 
 /**
@@ -42,6 +43,8 @@ export const flowStepCanonicalIds = [
 export type ProjectManifestFlowStep = (typeof flowStepCanonicalIds)[number]
 
 export interface FlowStepDefinition {
+  /** Historical workspace display only. */
+  readonly legacy?: boolean
   /** Canonical GUI step id, e.g. 'Legal'. */
   id: ProjectManifestFlowStep
   /** Persisted flow.json step names in flow order; one entry per family member. */
@@ -119,14 +122,14 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Place',
-    eccNames: ['preplace', 'placement', 'diff_sizing'],
+    eccNames: ['placement'],
     label: 'Place',
-    aliases: ['placement', 'place', 'diff_opt'],
+    aliases: ['place', 'preplace', 'diff_opt', 'diff_sizing'],
     metricScopes: ['placement'],
     metricIdPrefixes: ['place'],
     qorProducerEccNames: ['placement', 'preplace', 'diff_sizing'],
     qorScored: true,
-    tool: 'dreamplace',
+    tool: 'placeopt',
     layout: true,
     layoutEccNames: ['placement'],
   },
@@ -137,12 +140,13 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
     aliases: [],
     metricScopes: ['cts'],
     metricIdPrefixes: ['clock', 'cts'],
-    tool: 'ecc',
+    tool: 'placeopt',
     qorScored: true,
     layout: true,
   },
   {
     id: 'Legal',
+    legacy: true,
     eccNames: ['legalization'],
     label: 'Legalization',
     aliases: [],
@@ -154,9 +158,10 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
   {
     id: 'Timing Opt',
+    legacy: true,
     eccNames: ['timing_optimization'],
     label: 'Timing Optimization',
-    aliases: [],
+    aliases: ['sizer'],
     metricScopes: ['timing_optimization'],
     metricIdPrefixes: [],
     tool: 'sizer',
@@ -170,7 +175,7 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
     aliases: ['routing', 'route'],
     metricScopes: ['final_route'],
     metricIdPrefixes: ['route'],
-    tool: 'ecc',
+    tool: 'placeopt',
     qorScored: true,
     layout: true,
   },
@@ -292,12 +297,23 @@ export const flowStepRegistry: readonly FlowStepDefinition[] = [
   },
 ]
 
+export const activeFlowStepRegistry: readonly FlowStepDefinition[] =
+  flowStepRegistry.filter((step) => !step.legacy)
+export const activeFlowStepCanonicalIds: readonly ProjectManifestFlowStep[] =
+  activeFlowStepRegistry.map((step) => step.id)
+
+/** GUI identity only. Retired placement substages share the active Place card. */
+export function isLegacyFlowStep(id: string): boolean {
+  const step = parseProjectManifestFlowStep(id)
+  return step !== null && flowStepDefinition(step).legacy === true
+}
+
 /** Steps ECC once persisted but the GUI no longer surfaces (removed from flows). */
 const OBSOLETE_FLOW_STEP_NAMES = ['fixfanout'] as const
 
 export function normalizeFlowState(
   value: string,
-  failure?: { summary?: string; code?: string },
+  failure?: { kind?: string; summary?: string; code?: string },
 ): FlowStepState {
   switch (value.trim().toLowerCase()) {
     case 'success':
@@ -317,7 +333,8 @@ export function normalizeFlowState(
     case 'failed':
     case 'failure':
     case 'error':
-      return /\bcancell?ed\b/i.test(failure?.summary ?? '') ||
+      return /^cancell?ed$/i.test(failure?.kind ?? '') ||
+        /\bcancell?ed\b/i.test(failure?.summary ?? '') ||
         /(?:^|[._])cancell?ed$/i.test(failure?.code ?? '')
         ? 'cancelled'
         : 'failed'
@@ -339,6 +356,22 @@ export function normalizeFlowState(
     default:
       return value.trim() ? 'unknown' : 'not-started'
   }
+}
+
+export function projectStepStatus(
+  value: unknown,
+  failure?: Parameters<typeof normalizeFlowState>[1],
+): ProjectStepStatus | undefined {
+  if (typeof value !== 'string') return
+  const token = value.trim().toLowerCase()
+  if (token === 'reused') return 'reused'
+  if (token === 'interrupted') return 'failed'
+  const state = normalizeFlowState(token, failure)
+  if (state === 'unknown' || !token) return
+  if (state === 'succeeded') return 'success'
+  if (state === 'not-started') return 'unstart'
+  if (state === 'blocked') return 'failed'
+  return state
 }
 
 export function normalizeFlowStepName(value: string): string {
@@ -440,13 +473,7 @@ export function isLayoutFlowStep(value: string): boolean {
   const definition = flowStepDefinition(step)
   if (!definition.layout) return false
   if (!definition.layoutEccNames) return true
-  if (
-    definition.layoutEccNames.some(
-      (name) => eccFlowStepKey(name) === eccFlowStepKey(value),
-    )
-  )
-    return true
-  return !definition.eccNames.some(
+  return definition.layoutEccNames.some(
     (name) => eccFlowStepKey(name) === eccFlowStepKey(value),
   )
 }

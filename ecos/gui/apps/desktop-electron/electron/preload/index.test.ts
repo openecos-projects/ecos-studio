@@ -48,7 +48,10 @@ async function loadDesktopBridge() {
     aiWorkspace: NonNullable<DesktopApi['aiWorkspace']>
     studioSources: NonNullable<DesktopApi['studioSources']>
     studioStorage: NonNullable<DesktopApi['studioStorage']>
-    runtime: { flow: { runStep(request: unknown): Promise<unknown> } }
+    runtime: {
+      frontend: DesktopApi['runtime']['frontend']
+      flow: { runStep(request: unknown): Promise<unknown> }
+    }
     app: {
       getVersions(): Promise<unknown>
       getEnvironmentDoctor(): Promise<unknown>
@@ -896,9 +899,9 @@ describe('preload desktop bridge contract', () => {
   it('forwards GDS viewer discovery and KLayout launch requests through IPC', async () => {
     const bridge = await loadDesktopBridge()
     const findReq = { workspacePath: '/work/ws', step: 'harden' }
-    const openReq = { gdsPath: '/work/ws/21_harden_ecc/output/gcd_harden.gds' }
+    const openReq = { gdsPath: '/work/ws/17_harden_ecc/output/gcd_harden.gds' }
     ipcRenderer.invoke
-      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '21_harden_ecc' })
+      .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, stepDirectory: '17_harden_ecc' })
       .mockResolvedValueOnce({ gdsPath: openReq.gdsPath, executable: '/usr/bin/klayout' })
 
     await expect(bridge.gdsViewer.findStepGds(findReq)).resolves.toMatchObject({
@@ -1261,5 +1264,15 @@ it('exposes only typed ecosup requests and progress through the desktop bridge',
   expect(ipcRenderer.removeListener).toHaveBeenCalledWith(
     desktopApiEventChannels.ecosupProgress,
     callback,
+  )
+})
+
+it('passes frontend availability through the catalog bridge', async () => {
+  const api = await loadDesktopBridge()
+  const missing = { availability: 'unavailable', code: 'ecc_fe_missing' }
+  ipcRenderer.invoke.mockResolvedValueOnce(missing)
+  await expect(api.runtime.frontend.catalog()).resolves.toEqual(missing)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith(
+    desktopApiIpcChannels.designRuntimeFrontendCatalog,
   )
 })

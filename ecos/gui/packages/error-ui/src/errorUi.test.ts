@@ -25,14 +25,14 @@ function sampleRecord(overrides: Partial<DiagnosticRecord> = {}): DiagnosticReco
     origin: 'runtime_fact',
     producer: {
       component: 'ecc',
-      adapter: 'ecc_sizer',
-      tool: 'sizer',
+      adapter: 'ecc_placeopt',
+      tool: 'placeopt',
       tool_version: '0.1.0-alpha',
-      rule_id: 'sizer.sigsegv',
+      rule_id: 'placeopt.sigsegv',
       rule_version: 1,
       rule_maturity: 'canonical',
     },
-    correlation: { step_id: 'timing_optimization', attempt_id: 'att_9' },
+    correlation: { step_id: 'routing', attempt_id: 'att_9' },
     outcome: {
       execution: 'crashed',
       domain: 'unknown',

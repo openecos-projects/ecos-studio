@@ -37,3 +37,24 @@ export async function resolveWorkspaceFilesystemPath(
   }
   return current
 }
+
+/** The presentation manifest expands project-relative declarations to absolute paths. */
+export async function resolveManifestWorkspacePath(
+  projectRoot: string,
+  declared: string,
+) {
+  const local = !isAbsolute(declared) || isPathWithinRoot(declared, projectRoot)
+  const workspace = await resolveWorkspaceFilesystemPath(projectRoot, declared)
+  if (local && !isPathWithinRoot(workspace, projectRoot)) {
+    throw new Error(
+      'Project read root manifest contains a relative workspace path escape',
+    )
+  }
+  if (
+    isPathWithinRoot(projectRoot, workspace) ||
+    relative(workspace, join(projectRoot, 'runs')) === ''
+  ) {
+    throw new Error('Project read root manifest contains a protected workspace path')
+  }
+  return workspace
+}

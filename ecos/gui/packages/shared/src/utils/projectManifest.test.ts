@@ -10,6 +10,7 @@ import {
 } from './projectManifest'
 import {
   createProjectManifestDraft,
+  nextProjectManifestStage,
   registerWorkspaceInManifest,
 } from './frontendProjectManifest'
 
@@ -100,8 +101,6 @@ describe('project manifest presentation', () => {
       'Floor',
       'Place',
       'CTS',
-      'Legal',
-      'Timing Opt',
       'Route',
       'Filler',
       'LVS',
@@ -114,6 +113,8 @@ describe('project manifest presentation', () => {
       'EMIR',
       'Harden',
     ])
+    for (const source of ['CTS', 'legalization', 'timing_optimization'])
+      expect(nextProjectManifestStage('backend', source)).toBe('Route')
     expect(normalizeProjectManifestFlowStep('lvs')).toBe('LVS')
     expect(parseProjectManifestFlowStep('routing')).toBe('Route')
     expect(parseProjectManifestFlowStep('lec')).toBe('LEC')

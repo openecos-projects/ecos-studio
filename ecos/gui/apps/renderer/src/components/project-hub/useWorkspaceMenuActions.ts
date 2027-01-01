@@ -8,7 +8,7 @@ import type {
 } from '@/utils/projectManagement'
 import { useProjectHubI18n } from './projectHubI18n'
 import { createProjectHubFork } from './projectHubWorkspaces'
-import { workspaceStepChoices } from './workspaceStepChoices'
+import { hasHistoricalSteps, workspaceStepChoices } from './workspaceStepChoices'
 import * as cli from './workspaceCliActions'
 
 export type WorkspaceMenuAction =
@@ -64,8 +64,12 @@ export function useWorkspaceMenuActions(context: {
   function running(w: ProjectWorkspace) {
     return Boolean(operation(w) || context.flow(w.id)?.running)
   }
-  function locked(w: ProjectWorkspace) {
-    return pending.value.has(w.workspacePath) || running(w)
+  function deleteLocked(w: ProjectWorkspace) {
+    return (
+      pending.value.has(w.workspacePath) ||
+      running(w) ||
+      hasHistoricalSteps(w, context.flow(w.id))
+    )
   }
   function disabled(w: ProjectWorkspace, action: Action) {
     if (action === 'stopFlow')
@@ -75,6 +79,7 @@ export function useWorkspaceMenuActions(context: {
         pending.value.has(w.workspacePath)
       )
     return (
+      (action !== 'exportSignoff' && hasHistoricalSteps(w, context.flow(w.id))) ||
       context.disabled() ||
       pending.value.has(w.workspacePath) ||
       (w.status === 'archived' && action !== 'exportSignoff') ||
@@ -190,5 +195,5 @@ export function useWorkspaceMenuActions(context: {
       pending.value.delete(w.workspacePath)
     }
   }
-  return { execution, dispatch, disabled, locked, steps, workspace, dialog }
+  return { execution, dispatch, disabled, deleteLocked, steps, workspace, dialog }
 }

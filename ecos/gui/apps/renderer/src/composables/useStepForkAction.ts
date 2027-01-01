@@ -6,7 +6,12 @@ import {
 } from '@ecos-studio/shared'
 import { readWorkspaceStepOutputsApi } from '@/api/workspace'
 import { getWorkspaceResourceIndexApi } from '@/api/workspaceResources'
-import { FLOW_START_DISABLED_STEPS, StepEnum, sameFlowStepName } from '@/api/type'
+import {
+  FLOW_START_DISABLED_STEPS,
+  isHistoricalStep,
+  StepEnum,
+  sameFlowStepName,
+} from '@/api/type'
 import type { DashboardFlowStep } from '@/components/workspace-dashboard/flowDashboardData'
 import { useI18n } from '@/i18n'
 import {
@@ -31,25 +36,21 @@ const forkStages = [
   StepEnum.PRE_FLOORPLAN,
   StepEnum.MACRO_PLACEMENT,
   StepEnum.POST_FLOORPLAN,
-  StepEnum.PREPLACE,
   StepEnum.PLACEMENT,
-  StepEnum.DIFF_SIZING,
   StepEnum.CTS,
-  StepEnum.LEGALIZATION,
-  StepEnum.TIMING_OPT,
   StepEnum.ROUTING,
   StepEnum.FILLER,
 ]
 
 function isValidForkEntryStep(stepId: string): boolean {
   const trimmed = stepId.trim()
-  if (!trimmed || trimmed.includes('@')) return false
+  if (!trimmed || trimmed.includes('@') || isHistoricalStep(trimmed)) return false
   if (parseProjectManifestFlowStep(trimmed) === null) return false
   return ![...FLOW_START_DISABLED_STEPS].some((id) => sameFlowStepName(id, trimmed))
 }
 
 export function isForkableFlowStep(step: DashboardFlowStep): boolean {
-  if (!step.id.trim() || step.id.includes('@')) return false
+  if (!step.id.trim() || step.id.includes('@') || isHistoricalStep(step.id)) return false
   return forkStages.some((name) => sameFlowStepName(name, step.path))
 }
 
@@ -57,6 +58,7 @@ export function nextForkTargets(
   steps: readonly DashboardFlowStep[],
 ): Map<string, string> {
   const targets = new Map<string, string>()
+  if (steps.some(({ id }) => isHistoricalStep(id))) return targets
   let next: string | undefined
   for (let index = steps.length - 1; index >= 0; index--) {
     const step = steps[index]
@@ -120,6 +122,7 @@ export function useStepForkAction() {
       }
 
       const outputs = index.flow.steps
+      if (outputs.some(({ name }) => isHistoricalStep(name))) return
       const output = (
         outputs.find((item) => item.name === step.id) ??
         outputs.find((item) => sameFlowStepName(item.name, step.id))

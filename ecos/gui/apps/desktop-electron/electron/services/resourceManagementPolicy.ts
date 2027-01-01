@@ -8,7 +8,7 @@ import type {
 export const ECOSUP_MANAGED_TOOL_SUITES = {
   ecc: 'backend',
   yosys: 'backend',
-  'ecc-sizer': 'backend',
+  'ecc-placeopt': 'backend',
   'kepler-formal': 'backend',
   'ecos-agent': 'agent',
   'ecc-fe': 'agent',

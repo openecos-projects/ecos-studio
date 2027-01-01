@@ -29,7 +29,7 @@ build.
 The main tools are:
 
 - Node.js LTS and pnpm for `ecos/gui`.
-- Python 3.11+ for ecos-agent integration tests and zipapp packaging, and uv
+- Python 3.10+ for ecos-agent integration tests and zipapp packaging, and uv
   for ECC CLI packaging inputs.
 - Nix is optional, but recommended for entering a development shell before ECC
   dependency sync.
@@ -42,7 +42,7 @@ From the repository root:
 make setup
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 cd ../ecos/gui
 pnpm install
 pnpm run dev
@@ -140,27 +140,30 @@ pnpm run desktop:test
 
 ### ECC CLI Debugging
 
-The normal ECOS Studio build is a monorepo-style flow: the desktop package builds
-the ECC CLI from the `ecc` submodule and includes that CLI runtime in the
-packaged AppImage.
+The Linux AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install the pinned
+ECC CLI and `tool:ecc-placeopt` on demand. The 17-step `rtl2gds` flow uses
+PlaceOpt for placement, CTS and routing.
+Historical 21- and 22-step workspaces remain available for read-only inspection.
 
 Do not use the `ecos-studio` PR checklist to require ECC's own Ruff, pytest, or
 CLI smoke commands. If the change needs ECC source work, validate that work in
 the ECC repository and use the `ecos-studio` PR to verify the integration path.
 
-When debugging `ecc-tools` or `ecc-dreamplace`, resync ECC with the workspace
-sources before testing:
+When debugging `ecc-tools`, resync ECC with the workspace sources before testing.
 
 ```bash
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 ```
 
-If Nix is not available, skip `nix develop`. The nested `ecc-dreamplace` and
-`ecc-tools` packages are editable workspace packages, so source changes are used
-on the next import and native editable builds are rebuilt automatically when
-needed.
+If Nix is unavailable, skip `nix develop`. The editable `ecc-tools` package
+rebuilds native extensions on import as needed. PlaceOpt runs as a separate
+executable. Set `CHIPCOMPILER_ECC_PLACEOPT_ROOT` to the portable installation
+directory. For ECC debugging, `ECC_PLACEOPT_BINARY` can override the executable
+directly. Packaging requires the complete runtime tree. See the
+[release guide](ecos/docs/release.md#ecc-compatibility-and-linux-artifacts).
 
 ### Release Build
 

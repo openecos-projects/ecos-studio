@@ -4,10 +4,33 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from textwrap import dedent
 import unittest
+
+
+FORBIDDEN_PAYLOADS = [
+    ("binaries/ecc-placeopt", "file"),
+    ("binaries/ecc-placeopt", "directory"),
+    ("binaries/ecc-placeopt", "symlink"),
+    ("binaries/ecc-placeopt.json", "file"),
+    ("binaries/ecc-placeopt.tar.gz", "file"),
+    ("binaries/ecc-placeopt-v0.1.0-linux-x86_64-cpu.tar.gz", "file"),
+    ("binaries/bin/ecc-placeopt", "file"),
+    ("binaries/tools/MyPlaceOpt.zip", "file"),
+    ("nested/libOpenSTA.so", "symlink"),
+]
+
+
+def add_payload(resources, entry, kind):
+    path = resources / entry
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "symlink":
+        path.symlink_to("missing")
+    else:
+        path.touch()
 
 
 class EcosupPackagingTests(unittest.TestCase):
@@ -169,71 +192,140 @@ cp "$ENGINE" "$2/release/ecosup"
         self.assertEqual(trusted.returncode, 0, trusted.stderr)
         self.assertNotIn("bootstrap-root.json", trusted.stderr)
 
-    def test_appimage_check_requires_executable_ecosup_and_cleans_up(self):
+    def test_placeopt_only_is_rejected(self):
+        result = subprocess.run(
+            ["bash", self.script, "--placeopt-only"], capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage:", result.stderr)
+
+
+class LinuxReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
         workflow = Path(__file__).parents[2] / "workflows/release.yml"
         step = workflow.read_text().split("- name: Verify Linux packages", 1)[1]
-        script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
-        root = self.binary.parent
-        build = root / "build"
-        build.mkdir()
-        app = build / "ECOS-Studio_test.AppImage"
-        app.write_text("""#!/bin/sh
+        self.script = dedent(step.split("run: |", 1)[1].split("\n      - name:", 1)[0])
+        build = self.root / "build"
+        (self.root / "release").mkdir()
+        build.symlink_to("release")
+        nested = build / "subdir"
+        nested.mkdir()
+        self.app = nested / "ECOS-Studio_0.2.0-alpha.2.AppImage"
+        self.app.write_text("""#!/bin/sh
 set -eu
 [ "$1" != --appimage-version ] || exit 0
-[ "$*" = "--appimage-extract resources/binaries/ecosup" ]
+[ "$*" = "--appimage-extract" ]
 pwd > "$TMPDIR/extracted"
-mkdir -p squashfs-root/resources/binaries
-touch "squashfs-root/$2"
-chmod "$MODE" "squashfs-root/$2"
+cp -a "$0.resources" squashfs-root
 """)
-        app.chmod(0o755)
-        (build / "ECOS-Studio_test.deb").write_bytes(b"deb")
-        dpkg = root / "dpkg-deb"
-        dpkg.write_text("#!/bin/sh\necho ./resources/binaries/ecosup\n")
-        dpkg.chmod(0o755)
-        for mode in ["644", "755"]:
-            with self.subTest(mode=mode):
-                result = subprocess.run(
-                    ["bash", "-c", script], cwd=root, capture_output=True, text=True,
-                    env=dict(PATH=f"{root}:{os.environ['PATH']}", TMPDIR=str(root), MODE=mode),
-                )
-                self.assertEqual(result.returncode == 0, mode == "755", result.stderr)
-                self.assertFalse(Path((root / "extracted").read_text().strip()).exists())
+        self.app.chmod(0o755)
+        self.deb = nested / "ECOS-Studio_0.2.0-alpha.2.deb"
+        self.deb_root = self.root / "deb"
+        control = self.deb_root / "DEBIAN/control"
+        control.parent.mkdir(parents=True)
+        control.parent.chmod(0o755)
+        control.write_text("""Package: ecos-studio
+Version: 0.2.0
+Architecture: all
+Maintainer: Test <test@example.invalid>
+Description: Studio packaging fixture
+""")
+        self.app_resources = Path(str(self.app) + ".resources") / "resources"
+        self.deb_resources = self.deb_root / "opt/ECOS Studio/resources"
+        for resources in (self.app_resources, self.deb_resources):
+            for name in ("ecosup", "chip-viewer-native", "ecos-agent/ecos-agent.pyz",
+                         "ecos-agent/manifest.json"):
+                add_payload(resources, "binaries/" + name, "file")
+            (resources / "binaries/ecosup").chmod(0o755)
+        self.build_deb()
+
+    def build_deb(self):
+        subprocess.run(["dpkg-deb", "--build", self.deb_root, self.deb],
+                       check=True, capture_output=True)
+
+    def verify(self, valid=False):
+        result = subprocess.run(
+            ["bash", "-c", self.script], cwd=self.root, capture_output=True, text=True,
+            env=dict(os.environ, TMPDIR=str(self.root)),
+        )
+        self.assertEqual(result.returncode == 0, valid, result.stderr)
+        extracted = self.root / "extracted"
+        if extracted.exists():
+            self.assertFalse(Path(extracted.read_text().strip()).exists())
+        return result.stderr
+
+    def test_both_nested_packages_and_executable_ecosup_required(self):
+        self.verify(valid=True)
+        for rel in (
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.2.AppImage",
+            "verified-linux-packages/subdir/ECOS-Studio_0.2.0-alpha.2.deb",
+        ):
+            self.assertTrue((self.root / rel).is_file())
+            self.assertFalse((self.root / rel).is_symlink())
+        for package in (self.app, self.deb):
+            hidden = package.rename(package.with_suffix(".hidden"))
+            self.assertIn("Expected both Linux packages", self.verify())
+            hidden.rename(package)
+        engine = self.app_resources / "binaries/ecosup"
+        engine.chmod(0o644)
+        self.verify()
+        engine.unlink()
+        self.verify()
+        engine.touch(mode=0o755)
+        deb_engine = self.deb_resources / "binaries/ecosup"
+        deb_engine.chmod(0o644)
+        self.build_deb()
+        self.verify()
+        deb_engine.unlink()
+        self.build_deb()
+        self.verify()
+
+    def test_rejects_forbidden_appimage_files_outside_resources(self):
+        root = self.app_resources.parent
+        for entry in ("ecc-placeopt", "usr/lib/libOpenSTA.so"):
+            with self.subTest(entry=entry):
+                add_payload(root, entry, "file")
+                self.assertIn(f"ADR-05 (GPLv3): forbidden squashfs-root/{entry}", self.verify())
+                (root / entry).unlink()
+
+    def test_rejects_forbidden_payload_in_every_nested_package(self):
+        # Valid top-level packages must not mask a second, contaminated package
+        # or a symlinked contaminated package.
+        shutil.copy(self.deb, self.root / "build/ECOS-Studio_clean.deb")
+        clean = self.root / "build/ECOS-Studio_clean.AppImage"
+        shutil.copy(self.app, clean)
+        shutil.copytree(self.app_resources.parent, str(clean) + ".resources")
+        for resources in (self.deb_resources, self.app_resources):
+            for entry, kind in FORBIDDEN_PAYLOADS:
+                with self.subTest(resources=resources, entry=entry, kind=kind):
+                    add_payload(resources, entry, kind)
+                    if resources == self.deb_resources:
+                        self.build_deb()
+                    self.assertIn("ADR-05", self.verify())
+                    path = resources / entry
+                    if kind == "directory":
+                        path.rmdir()
+                    else:
+                        path.unlink()
+            self.build_deb()
+        # Verify a symlinked contaminated .deb cannot bypass discovery.
+        bad_deb = self.root / "external-bad.deb"
+        add_payload(self.deb_resources, "binaries/ecc-placeopt", "file")
+        subprocess.run(["dpkg-deb", "--build", self.deb_root, bad_deb],
+                       check=True, capture_output=True)
+        (self.deb_resources / "binaries/ecc-placeopt").unlink()
+        self.build_deb()
+        symlink_deb = self.root / "build/subdir/ECOS-Studio_linked.deb"
+        symlink_deb.symlink_to(bad_deb)
+        self.assertIn("ADR-05", self.verify())
+        symlink_deb.unlink()
+        self.verify(valid=True)
 
 
-class SizerPackagingTests(unittest.TestCase):
-    def test_checks_both_portable_startup_interfaces(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            script = root / ".github/scripts/build-binaries.sh"
-            script.parent.mkdir(parents=True)
-            shutil.copy(Path(__file__).parents[1] / script.name, script)
-            # The probe runs before the separate Node-based tree digest step.
-            node = root / "node"
-            node.write_text("#!/bin/sh\nexit 0\n")
-            node.chmod(0o755)
-            runtime = root / "runtime"
-            for path in ("bin/Sizer", "libexec/Sizer", "lib/ld-linux-x86-64.so.2", "src/sizer_os.tcl"):
-                file = runtime / path
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.touch(mode=0o755)
-            (runtime / "bin/Sizer").write_text('#!/bin/sh\ntest "$*" = "$EXPECTED"\n')
-            for probe in ("-env /dev/null --help", "-env /dev/null -f /dev/null", "broken"):
-                with self.subTest(probe=probe):
-                    result = subprocess.run(
-                        ["bash", str(script), "--sizer-only"],
-                        env={
-                            "PATH": f"{root}:{os.environ['PATH']}",
-                            "CHIPCOMPILER_ECC_SIZER_ROOT": str(runtime),
-                            "EXPECTED": probe,
-                        },
-                        capture_output=True,
-                        text=True,
-                    )
-                    self.assertEqual(result.returncode == 0, probe != "broken", result.stderr)
-
-
-class PackagingFixture(unittest.TestCase):
+class ChipViewerPackagingTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -243,134 +335,9 @@ class PackagingFixture(unittest.TestCase):
         shutil.copy(Path(__file__).parents[1] / "build-binaries.sh", self.script)
         self.env = dict(
             os.environ,
-            CHIPCOMPILER_ECC_SIZER_ROOT="",
             LC_ALL="C",
             PATH=f"{self.root}:{os.environ['PATH']}",
         )
-        self.env.pop("ECC_REVISION_TOML", None)
-        node = self.root / "node"
-        node.write_text("#!/bin/sh\nexit 0\n")
-        node.chmod(0o755)
-
-    def make_runtime(self):
-        source = self.root / "source"
-        for name in ("bin/Sizer", "libexec/Sizer", "lib/ld-linux-x86-64.so.2", "src/sizer_os.tcl"):
-            path = source / name
-            path.parent.mkdir(parents=True)
-            path.write_text('#!/bin/bash\n[[ "$*" == "-env /dev/null --help" ]]\n')
-            path.chmod(0o755)
-        return source
-
-
-class SizerRevisionTests(PackagingFixture):
-    def setUp(self):
-        super().setUp()
-        self.revision = self.root / "ecc/.github/revision.toml"
-        self.revision.parent.mkdir(parents=True)
-        self.gh = self.root / "gh"
-        self.gh.write_text(
-            '#!/bin/bash\nset -eu\necho "$*" >> gh.log\n'
-            "[[ \"$*\" == 'run download 123 --repo example/tools --name portable --dir '* ]]\n"
-            'mkdir -p "$9"\ncp -P runtime.tar.gz "$9/"\n'
-        )
-        self.gh.chmod(0o755)
-
-    def run_sizer(self):
-        return subprocess.run(
-            ["bash", self.script, "--sizer-only"],
-            cwd=self.root,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-
-    def write_pin(self, **overrides):
-        fields = dict(
-            repo="example/tools",
-            run_id=123,
-            artifact="portable",
-            archive="runtime.tar.gz",
-            sha256="a" * 64,
-        )
-        fields.update(overrides)
-        self.revision.write_text(
-            "[sizer]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in fields.items())
-        )
-
-    def test_download_uses_revision_and_stages_verified_runtime(self):
-        archive = self.root / "runtime.tar.gz"
-        with tarfile.open(archive, "w:gz") as tar:
-            tar.add(self.make_runtime(), arcname="sizer")
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        self.write_pin(sha256=digest)
-        result = self.run_sizer()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("runtime.tar.gz: OK", result.stdout)
-        target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/sizer"
-        self.assertTrue((target / "bin/Sizer").is_file())
-
-    def test_override_rejects_bad_checksum_before_extraction(self):
-        self.revision = self.root / "custom revision.toml"
-        self.env["ECC_REVISION_TOML"] = str(self.revision)
-        self.write_pin()
-        with tarfile.open(self.root / "runtime.tar.gz", "w:gz") as tar:
-            tar.addfile(tarfile.TarInfo("must-not-extract"))
-        result = self.run_sizer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("runtime.tar.gz: FAILED", result.stdout)
-        self.assertFalse(list(self.root.rglob("must-not-extract")))
-
-    def assert_pin_error(self, message):
-        result = self.run_sizer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(message, result.stderr)
-        self.assertIn("CHIPCOMPILER_ECC_SIZER_ROOT", result.stderr)
-        self.assertFalse((self.root / "gh.log").exists())
-
-    def test_missing_revision_or_sizer_table(self):
-        self.assert_pin_error(str(self.revision))
-        self.revision.write_text("[other]\n")
-        self.assert_pin_error("[sizer]")
-
-    def test_invalid_pin_fields(self):
-        for key, values in {
-            "run_id": (0, -1, "123", True, 1.5),
-            "sha256": ("a" * 63, "A" * 64, "g" * 64),
-            "repo": ("", "example/foo..bar"),
-            "artifact": ("", "a..b"),
-            "archive": ("", "../runtime.tar.gz", "*.tar.gz"),
-        }.items():
-            for value in values:
-                with self.subTest(key=key, value=value):
-                    self.write_pin(**{key: value})
-                    self.assert_pin_error(key)
-
-    def test_download_failure_and_symlink_do_not_fall_back(self):
-        self.write_pin()
-        self.assertNotEqual(self.run_sizer().returncode, 0)
-        (self.root / "runtime.tar.gz").symlink_to(self.revision)
-        result = self.run_sizer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not contain runtime.tar.gz", result.stderr)
-        self.assertEqual(len((self.root / "gh.log").read_text().splitlines()), 2)
-
-    def test_portable_runtime_needs_no_revision_or_download(self):
-        self.env["CHIPCOMPILER_ECC_SIZER_ROOT"] = str(self.make_runtime())
-        result = self.run_sizer()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((self.root / "gh.log").exists())
-
-    def test_no_latest_main_lookup(self):
-        script = (Path(__file__).parents[1] / "build-binaries.sh").read_text()
-        sizer_section = script.split("prepare_sizer_runtime()", 1)[1].split("stage_sizer_runtime()", 1)[0]
-        self.assertNotIn("branch=main", sizer_section)
-        self.assertNotIn("/actions/workflows/", sizer_section)
-
-
-class ChipViewerPackagingTests(PackagingFixture):
-    def setUp(self):
-        super().setUp()
         self.viewer = self.root / "prebuilt viewer"
         self.target = self.root / "ecos/gui/apps/desktop-electron/resources/binaries/chip-viewer-native"
         (self.root / "ecos/chip-viewer").mkdir(parents=True)
@@ -390,13 +357,25 @@ chmod +x target/release/chip-viewer-native
         cargo.chmod(0o755)
         self.cargo_log = self.root / "ecos/chip-viewer/cargo.log"
         self.env.pop("PREBUILT_CHIP_VIEWER_BIN", None)
-        self.env.update(ECOSUP_BIN=str(ecosup), CHIPCOMPILER_ECC_SIZER_ROOT=str(self.make_runtime()))
+        self.env["ECOSUP_BIN"] = str(ecosup)
 
     def stage(self, **overrides):
         return subprocess.run(
             ["bash", self.script], cwd=self.root, env={**self.env, **overrides},
             capture_output=True, text=True, timeout=10,
         )
+
+    def test_packaged_binaries_reject_forbidden_payloads(self):
+        # Simulate accidental inclusion by the final staging step.
+        agent = self.root / "ecos/scripts/stage-ecos-agent.sh"
+        agent.write_text('cp -a "$PAYLOAD/." ecos/gui/apps/desktop-electron/resources/\n')
+        for entry, kind in FORBIDDEN_PAYLOADS:
+            with self.subTest(entry=entry, kind=kind), tempfile.TemporaryDirectory() as tmp:
+                add_payload(Path(tmp), entry, kind)
+                result = self.stage(PAYLOAD=tmp)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ADR-05", result.stderr)
+                self.assertIn(entry, result.stderr)
 
     def test_prebuilt_viewer_skips_cargo_and_installs_executable(self):
         self.viewer.write_text("prebuilt")

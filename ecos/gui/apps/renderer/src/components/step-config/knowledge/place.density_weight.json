@@ -2,13 +2,13 @@
   "schema_version": "ecos.parameter_semantics_card.v2",
   "knob_id": "place.density_weight",
   "tool": {
-    "name": "DREAMPlace",
-    "revision": "ecc.agent.dreamplace_parameter_observer.v3",
-    "source_sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+    "name": "PlaceOpt",
+    "revision": "ecc-placeopt",
+    "source_sha256": "sha256:84d5c3b1f59c7812ad4049b033f5cb54a03782a391e4b57a7cc3d8b35bebc5cd"
   },
-  "stage": "place",
+  "stage": "placement",
   "surface": {
-    "file": "config/dreamplace_ecc.json",
+    "file": "config/placement.json",
     "json_path": ["density_weight"],
     "type": "float",
     "unit": "objective_weight"
@@ -24,97 +24,84 @@
       0.00125, 0.0015, 0.002, 0.0025, 0.0035, 0.005, 0.0075, 0.01
     ]
   },
-  "write_mapping": { "kind": "identity" },
+  "write_mapping": {
+    "kind": "identity"
+  },
   "consumers": [
     {
-      "consumer_id": "dreamplace.density_preconditioner",
-      "event": "entered",
-      "role": "Initial scale for the density penalty weight in the placement objective.",
+      "consumer_id": "placeopt.density_weight",
+      "event": "configured",
+      "role": "PlaceOpt uses this coefficient to initialize the density penalty during global placement. The weight changes as optimization proceeds.",
       "source_span_ids": [
-        "dreamplace.density_weight.initialize",
-        "dreamplace.density_weight.objective"
+        "placeopt.density_weight.config",
+        "placeopt.density_weight.consumer"
       ]
     }
   ],
-  "runtime_probe_ids": ["dreamplace.density_preconditioner"],
+  "runtime_probe_ids": [],
   "source_spans": [
     {
-      "span_id": "dreamplace.density_weight.report",
-      "role": "runtime_report_producer",
-      "file": "ecc/agent/data/parameter_runtime_observer.py",
-      "start": 1,
-      "end": 349,
-      "sha256": "sha256:d8afbd87341e63691c9445975b016de3691aaa534f1343804f2a4260ddd1b315"
+      "span_id": "placeopt.density_weight.config",
+      "role": "native_configuration",
+      "file": "ecc-placeopt/src/config/config_loader.cpp",
+      "start": 920,
+      "end": 920,
+      "sha256": "sha256:89de155688490be35008c8ebb7c3a8c4ed8adbf2517a0a52efb701c904352175"
     },
     {
-      "span_id": "dreamplace.density_weight.objective",
+      "span_id": "placeopt.density_weight.consumer",
       "role": "native_consumer",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/PlaceObj.py",
-      "start": 400,
-      "end": 432,
-      "sha256": "sha256:8232b028019f60dbf7192d91c8304ca0f19ab96f2ce0f1145424586430de4e76"
-    },
-    {
-      "span_id": "dreamplace.density_weight.initialize",
-      "role": "native_consumer",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/PlaceObj.py",
-      "start": 2041,
-      "end": 2117,
-      "sha256": "sha256:2815e997a6fba01443b753bf0fea515fdaa63046ab84effa496f48c6c3553b5b"
-    },
-    {
-      "span_id": "dreamplace.density_weight.update",
-      "role": "native_adaptive_update",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/PlaceObj.py",
-      "start": 2119,
-      "end": 2180,
-      "sha256": "sha256:28d3d5dddc4b1ec5fcdb31e12c179d04e1e563f5e476ab5949e0fd688b761061"
-    },
-    {
-      "span_id": "dreamplace.density_weight.routability_reinitialize",
-      "role": "native_adaptive_update",
-      "file": "ecc/chipcompiler/thirdparty/ecc-dreamplace/dreamplace/NonLinearPlace.py",
-      "start": 774,
-      "end": 779,
-      "sha256": "sha256:34f0ce39f2ebb08218542df87b43b69c2f9dea3a0b7896ed91f179a68624988a"
+      "file": "ecc-placeopt/src/non_linear_place/global_place.cpp",
+      "start": 525,
+      "end": 534,
+      "sha256": "sha256:b0e98d1f798cdba8f1dd8f9689f737b551a972e962cec569e24b43f8c37d1233"
     }
   ],
-  "review": { "status": "source-audited" },
+  "review": {
+    "status": "source-audited"
+  },
   "runtime_semantics": {
-    "mechanism": "The actual parameter is the configured coefficient consumed by density-weight initialization, not the evolving internal density-weight tensor.",
+    "mechanism": "PlaceOpt uses this coefficient to initialize the density penalty during global placement. The weight changes as optimization proceeds.",
     "source_span_ids": [
-      "dreamplace.density_weight.objective",
-      "dreamplace.density_weight.initialize",
-      "dreamplace.density_weight.update",
-      "dreamplace.density_weight.routability_reinitialize"
+      "placeopt.density_weight.config",
+      "placeopt.density_weight.consumer"
     ],
     "metric_relevance": [
       {
         "metric_id": "placement_objective",
         "relation": "objective_input",
-        "source_span_ids": ["dreamplace.density_weight.objective"]
+        "source_span_ids": [
+          "placeopt.density_weight.config",
+          "placeopt.density_weight.consumer"
+        ]
       }
     ],
     "interactions": [
       {
         "knob_id": "place.target_overflow",
         "relation": "conditional_activation",
-        "source_span_ids": ["dreamplace.density_weight.update"]
+        "source_span_ids": [
+          "placeopt.density_weight.config",
+          "placeopt.density_weight.consumer"
+        ]
       },
       {
         "knob_id": "place.routability_opt",
         "relation": "runtime_reinitialization",
-        "source_span_ids": ["dreamplace.density_weight.routability_reinitialize"]
+        "source_span_ids": [
+          "placeopt.density_weight.config",
+          "placeopt.density_weight.consumer"
+        ]
       }
     ]
   },
   "effectiveness_conditions": [
     {
-      "kind": "density_objective_initialization",
-      "predicate": "The actual parameter is the configured coefficient consumed by density-weight initialization, not the evolving internal density-weight tensor.",
+      "kind": "density_weight",
+      "predicate": "Compare density overflow and wire length with the same target density.",
       "source_span_ids": [
-        "dreamplace.density_weight.initialize",
-        "dreamplace.density_weight.objective"
+        "placeopt.density_weight.config",
+        "placeopt.density_weight.consumer"
       ]
     }
   ]

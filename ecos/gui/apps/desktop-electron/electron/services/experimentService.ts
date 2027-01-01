@@ -2,6 +2,7 @@ import { statfs } from 'node:fs/promises'
 import { availableParallelism, freemem } from 'node:os'
 import {
   ECC_FLOW_STEPS,
+  isRetiredEccFlowStep,
   normalizeFlowState,
   type ProjectManifest,
   persistedStepName,
@@ -11,7 +12,10 @@ import {
   type ExperimentScope,
   type PdkInstallationSnapshot,
 } from '@ecos-studio/shared'
-import { workspaceEntryForDirectory } from './eccCli/persistedState'
+import {
+  isHistoricalWorkspaceStep,
+  workspaceEntryForDirectory,
+} from './eccCli/persistedState'
 import { workspaceSourceDigest } from './experimentDigest'
 import { floorplanSettings } from './aiRunner/floorplanSettings'
 
@@ -54,11 +58,8 @@ function step(value: unknown) {
   if (typeof value !== 'string') return []
   const name = persistedStepName(value)
   if (typeof name !== 'string') return []
-  return name === 'diff_opt' ||
-    catalog.includes(name) ||
-    (name.startsWith('lec@') && catalog.includes(name.slice(4)))
-    ? [name]
-    : []
+  const anchor = name.startsWith('lec@') ? name.slice(4) : name
+  return isRetiredEccFlowStep(anchor) || catalog.includes(anchor) ? [name] : []
 }
 
 function describe({ snapshot, installations, manifest, emir }: Context) {
@@ -172,8 +173,26 @@ export function diskPressure(
 }
 
 export async function experimentReadiness(
-  context: Context,
+  context: Context | Promise<Context>,
 ): Promise<ExperimentReadiness> {
+  // Include ownership, snapshot and inventory lookups in the same deadline.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      Promise.resolve(context).then(readResources),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Local resource check timed out.')),
+          12000,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function readResources(context: Context): Promise<ExperimentReadiness> {
   const { snapshot, cli } = context
   const { spec, design, params, installation, scope, max } = describe(context)
   const disk = await statfs(context.manifest?.root_path ?? snapshot.directory).catch(
@@ -181,10 +200,14 @@ export async function experimentReadiness(
   )
   return {
     ...scope,
-    resumeStep: snapshot.flow.steps
-      .filter((s) => !/^(success|succeeded|completed?|reused|warning)$/i.test(s.state))
-      .flatMap((s) => step(s.name))
-      .find((name) => scope.activeSteps.includes(name)),
+    resumeStep: snapshot.flow.steps.some(isHistoricalWorkspaceStep)
+      ? undefined
+      : snapshot.flow.steps
+          .filter(
+            (s) => !/^(success|succeeded|completed?|reused|warning)$/i.test(s.state),
+          )
+          .flatMap((s) => step(s.name))
+          .find((name) => scope.activeSteps.includes(name)),
     cores: availableParallelism(),
     freeRamBytes: freemem(),
     ...diskPressure(disk?.blocks ?? 0, disk?.bavail ?? 0),

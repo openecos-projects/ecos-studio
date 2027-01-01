@@ -11,10 +11,7 @@ vi.mock('@/composables/useWorkspace', () => ({
   useWorkspace: () => ({ currentProject: { value: null } }),
 }))
 
-function options(
-  parameters: WorkspaceConfig['parameters'],
-  step = 'timing_optimization',
-) {
+function options(parameters: WorkspaceConfig['parameters'], step = 'cts') {
   return backendWorkspaceOptions(
     {
       directory: '/project/candidate',
@@ -46,8 +43,8 @@ function step(id: string): DashboardFlowStep {
 }
 
 it('carries a hold-only recipe through the fork and the wizard specification without other changes', () => {
-  const previous = step('cts')
-  const source = step('timing_optimization')
+  const previous = step('placement')
+  const source = step('cts')
   const forkFromStep = vi.fn(
     async (
       _node: DashboardFlowStep,
@@ -68,7 +65,7 @@ it('carries a hold-only recipe through the fork and the wizard specification wit
   const [recipe] = buildPpaRecipes(
     [
       {
-        key: 'timing_opt.hold_margin',
+        key: 'cts.skew_bound',
         current: 0.1,
         step: source.id,
         firstAffected: source.id,
@@ -87,38 +84,36 @@ it('carries a hold-only recipe through the fork and the wizard specification wit
   forkRecipe(recipe)
   const expected = recipe.changes[0].proposed
   expect(forkFromStep).toHaveBeenCalledWith(previous, source.id, {
-    hold_margin: expected,
+    'cts.skew_bound': expected,
   })
   const values = forkFromStep.mock.calls[0][2]!
   expect(options(values)).toEqual({
     ...(options({}) as object),
-    'timing_opt.hold_margin': expected,
+    'cts.skew_bound': String(expected),
   })
 })
 
-it.each(['Timing optimization', 'timing_optimization', 'Sizer'])(
-  'keeps an explicit hold setting for %s',
-  (step) => {
-    expect(options({ hold_margin: 0.05 }, step)).toEqual({
-      ...(options({}, step) as object),
-      'timing_opt.hold_margin': 0.05,
-    })
-  },
-)
+it.each(['CTS', 'cts'])('keeps an explicit CTS skew bound for %s', (step) => {
+  expect(options({ 'cts.skew_bound': 0.05 }, step)).toEqual({
+    ...(options({}, step) as object),
+    'cts.skew_bound': '0.05',
+  })
+})
 
 it('does not send a default, a non-number, or a setting for an inactive stage', () => {
-  expect(options({ hold_margin: 0 })).toMatchObject({ 'timing_opt.hold_margin': 0 })
-  expect(options({ hold_margin: 0.1 }, 'routing')).toEqual(options({}, 'routing'))
+  expect(options({ hold_margin: 0.05 })).toEqual(options({}))
+  expect(() => options({}, 'timing_optimization')).toThrow('read-only')
+  expect(options({ 'cts.skew_bound': 0.1 }, 'routing')).toEqual(options({}, 'routing'))
   // A saved wizard draft may come from an older, untyped client.
-  expect(options(JSON.parse('{"hold_margin":"0.1"}'))).toEqual(options({}))
-  for (const value of [undefined, NaN, Infinity, -1]) {
-    expect(options({ hold_margin: value })).toEqual(options({}))
+  expect(options(JSON.parse('{"cts.skew_bound":"0.1"}'))).toEqual(options({}))
+  for (const value of [undefined, NaN, Infinity, -1, 0]) {
+    expect(options({ 'cts.skew_bound': value })).toEqual(options({}))
   }
 })
 
 it('offers a trial only for a supported numeric change with a safe upstream branch', () => {
-  const source = step('cts')
-  const first = step('timing_optimization')
+  const source = step('placement')
+  const first = step('cts')
   const busy = shallowRef(false)
   const forkFromStep = vi.fn()
   const { canForkSuggestion, forkSuggestion } = useWorkbenchFork({
@@ -131,11 +126,11 @@ it('offers a trial only for a supported numeric change with a safe upstream bran
     report: vi.fn(),
     forkFromStep,
   })
-  const change = { key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }
+  const change = { key: 'cts.skew_bound', value: 0.05, fromStep: 'cts' }
   expect(canForkSuggestion(change)).toBe(true)
   for (const invalid of [
     { ...change, key: 'unsupported' },
-    { ...change, fromStep: 'cts' },
+    { ...change, fromStep: 'placement' },
     { ...change, value: -1 },
   ]) {
     expect(canForkSuggestion(invalid)).toBe(false)
@@ -147,6 +142,6 @@ it('offers a trial only for a supported numeric change with a safe upstream bran
   busy.value = false
   forkSuggestion(change)
   expect(forkFromStep).toHaveBeenCalledExactlyOnceWith(source, first.id, {
-    hold_margin: 0.05,
+    'cts.skew_bound': 0.05,
   })
 })

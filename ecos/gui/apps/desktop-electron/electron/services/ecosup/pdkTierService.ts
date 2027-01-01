@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   EcosupState,
@@ -78,7 +78,6 @@ interface Options {
   external?: boolean
   env: NodeJS.ProcessEnv
   resources?: string
-  seed?: string
   mirror: () => Promise<ResourceMirrorMode>
   emit: (event: EcosupEvent) => void
   activate: (binding: Binding) => Promise<void>
@@ -124,7 +123,8 @@ export class PdkTierService {
       const overrides = [
         'ECC_PDK_ROOT',
         'CHIPCOMPILER_ICS55_PDK_ROOT',
-        'CHIPCOMPILER_ECC_SIZER_ROOT',
+        'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+        'ECC_PLACEOPT_BINARY',
         'CHIPCOMPILER_OSS_CAD_DIR',
         'CHIPCOMPILER_KEPLER_FORMAL_ROOT',
         'ECOS_PROFILE',
@@ -159,6 +159,13 @@ export class PdkTierService {
       available: !!this.client,
       platform: this.options.platform ?? process.platform,
       mode: this.mode,
+      hostPdkConfigured:
+        !this.binding?.env.ECC_PDK_ROOT &&
+        isAbsolute(
+          this.options.env.ECC_PDK_ROOT ||
+            this.options.env.CHIPCOMPILER_ICS55_PDK_ROOT ||
+            '',
+        ),
       revision: this.tasks.revision,
       activeTask: this.tasks.activeTask,
       lastResult: this.tasks.lastResult,
@@ -463,8 +470,6 @@ export class PdkTierService {
             throw new Error('Preview the installation first')
           this.plan = undefined
           this.tasks.changed()
-          if (this.options.seed && !selection.eccOnly)
-            args.push('--seed', 'ecc-sizer=' + this.options.seed)
           await mutate(
             ['install', ...args, '--expected-snapshot', plan.preview.snapshotDigest],
             selection,

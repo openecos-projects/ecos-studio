@@ -23,6 +23,7 @@ import {
   EccRpcSidecarProcess,
   type SpawnedEccRpcSidecar,
 } from './sidecarProcess'
+import { EccRpcRuntimeService } from './runtimeService'
 import { encodeContentLengthFrame } from './transport'
 
 class FakeWritable extends Writable {
@@ -61,6 +62,31 @@ describe('EccRpcSidecarProcess', () => {
   afterEach(() => {
     vi.useRealTimers()
     electronLogger.error.mockReset()
+  })
+
+  it('reports missing ecc-fe without scheduling crash recovery or logging an unexpected exit', async () => {
+    const events = vi.fn()
+    const runtime = new EccRpcRuntimeService({
+      createSidecar: (_, onEvent) =>
+        new EccRpcSidecarProcess({
+          command: join(tmpdir(), 'absent-bin', 'ecc-fe'),
+          commandArgs: ['rpc', 'serve', '--stdio'],
+          onEvent,
+        }),
+      onEvent: events,
+    })
+    await expect(runtime.callRuntime('frontend.catalog')).rejects.toMatchObject({
+      code: 'ecc_fe_missing',
+    })
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'runtime.exited', reason: 'unavailable' }),
+      ),
+    )
+    expect(
+      events.mock.calls.filter(([event]) => event.type === 'runtime.exited'),
+    ).toHaveLength(1)
+    expect(electronLogger.error).not.toHaveBeenCalled()
   })
 
   it('handles broken stdin without throwing into the desktop process', async () => {

@@ -476,7 +476,7 @@ it.each(['zh-CN', 'en'] as const)(
     const flow = (filler: string, lvs: string) => ({
       run_id: 'run-live',
       steps: [
-        { name: '13_filler_ecc', state: filler },
+        { name: '08_filler_ecc', state: filler },
         { name: 'lvs', state: lvs },
       ],
     })
@@ -558,15 +558,32 @@ it.each(['zh-CN', 'en'] as const)(
   },
 )
 
+it.each(['Skipped', 'Unstart'])(
+  'keeps signoff repair pending when filler is %s even with live STA',
+  async (state) => {
+    readFlow.mockResolvedValue({
+      run_id: 'run-live',
+      steps: [
+        { name: 'filler', state },
+        { name: 'sta', state: 'Ongoing' },
+      ],
+    })
+    const { view } = await render([firstPass])
+    expect(view.get('.stages [data-stage="repair"]').attributes('data-state')).toBe(
+      'pending',
+    )
+    expect(view.get('.stages [aria-current]').attributes('data-stage')).toBe('first_pass')
+  },
+)
+
 it('moves the live card, status, strip and clock from STA to hardening across polls', async () => {
   vi.useFakeTimers()
   try {
     readFlow.mockResolvedValue({
       run_id: 'run-live',
       steps: [
-        { name: 'routing', state: 'Warning' },
-        { name: 'filler', state: 'Skipped' },
-        { name: '17_sta_ecc', state: 'Ongoing' },
+        { name: 'filler', state: 'Success' },
+        { name: '14_sta_ecc', state: 'Ongoing' },
         { name: 'Harden', state: 'Unstart' },
       ],
     })
@@ -589,7 +606,7 @@ it('moves the live card, status, strip and clock from STA to hardening across po
     readFlow.mockResolvedValue({
       run_id: 'run-live',
       steps: [
-        { name: 'routing', state: 'Success' },
+        { name: 'filler', state: 'Success' },
         { name: 'sta', state: 'Success' },
         { name: 'Harden', state: 'Ongoing' },
       ],
@@ -618,6 +635,7 @@ it('uses only the matching background operation while waiting for the first poll
     currentStep: 'sta',
     flow: {
       steps: [
+        { name: 'filler', state: 'success' },
         { name: 'sta', state: 'running' },
         { name: 'harden', state: 'pending' },
       ],
@@ -635,8 +653,7 @@ it('uses only the matching background operation while waiting for the first poll
     ],
   })
   expect(view.get('.stages [aria-current]').attributes('data-stage')).toBe('repair')
-  expect(view.get('.execution .rail').classes()).toContain('sweep')
-  expect(view.get('.execution .count').text()).toBe('已完成 0 / 2 步 (0%)')
+  expect(view.get('.execution .count').text()).toBe('已完成 1 / 3 步 (33%)')
   expect(view.get('.step-strip [aria-current]').text()).toBe('STA')
 })
 

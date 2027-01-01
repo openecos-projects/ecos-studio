@@ -301,3 +301,31 @@ fn clock_buffers_fall_back_to_available_counts_in_alias_priority_order() {
         assert_eq!(value(&report, "Clock Buffers"), expected, "{metrics}");
     }
 }
+
+#[test]
+fn placeopt_signoff_reads_indexed_physical_metrics() {
+    let f = Fixture::new();
+    put(
+        &f,
+        "05_placement_placeopt/analysis/qor_metrics.json",
+        json!({"core_utilization":0.41,"instance_count":40}),
+    );
+    put(
+        &f,
+        "06_cts_placeopt/analysis/qor_metrics.json",
+        json!({"core_utilization":0.45,"instance_count":45}),
+    );
+    put(
+        &f,
+        "07_routing_placeopt/analysis/qor_metrics.json",
+        json!({"instance_count":48}),
+    );
+    let flow = json!({"steps":[
+        {"name":"placement","tool":"placeopt","directory":"05_placement_placeopt"},
+        {"name":"cts","tool":"placeopt","directory":"06_cts_placeopt"},
+        {"name":"routing","tool":"placeopt","directory":"07_routing_placeopt"}
+    ]});
+    let report = load(&f.0, Some(&flow), None, &mut DesignSummary::default());
+    assert_eq!(value(&report, "Core Utilization"), "45 %");
+    assert_eq!(value(&report, "Total Instances"), "48");
+}

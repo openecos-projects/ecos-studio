@@ -36,7 +36,7 @@ it('offers nine demos and goes straight from a card to the picker and Autopilot'
   expect(modal.findAll('article')).toHaveLength(9)
   expect(modal.text()).toContain('UART 发送实验 · 8N1')
   expect(modal.text()).toContain('YSYX 利用率救援实验')
-  expect(modal.text()).toContain('目标终点 timing_optimization')
+  expect(modal.text()).toContain('目标终点 cts')
   expect(modal.text()).toContain('跳过或未覆盖 emir')
   await modal.get('article button.primary').trigger('click')
   await flushPromises()

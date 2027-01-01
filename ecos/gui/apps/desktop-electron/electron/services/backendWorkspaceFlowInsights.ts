@@ -86,7 +86,7 @@ function databaseStepKey(name: string): string {
   const key = eccFlowStepKey(name)
   if (!id) return key
   const { eccNames } = flowStepDefinition(id)
-  if (eccNames.length === 1) return eccFlowStepKey(eccNames[0])
+  if (id !== 'Place' && eccNames.length === 1) return eccFlowStepKey(eccNames[0])
   // ECC publishes post_floorplan under the scope "floorplan".
   if (key === 'floorplan' || key === 'floor') return 'postfloorplan'
   if (key === 'macro' || key === 'macroplace') return 'macroplacement'

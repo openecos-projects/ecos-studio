@@ -118,10 +118,10 @@ function workspaceSnapshotParameters(overrides: Record<string, unknown> = {}) {
     },
     max_fanout: 20,
     global_right_padding: 0,
-    dreamplace: {
+    placeopt: {
       target_density: 0.2,
       stop_overflow: 0.07,
-      cell_padding_x: 300,
+      cell_padding_sites: 2,
       routability_opt_flag: 0,
     },
     clock: 'clk',
@@ -402,10 +402,26 @@ describe('useParameters desktop bridge integration', () => {
     expect(parameters.config.die.area).toBe(10000)
     expect(parameters.config.targetDensity).toBe(0.2)
     expect(parameters.config.targetOverflow).toBe(0.07)
-    expect(parameters.config.cellPaddingX).toBe(300)
+    expect(parameters.config.cellPaddingSites).toBe(2)
     expect(parameters.config.routabilityOptFlag).toBe(false)
     expect(getWorkspaceRuntimeSnapshotApi).toHaveBeenCalledWith('workspace-demo')
     expect(readProjectTextFile).not.toHaveBeenCalled()
+  })
+
+  it('opens a DreamPlace-only file for inspection without writing it back', async () => {
+    readProjectTextFile.mockResolvedValue(
+      JSON.stringify(
+        workspaceSnapshotParameters({
+          placeopt: undefined,
+          dreamplace: { target_density: 0.65, cell_padding_x: 300 },
+        }),
+      ),
+    )
+    const parameters = useParameters()
+    await vi.waitFor(() => expect(parameters.config.targetDensity).toBe(0.65))
+    expect(parameters.config.cellPaddingX).toBe(300)
+    expect(parameters.config.cellPaddingSites).toBeUndefined()
+    expect(parameters).not.toHaveProperty('saveParameters')
   })
 
   it('does not expose default parameters before the backend snapshot is ready', async () => {

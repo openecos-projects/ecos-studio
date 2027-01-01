@@ -21,7 +21,32 @@ function parseVersion(version: string) {
   return { core, prerelease }
 }
 
+function compareDecimal(left: string, right: string) {
+  const a = left.replace(/^0+(?=\d)/, '')
+  const b = right.replace(/^0+(?=\d)/, '')
+  if (a.length !== b.length) return a.length < b.length ? -1 : 1
+  return a === b ? 0 : a < b ? -1 : 1
+}
+
+// Total order on non-numeric prerelease identifiers that matches ASCII everywhere
+// except ordering the contiguous `post<digits>*` band by numeric post count first.
+function compareNonNumericIdentifier(left: string, right: string) {
+  const postLeft = /^post(\d+)(.*)$/.exec(left)
+  const postRight = /^post(\d+)(.*)$/.exec(right)
+  const bucketLeft = postLeft ? 1 : left < 'post0' ? 0 : 2
+  const bucketRight = postRight ? 1 : right < 'post0' ? 0 : 2
+  if (bucketLeft !== bucketRight) return bucketLeft < bucketRight ? -1 : 1
+  if (postLeft && postRight) {
+    const numberOrder = compareDecimal(postLeft[1], postRight[1])
+    if (numberOrder !== 0) return numberOrder
+    if (postLeft[2] !== postRight[2]) return postLeft[2] < postRight[2] ? -1 : 1
+  }
+  return left === right ? 0 : left < right ? -1 : 1
+}
+
 // SemVer ignores build metadata and orders numeric identifiers before text.
+// Within text identifiers, PEP 440 post-releases (`post1`, `post2`, `post10`)
+// use a strictly transitive numeric order.
 export function compareReleaseVersions(left: string, right: string) {
   const a = parseVersion(left)
   const b = parseVersion(right)
@@ -34,9 +59,8 @@ export function compareReleaseVersions(left: string, right: string) {
       const numericX = /^\d+$/.test(x[i]),
         numericY = /^\d+$/.test(y[i])
       if (numericX !== numericY) return numericX ? -1 : 1
-      if (numericX && x[i].length !== y[i].length)
-        return x[i].length < y[i].length ? -1 : 1
-      return x[i] < y[i] ? -1 : 1
+      if (numericX) return compareDecimal(x[i], y[i])
+      return compareNonNumericIdentifier(x[i], y[i])
     }
     if (x.length !== y.length) return x.length < y.length ? -1 : 1
   }

@@ -30,16 +30,16 @@ const wizardMocks = vi.hoisted(() => {
     'postFloorplan',
     'place',
     'CTS',
-    'legalization',
-    'Timing optimization',
     'route',
     'filler',
+    'lvs',
+    'drc',
+    'antennaCheck',
+    'postRouteLec',
     'RCX',
     'sta',
     'powerAnalysis',
-    'lvs',
-    'postRouteLec',
-    'drc',
+    'emir',
     'Harden',
   ]
   const defaultWorkspaceCreationModel = () => ({
@@ -59,7 +59,7 @@ const wizardMocks = vi.hoisted(() => {
         {
           flowId: 'rtl2gds',
           stepIds: rtl2gdsStepIds,
-          skippableStepIds: ['lec', 'Timing optimization', 'postRouteLec'],
+          skippableStepIds: ['lec', 'postRouteLec'],
           defaultSkippedStepIds: ['lec'],
         },
       ],
@@ -3198,24 +3198,24 @@ describe('NewProjectWizard behavior', () => {
       )
     expect(checkboxState()).toMatchObject({ Synthesis: false, CTS: true })
 
-    const legalizationCheckbox = wrapper.get(
-      '[data-flow-step-card="legalization"] input[type="checkbox"]',
+    const routeCheckbox = wrapper.get(
+      '[data-flow-step-card="route"] input[type="checkbox"]',
     )
-    expect((legalizationCheckbox.element as HTMLInputElement).checked).toBe(true)
-    await legalizationCheckbox.trigger('click')
+    expect((routeCheckbox.element as HTMLInputElement).checked).toBe(true)
+    await routeCheckbox.trigger('click')
     await flushPromises()
-    expect(wizard.flowEndStep).toBe('legalization')
-    expect((legalizationCheckbox.element as HTMLInputElement).checked).toBe(true)
+    expect(wizard.flowEndStep).toBe('route')
+    expect((routeCheckbox.element as HTMLInputElement).checked).toBe(true)
 
-    await startSelect.setValue('Timing optimization')
+    await startSelect.setValue('filler')
     await flushPromises()
-    expect(wizard.flowStartStep).toBe('Timing optimization')
-    expect(wizard.flowEndStep).toBe('Timing optimization')
-    expect(wizard.selectedFlowSteps).toEqual(['Timing optimization'])
+    expect(wizard.flowStartStep).toBe('filler')
+    expect(wizard.flowEndStep).toBe('filler')
+    expect(wizard.selectedFlowSteps).toEqual(['filler'])
     expect(checkboxState()).toMatchObject({
       CTS: false,
-      legalization: false,
-      'Timing optimization': true,
+      route: false,
+      filler: true,
     })
     wrapper.unmount()
   })
@@ -3401,6 +3401,7 @@ describe('NewProjectWizard behavior', () => {
       'Synthesis',
       'preFloorplan',
       'preplace',
+      'postFloorplan',
       'place',
       'CTS',
       'Harden',
@@ -3428,12 +3429,12 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     await chooseCustomRange(wrapper)
 
-    await wrapper.get('#workspace-flow-start').setValue('preplace')
+    await wrapper.get('#workspace-flow-start').setValue('postFloorplan')
     await flushPromises()
 
-    expect(wizard.flowStartStep).toBe('preplace')
+    expect(wizard.flowStartStep).toBe('postFloorplan')
     expect(wizard.flowEndStep).toBe('Harden')
-    expect(wizard.selectedFlowSteps).toEqual(['preplace', 'place', 'CTS', 'Harden'])
+    expect(wizard.selectedFlowSteps).toEqual(['postFloorplan', 'place', 'CTS', 'Harden'])
     expect(wizard.isFlowStepSelected('Synthesis')).toBe(false)
     expect(
       (
@@ -3443,7 +3444,7 @@ describe('NewProjectWizard behavior', () => {
     ).toBe(false)
     expect(
       (
-        wrapper.get('[data-flow-step-card="preplace"] input[type="checkbox"]')
+        wrapper.get('[data-flow-step-card="postFloorplan"] input[type="checkbox"]')
           .element as HTMLInputElement
       ).checked,
     ).toBe(true)
@@ -3451,11 +3452,11 @@ describe('NewProjectWizard behavior', () => {
       wrapper.get('[data-flow-step-card="Synthesis"] button').attributes('disabled'),
     ).toBeDefined()
     expect(
-      wrapper.get('[data-flow-step-card="preplace"] button').attributes('disabled'),
+      wrapper.get('[data-flow-step-card="postFloorplan"] button').attributes('disabled'),
     ).toBeUndefined()
 
     await wrapper.get('[data-flow-step-card="Synthesis"]').trigger('click')
-    expect(wizard.flowStartStep).toBe('preplace')
+    expect(wizard.flowStartStep).toBe('postFloorplan')
     wrapper.unmount()
     wizardMocks.getWorkspaceCreationModel.mockResolvedValue(
       wizardMocks.defaultWorkspaceCreationModel(),
@@ -3468,6 +3469,7 @@ describe('NewProjectWizard behavior', () => {
       'Synthesis',
       'preFloorplan',
       'preplace',
+      'postFloorplan',
       'place',
       'CTS',
       'Harden',
@@ -3498,8 +3500,9 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     await chooseCustomRange(wrapper)
 
-    expect(wizard.flowStartStep).toBe('preplace')
-    expect(wizard.selectedFlowSteps[0]).toBe('preplace')
+    expect(wrapper.find('[data-flow-step-card="preplace"]').exists()).toBe(false)
+    expect(wizard.flowStartStep).toBe('place')
+    expect(wizard.selectedFlowSteps[0]).toBe('place')
     wrapper.unmount()
     wizardMocks.getWorkspaceCreationModel.mockResolvedValue(
       wizardMocks.defaultWorkspaceCreationModel(),
@@ -3686,14 +3689,8 @@ describe('NewProjectWizard behavior', () => {
         flowDefinitions: [
           {
             flowId: 'rtl2gds',
-            stepIds: [
-              'Synthesis',
-              'lec',
-              'preFloorplan',
-              'Timing optimization',
-              'Harden',
-            ],
-            skippableStepIds: ['lec', 'Timing optimization'],
+            stepIds: ['Synthesis', 'lec', 'preFloorplan', 'postRouteLec', 'Harden'],
+            skippableStepIds: ['lec', 'postRouteLec'],
             defaultSkippedStepIds: ['lec'],
           },
         ],
@@ -3722,12 +3719,12 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     await chooseCustomRange(wrapper)
 
-    expect([...wizard.skippableFlowStepNames]).toEqual(['lec', 'Timing optimization'])
+    expect([...wizard.skippableFlowStepNames]).toEqual(['lec', 'postRouteLec'])
     expect([...wizard.defaultSkippedFlowStepNames]).toEqual(['lec'])
     expect(wizard.runnableFlowSteps).toEqual([
       'Synthesis',
       'preFloorplan',
-      'Timing optimization',
+      'postRouteLec',
       'Harden',
     ])
     const cards = wrapper.findAll('[data-flow-step-card]')
@@ -3739,7 +3736,7 @@ describe('NewProjectWizard behavior', () => {
     expect((lecCheckbox.element as HTMLInputElement).checked).toBe(false)
     const skippableCards = cards.filter((card) => card.text().includes('Skippable'))
     expect(skippableCards).toHaveLength(1)
-    expect(skippableCards[0].text()).toContain('Timing optimization')
+    expect(skippableCards[0].text()).toContain('Post-route LEC')
     const skippableCheckbox = skippableCards[0].find('input[type="checkbox"]')
     expect((skippableCheckbox.element as HTMLInputElement).checked).toBe(true)
     wrapper.unmount()

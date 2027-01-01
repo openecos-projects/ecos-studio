@@ -10,7 +10,7 @@ const versions: VersionInfo = {
   gui: '0.1.0-alpha.9',
   runtime: 'ECC CLI',
   ecc: '0.1.0a12',
-  dreamplace: '0.1.0a7',
+  placeopt: '0.1.0a7',
   eccTools: '0.1.0a13',
 }
 
@@ -33,10 +33,20 @@ describe('aboutDialogVersions', () => {
       { key: 'expectedEcc', label: 'ECC expected', version: '0.1.0-alpha.12' },
       { key: 'installedEcc', label: 'ECC installed', version: '0.1.0-alpha.12' },
       { key: 'eccTools', label: 'ECC-Tools', version: '0.1.0a13' },
-      { key: 'dreamplace', label: 'ECC-DreamPlace', version: '0.1.0a7' },
+      { key: 'placeopt', label: 'ECC-PlaceOpt', version: '0.1.0a7' },
       { key: 'eccSource', label: 'ECC source', version: 'Bundled' },
       { key: 'eccAlignment', label: 'ECC alignment', version: 'Matched' },
     ])
+  })
+
+  it('only lists engines with a reported version', () => {
+    expect(buildAboutVersionText()).not.toMatch(/DreamPlace|PlaceOpt/)
+    expect(
+      buildAboutVersionText({ versions: { ...versions, dreamplace: 'unknown' } }),
+    ).not.toContain('DreamPlace')
+    const legacy = { ...versions, placeopt: undefined, dreamplace: '0.1' }
+    expect(buildAboutVersionText({ versions: legacy })).toContain('ECC-DreamPlace: 0.1')
+    expect(buildAboutVersionText({ versions: legacy })).not.toContain('PlaceOpt')
   })
 
   it('reports external runtime drift as a mismatch', () => {
@@ -83,7 +93,7 @@ describe('aboutDialogVersions', () => {
         'ECC expected: 0.1.0-alpha.12',
         'ECC installed: 0.1.0-alpha.12',
         'ECC-Tools: 0.1.0a13',
-        'ECC-DreamPlace: 0.1.0a7',
+        'ECC-PlaceOpt: 0.1.0a7',
         'ECC source: Bundled',
         'ECC alignment: Matched',
       ].join('\n'),

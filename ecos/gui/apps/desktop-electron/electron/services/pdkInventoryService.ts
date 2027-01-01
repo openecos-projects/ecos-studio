@@ -30,6 +30,7 @@ import {
   isIcs55Family,
   isIcs55ReleaseCandidate,
 } from './ics55Pdk'
+import { assertForkRoot } from './forkSourcePdk'
 import { assertManualPdkConfiguration } from './pdkManualConfiguration'
 import { ResourceMetadataRestoreError } from './resourceInstallErrors'
 
@@ -114,6 +115,7 @@ export class PdkInventoryService {
 
   async importInstallation(
     request: PdkImportRequest & Pick<PdkInstallationRecord, 'origin'>,
+    forkRequirement?: PdkRequirement,
   ): Promise<PdkInstallationSnapshot> {
     return await this.withLock(async () => {
       const root = await canonicalDirectory(request.root)
@@ -121,6 +123,14 @@ export class PdkInventoryService {
       const existing = inventory.installations.find(
         (installation) => installation.root === root,
       )
+      if (existing && forkRequirement) {
+        if (
+          existing.origin?.provider === 'ecosup' &&
+          existing.root !== this.activeEcosupRoot
+        )
+          throw new Error('Cannot fork with an archived PDK Installation')
+        return this.checkedForkInstallation(existing, forkRequirement)
+      }
       if (existing) {
         if (request.origin && !isDeepStrictEqual(existing.origin, request.origin)) {
           existing.origin = request.origin
@@ -142,10 +152,32 @@ export class PdkInventoryService {
         ownership: 'imported',
         registrySha256: null,
       }
+      const checked =
+        forkRequirement &&
+        (await this.checkedForkInstallation(installation, forkRequirement))
       inventory.installations.push(installation)
       await this.writeInventory(inventory)
-      return await this.snapshot(installation)
+      return checked ?? (await this.snapshot(installation))
     })
+  }
+
+  // Automatic imports must prove readiness before changing the user's inventory.
+  private async checkedForkInstallation(
+    installation: PdkInstallationRecord,
+    requirement: PdkRequirement,
+  ) {
+    const snapshot = await this.snapshot(installation)
+    if (
+      snapshot.readiness !== 'ready' ||
+      !installationSatisfiesRequirement(snapshot, requirement)
+    )
+      throw new Error(
+        'Project PDK is not ready or does not match the requirement. ' +
+          (snapshot.reason ?? describeRequirementMismatch(snapshot, requirement)),
+      )
+    if (requirement.manualConfig)
+      await assertManualPdkConfiguration(installation.root, requirement.manualConfig)
+    return snapshot
   }
 
   async registerManagedInstallation(
@@ -237,7 +269,10 @@ export class PdkInventoryService {
     })
   }
 
-  async resolveBinding(request: PdkResolveBindingRequest): Promise<PdkBinding | null> {
+  async resolveBinding(
+    request: PdkResolveBindingRequest,
+    expectedRoot?: string,
+  ): Promise<PdkBinding | null> {
     return await this.withLock(async () => {
       const requirement = canonicalRequirement(request.requirement)
       const projectRoot = await normalizedProjectRoot(request.projectRoot)
@@ -250,6 +285,15 @@ export class PdkInventoryService {
         requirement,
       )
       if (!resolution) return null
+      if (expectedRoot) {
+        const installation =
+          resolution.action === 'bind'
+            ? resolution.installation
+            : inventory.installations.find(
+                (item) => item.id === resolution.binding.installationId,
+              )
+        assertForkRoot(expectedRoot, installation?.root)
+      }
       if (resolution.action === 'keep') return publicBinding(resolution.binding)
       if (resolution.action === 'sync') {
         // The Requirement drifted but the bound Installation still satisfies
@@ -275,7 +319,7 @@ export class PdkInventoryService {
 
   async bindInstallation(
     request: PdkBindRequest,
-    options?: { preserveDifferentBinding?: boolean },
+    options?: { preserveDifferentBinding?: boolean; expectedRoot?: string },
   ): Promise<PdkBinding> {
     return await this.withLock(async () => {
       const requirement = canonicalRequirement(request.requirement)
@@ -287,6 +331,7 @@ export class PdkInventoryService {
         request.installationId,
         requirement,
       )
+      assertForkRoot(options?.expectedRoot, installation.root)
       const matchesProject = (candidate: PdkInventoryBinding) =>
         candidate.projectId === projectId && candidate.projectRoot === projectRoot
       if (options?.preserveDifferentBinding) {

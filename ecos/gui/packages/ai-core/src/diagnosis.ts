@@ -108,7 +108,8 @@ const setupFailure =
   /timing[ _.-](?:violation|fail|not met)|setup[ _.-]+(?:violation|fail|slack|wns|shortfall|timing)|negative slack|wns\s*[:=]?\s*-/i
 
 export function utilizationOverflow(evidence: string): number | null {
-  const sizer = /\bsizer\b|input_error|tool_error|utilization_overflow/i.test(evidence)
+  const optimizer =
+    /\b(?:placeopt|sizer)\b|input_error|tool_error|utilization_overflow/i.test(evidence)
   for (const match of evidence.matchAll(
     /\butilization\s*(?:is|[:=])?\s*(\d+(?:\.\d+)?)\s*%([^\n]*)/gi,
   )) {
@@ -116,7 +117,7 @@ export function utilizationOverflow(evidence: string): number | null {
     if (
       percent > 99 &&
       Number.isFinite(percent) &&
-      (sizer || /(?:larger than|exceeds?|>)\s*99(?:\.0+)?\s*%/i.test(match[2]))
+      (optimizer || /(?:larger than|exceeds?|>)\s*99(?:\.0+)?\s*%/i.test(match[2]))
     )
       return percent
   }
@@ -149,7 +150,7 @@ export function inspectStepFailureEvidence(stepId: string, evidence: string) {
     return {
       kind: 'congestion',
       category: 'utilization_overflow',
-      rootCauseLabel: 'Sizer 利用率溢出',
+      rootCauseLabel: '布局利用率溢出',
       summary: `实测利用率 ${overflow}%。固定框架请先核对可用面积，勿自动扩框。`,
     } as const
   if (
@@ -400,12 +401,12 @@ function repairFor({
   if (stepId === 'macro_placement' || /manual_placement/i.test(evidence)) return null
   if (
     (!notice || notice.level === 'error') &&
-    (!stepId || ['sta', 'timing_optimization', 'cts'].includes(stepId)) &&
+    (!stepId || ['sta', 'routing', 'timing_optimization', 'cts'].includes(stepId)) &&
     category === 'hold'
   ) {
     const margin = current('timing_opt.hold_margin') ?? 0
     if (margin >= 0.25) return null
-    return plan('timing_optimization', '提高保持时间修复裕量，并复查建立时间。', [
+    return plan('placement', '提高保持时间修复裕量，并复查建立时间。', [
       field(
         'timing_opt.hold_margin',
         Math.min(0.25, Math.max(0.03, margin + 0.03)),
@@ -468,7 +469,9 @@ function repairFor({
   }
   if (
     category === 'setup' &&
-    ['synthesis', 'timing_optimization'].includes(stepId) &&
+    ['synthesis', 'placement', 'cts', 'routing', 'timing_optimization'].includes(
+      stepId,
+    ) &&
     deepLogic.test(evidence)
   ) {
     const key = 'synthesis.strategy'

@@ -21,6 +21,23 @@ const project: Project = {
 }
 
 describe('DashboardProjectGrid', () => {
+  it.each([
+    [90.9090909090909, '90.91 MHz'],
+    [100, '100 MHz'],
+    [125.5, '125.5 MHz'],
+  ] as const)(
+    'displays %s MHz without rounding the project value',
+    (frequencyTarget, label) => {
+      const props = groupDashboardProjects([{ ...project, frequencyTarget }], {
+        runningPaths: new Set(),
+      })
+      expect(mount(DashboardProjectGrid, { props }).get('article').text()).toContain(
+        label,
+      )
+      expect(props.groups[0].primaryWorkspace.frequencyTarget).toBe(frequencyTarget)
+    },
+  )
+
   it('shows a single project card per group and opens the actionable workspace or its hub', async () => {
     const sibling = {
       ...project,

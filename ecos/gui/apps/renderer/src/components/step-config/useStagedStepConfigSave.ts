@@ -13,7 +13,7 @@ import {
 import type { BackendFlowStage } from '@/composables/useBackendFlowStages'
 import { useI18n } from '@/i18n'
 import type { EccWorkspaceParameterRecord } from '@ecos-studio/shared'
-import { sameFlowStepName } from '@/api/type'
+import { isHistoricalStep, sameFlowStepName } from '@/api/type'
 import {
   externalParameterConflicts,
   restoredInheritedParameters,
@@ -59,6 +59,7 @@ export function useStagedStepConfigSave(
   const locked = computed(() => {
     const workspace = lifecycle.session.value
     return (
+      stages.value.some((stage) => isHistoricalStep(stage.stepId ?? stage.path)) ||
       workspace.state !== 'active' ||
       !workspace.workspaceId ||
       isFlowExecutionActiveForWorkspace(workspace.projectRoot)

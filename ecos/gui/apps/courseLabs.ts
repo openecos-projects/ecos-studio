@@ -136,12 +136,12 @@ endmodule
     defaultWorkspace: {
       workspaceId: 'ws_ysyx_util_rescue_lab',
       from: 'synthesis',
-      to: 'timing_optimization',
+      to: 'cts',
       sets: ['floorplan.core_util=0.78'],
     },
     rubric: [
-      '以 0.78 运行至时序优化',
-      '检查 Sizer 利用率和日志',
+      '以 0.78 运行至 CTS',
+      '检查 PlaceOpt 利用率和日志',
       '从 pre_floorplan 派生 0.55，保持时钟并比较面积',
     ],
     files: [

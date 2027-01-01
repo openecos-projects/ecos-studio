@@ -1,4 +1,6 @@
 {
+  "Diff Opt": "Diff Opt",
+  "PlaceOpt": "PlaceOpt",
   "Synthesis": "Synthesis",
   "Pre-floorplan": "Pre-floorplan",
   "Macro placement": "Macro placement",

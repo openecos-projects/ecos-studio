@@ -47,7 +47,8 @@ export function executableNameFor(platform: NodeJS.Platform): string {
 export const ECC_RUNTIME_ENV_KEYS = new Set([
   'CHIPCOMPILER_ECC_FE_ROOT',
   'ECOS_FE_PYTHON',
-  'CHIPCOMPILER_ECC_SIZER_ROOT',
+  'CHIPCOMPILER_ECC_PLACEOPT_ROOT',
+  'ECC_PLACEOPT_BINARY',
   'ECC_PDK_ROOT',
   'CHIPCOMPILER_ICS55_PDK_ROOT',
   'ECOS_SNAPSHOT_DIGEST',
@@ -74,20 +75,15 @@ interface BuildEnvFileOptions {
   platform: NodeJS.Platform
   /** ECC binaries directory the file must reference; null omits it. */
   eccBinDir: string | null
-  /**
-   * Where to probe for `_internal/ecc_tools_bin/lib` — the staged copy when
-   * the final directory does not exist yet.
-   */
-  libDirProbe?: string
 }
 
 /**
- * Build the generated env file: ECC-relevant variables only, with PATH and
- * LD_LIBRARY_PATH written as prepend expressions so the invoking terminal's
- * own values are preserved.
+ * Prepend tool directories to the caller's PATH and export allowlisted ECC
+ * settings. Leave LD_LIBRARY_PATH to the caller so ECC libraries cannot
+ * override PlaceOpt's DT_RUNPATH.
  */
 export function buildEnvFileContent(options: BuildEnvFileOptions): string {
-  const { runtimeEnv, toolPathValue, platform, libDirProbe } = options
+  const { runtimeEnv, toolPathValue, platform } = options
   const eccBinDir =
     options.eccBinDir && !temporaryMount(options.eccBinDir) ? options.eccBinDir : null
   const separator = pathSeparator(platform)
@@ -97,7 +93,7 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
   const profileTools = runtimeEnv.ECOS_SNAPSHOT_DIGEST
     ? [
         runtimeEnv.CHIPCOMPILER_OSS_CAD_DIR,
-        runtimeEnv.CHIPCOMPILER_ECC_SIZER_ROOT,
+        runtimeEnv.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
         runtimeEnv.CHIPCOMPILER_KEPLER_FORMAL_ROOT,
       ].flatMap((root) =>
         root && isAbsolute(root) && !temporaryMount(root) ? [join(root, 'bin')] : [],
@@ -118,18 +114,20 @@ export function buildEnvFileContent(options: BuildEnvFileOptions): string {
     // while the caller's own value (outside the quotes) is still expanded.
     `PATH=${shellQuote(pathDirs.join(separator))}:$PATH`,
   ]
-  if (eccBinDir) {
-    const libDir = join(eccBinDir, '_internal', 'ecc_tools_bin', 'lib')
-    if (platform === 'linux' && existsSync(libDirProbe ?? libDir)) {
-      lines.push(`LD_LIBRARY_PATH=${shellQuote(libDir)}:$LD_LIBRARY_PATH`)
-    }
-  }
+  const emitted = new Set<string>()
   for (const [key, value] of Object.entries(runtimeEnv)) {
     if (typeof value !== 'string' || value === '' || temporaryMount(value)) continue
     if (key === 'PATH' || key === 'LD_LIBRARY_PATH') continue
     if (!ECC_RUNTIME_ENV_KEYS.has(key)) continue
     lines.push(`${key}=${shellQuote(value)}`)
+    emitted.add(key)
   }
+  // An inherited binary takes precedence over the verified PlaceOpt root.
+  if (
+    emitted.has('CHIPCOMPILER_ECC_PLACEOPT_ROOT') &&
+    !emitted.has('ECC_PLACEOPT_BINARY')
+  )
+    lines.push('unset ECC_PLACEOPT_BINARY')
   return `${lines.join('\n')}\n`
 }
 

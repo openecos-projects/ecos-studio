@@ -12,7 +12,7 @@ frequency_mhz = 100.0
 
 [flow]
 skip_steps = [
-  "diff_opt",
+  "lec",
 ]
 
 [params]
@@ -35,7 +35,7 @@ utilitization = 0.55
     expect(parsed).toEqual({
       'design.name': 'gcd',
       'design.frequency_mhz': 100,
-      'flow.skip_steps': ['diff_opt'],
+      'flow.skip_steps': ['lec'],
       run_analysis: true,
       sta_max_paths: 1000,
       'core.size': [47.4, 48.6],

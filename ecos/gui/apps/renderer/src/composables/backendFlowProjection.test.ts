@@ -35,13 +35,13 @@ describe('backend Flow projection', () => {
       runtimeEvent('step.started', {
         state: 'running',
         step: 'Place',
-        tool: 'dreamplace',
+        tool: 'placeopt',
       }),
     ])
 
     expect(projected).toMatchObject([
       { state: 'succeeded', stepId: 'Synth' },
-      { state: 'running', stepId: 'Place', toolId: 'dreamplace' },
+      { state: 'running', stepId: 'Place', toolId: 'placeopt' },
     ])
     expect(committed[1]).toMatchObject({ state: 'not-started', toolId: 'ecc' })
   })

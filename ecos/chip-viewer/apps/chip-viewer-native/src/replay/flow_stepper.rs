@@ -77,7 +77,11 @@ impl Chapter {
 }
 
 pub(super) fn stage_name(name: &str) -> String {
+    let name = crate::step_name::token(name);
     match step_kind(name).as_str() {
+        "macroplacement" => "Macro Placement",
+        "placement" => "Placement",
+        "routing" => "Routing",
         "prefloorplan" => "Pre Floorplan",
         "postfloorplan" => "Post Floorplan",
         "diffopt" => "Diff Opt",
@@ -478,7 +482,100 @@ mod tests {
     }
 
     #[test]
-    fn standard_flow_has_one_contiguous_segment_per_chapter() {
+    fn placeopt_directories_share_replay_policies_with_persisted_names() {
+        use crate::replay::{camera_plan::Preset, layer_focus, step_metrics};
+        for (dir, name, chapter, label, metric) in [
+            (
+                "03_macro_placement_placeopt",
+                "macro_placement",
+                Chapter::Floorplan,
+                "Macro Placement",
+                "macro_count",
+            ),
+            (
+                "05_placement_placeopt",
+                "placement",
+                Chapter::Placement,
+                "Placement",
+                "place_hpwl",
+            ),
+            (
+                "06_cts_placeopt",
+                "cts",
+                Chapter::Clock,
+                "CTS",
+                "cts_buffer_count",
+            ),
+            (
+                "07_routing_placeopt",
+                "routing",
+                Chapter::Routing,
+                "Routing",
+                "route_dr_total_wirelength",
+            ),
+            (
+                "08_filler_ecc",
+                "filler",
+                Chapter::Routing,
+                "Filler",
+                "filler_count",
+            ),
+            (
+                "10_legalization_dreamplace",
+                "legalization",
+                Chapter::Clock,
+                "Legalize",
+                "instance_count",
+            ),
+            (
+                "11_timing_optimization_sizer",
+                "timing_optimization",
+                Chapter::Clock,
+                "Timing Opt",
+                "sta_setup_wns",
+            ),
+        ] {
+            assert_eq!(Chapter::parse(dir), Some(chapter));
+            assert_eq!(stage_name(dir), label);
+            assert_eq!(
+                Preset::for_phase(dir, "", false),
+                Preset::for_phase(name, "", false)
+            );
+            assert_eq!(
+                layer_focus::for_phase(dir, "", None),
+                layer_focus::for_phase(name, "", None)
+            );
+            let rows = [serde_json::json!({"id":metric,"value":42})];
+            assert_eq!(step_metrics::select(dir, &rows), rows);
+        }
+    }
+
+    #[test]
+    fn placeopt_chapters_follow_the_standard_17_step_chain() {
+        let names = [
+            "01_synthesis_yosys",
+            "02_pre_floorplan_ecc",
+            "03_macro_placement_ecc",
+            "04_post_floorplan_ecc",
+            "05_placement_placeopt",
+            "06_cts_placeopt",
+            "07_routing_placeopt",
+            "08_filler_ecc",
+            "09_lvs_ecc",
+            "10_drc_ecc",
+            "11_antenna_check_ecc",
+            "12_post_route_lec_kepler_formal",
+            "13_rcx_ecc",
+            "14_sta_ecc",
+            "15_power_analysis_ecc",
+            "16_emir_ecc",
+            "17_harden_ecc",
+        ];
+        assert_chapters(names, [1, 3, 1, 1, 2, 9]);
+    }
+
+    #[test]
+    fn historical_flow_has_one_contiguous_segment_per_chapter() {
         let names = [
             "synthesis",
             "pre_floorplan",
@@ -486,6 +583,7 @@ mod tests {
             "post_floorplan",
             "preplace",
             "placement",
+            "diff_opt",
             "diff_sizing",
             "cts",
             "legalization",
@@ -502,6 +600,10 @@ mod tests {
             "emir",
             "harden",
         ];
+        assert_chapters(names, [1, 3, 4, 3, 2, 9]);
+    }
+
+    fn assert_chapters<const N: usize>(names: [&str; N], sizes: [usize; 6]) {
         let catalog = Catalog {
             schema: "ecos.replay.catalog.v1".into(),
             workspace: Default::default(),
@@ -524,10 +626,7 @@ mod tests {
             .collect();
         assert_eq!(
             segments,
-            Chapter::ALL
-                .into_iter()
-                .zip([1, 3, 3, 3, 2, 9])
-                .collect::<Vec<_>>()
+            Chapter::ALL.into_iter().zip(sizes).collect::<Vec<_>>()
         );
     }
 }

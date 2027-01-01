@@ -5,15 +5,17 @@ import {
   type FrontendDesignKind,
 } from './frontendDesign.ts'
 import {
-  flowStepCanonicalIds,
+  activeFlowStepCanonicalIds,
+  type ProjectManifestFlowStep,
   normalizeProjectManifestFlowStep,
 } from './flowStepRegistry.ts'
 
 import type { MpcContractVersion } from './mpcSpec.ts'
 
-export const projectManifestFlowSteps = flowStepCanonicalIds
+export const projectManifestFlowSteps: readonly ProjectManifestFlowStep[] =
+  activeFlowStepCanonicalIds
 
-export type ProjectManifestFlowStep = (typeof projectManifestFlowSteps)[number]
+export type { ProjectManifestFlowStep }
 
 export const projectManifestFrontendFlowSteps = cpuCoreFlowSteps
 
@@ -73,6 +75,7 @@ export type ProjectManifestWorkspaceStatus =
   | 'success'
   | 'warning'
   | 'failed'
+  | 'cancelled'
   | 'running'
   | 'in_progress'
   | 'not_started'

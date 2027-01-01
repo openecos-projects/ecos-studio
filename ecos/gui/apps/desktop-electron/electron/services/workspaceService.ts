@@ -1,10 +1,11 @@
+import { openRegularFile, readBoundedHandle } from './boundedFileRead'
 import { readProjectManifest } from './eccCli/persistedState'
 import { applyRtlPatch } from './rtlPatch'
 import { randomUUID } from 'node:crypto'
 import {
   lstat,
   mkdir,
-  open,
+  type FileHandle,
   readFile,
   readdir,
   realpath,
@@ -452,19 +453,48 @@ export class WorkspaceService {
   }
 
   private async readBoundedText(canonicalPath: string): Promise<string> {
-    const fileStats = await stat(canonicalPath)
-    if (fileStats.size > MAX_PROJECT_TEXT_FILE_BYTES) {
-      throw new Error(
-        `Project text file exceeds ${MAX_PROJECT_TEXT_FILE_BYTES} bytes (${fileStats.size} bytes): ${basename(canonicalPath)}`,
+    const file = await openRegularFile(canonicalPath)
+    try {
+      const { bytes, sizeBytes } = await readBoundedHandle(
+        file,
+        MAX_PROJECT_TEXT_FILE_BYTES,
       )
+      if (!bytes) {
+        throw new Error(
+          `Project text file exceeds ${MAX_PROJECT_TEXT_FILE_BYTES} bytes (${sizeBytes} bytes): ${basename(canonicalPath)}`,
+        )
+      }
+      return bytes.toString('utf8')
+    } finally {
+      await file.close()
     }
-    return await readFile(canonicalPath, 'utf8')
   }
 
   // Project Management can discover a project before any workspace is active.
   // Limit this fallback to metadata from that window's authorized project.
   private async optionalMetadataPath(path: string): Promise<string | undefined> {
     if (!isAbsolute(path) || path !== resolve(path)) return
+    // Preflight reads the active workspace's declared SDC, which may live
+    // under the owner project outside the workspace artifact directories.
+    if (/\.sdc$/i.test(path)) {
+      const scope = this.managedWorkspaceScope()
+      if (!scope || !isPathWithinRoot(path, scope.projectRoot)) return
+      const manifest = await readProjectManifest(scope.projectRoot).catch(() => null)
+      const sdc = manifest?.base_design.sdc?.trim()
+      if (
+        !sdc ||
+        resolve(scope.projectRoot, sdc) !== path ||
+        (await realpath(path)) !== path
+      )
+        return
+      const current = this.managedWorkspaceScope()
+      if (
+        current?.projectRoot === scope.projectRoot &&
+        current.workspacePath === scope.workspacePath
+      )
+        return path
+      return
+    }
     const parent = dirname(path)
     const workspace = basename(parent) === 'home' && protectedWorkspaceRoot(path)
     if (
@@ -519,10 +549,11 @@ export class WorkspaceService {
     const boundedMaxChars = boundedTextCharCount(maxChars)
     const readBytes = boundedMaxChars * UTF8_MAX_BYTES_PER_CODE_UNIT
 
-    let handle: Awaited<ReturnType<typeof open>> | null = null
+    let handle: FileHandle | null = null
     try {
-      handle = await open(canonicalPath, 'r')
+      handle = await openRegularFile(canonicalPath)
       const fileStats = await handle.stat()
+      if (!fileStats.isFile()) throw new Error('Expected a regular file')
       const start = Math.max(0, fileStats.size - readBytes)
       const length = fileStats.size - start
       const buffer = Buffer.alloc(length)
@@ -557,10 +588,11 @@ export class WorkspaceService {
     const normalizedOffset = Math.max(0, Math.floor(fromOffsetBytes))
     const chunkBytes = boundedTextChunkBytes(maxBytes)
 
-    let handle: Awaited<ReturnType<typeof open>> | null = null
+    let handle: FileHandle | null = null
     try {
-      handle = await open(canonicalPath, 'r')
+      handle = await openRegularFile(canonicalPath)
       const fileStats = await handle.stat()
+      if (!fileStats.isFile()) throw new Error('Expected a regular file')
       const start = Math.min(normalizedOffset, fileStats.size)
       const length = Math.min(chunkBytes, fileStats.size - start)
       if (length === 0) {

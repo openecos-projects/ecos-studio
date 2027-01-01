@@ -1,6 +1,10 @@
 import { stepTitleFor } from '@/i18n/steps'
 import { isMacroGds } from './signoffChecks'
-import { boundedCoreUtilStep, nextCoreUtilForCongestion } from '@ecos/ai-core'
+import {
+  activePlanStep,
+  boundedCoreUtilStep,
+  nextCoreUtilForCongestion,
+} from '@ecos/ai-core'
 import type { PersistedStepNotice, RemediationAction } from '@ecos-studio/shared'
 import { getStepMetadata, sameFlowStepName } from '@/api/type'
 import { legacyTuningEligibility } from '@/composables/useTuningEligibility'
@@ -145,8 +149,8 @@ export function repairParameterMeta(key: string, label: Label): RepairParameterM
           const n = finiteNumber(value)
           if (n !== undefined && n >= 0.75) {
             return label(
-              'Utilization ≥ 0.75 still risks exceeding the 99% legalization limit after CTS/Sizer.',
-              '核心利用率 ≥ 0.75 在 CTS/Sizer 后仍容易超过 99% 上限导致合法化失败。',
+              'At utilization ≥ 0.75, buffering during PlaceOpt CTS can push utilization above 99%.',
+              '核心利用率 ≥ 0.75 时，PlaceOpt 在 CTS 中插入缓冲器后可能超过 99% 上限。',
             )
           }
           return undefined
@@ -370,14 +374,16 @@ export function buildRepairConfigPlan(
           ] as const,
       )
     if (entries.length && entries.length === Object.keys(rawParams).length) {
-      const rerunFromStep =
+      const targetStep =
         primary.rerun_from_step ??
         nonEmptyString(primary.params?.from_step) ??
         nonEmptyString(primary.params?.step) ??
         input.recoveryStartStep
+      const rerunFromStep = targetStep ? activePlanStep(targetStep) : undefined
       return {
         action: {
           ...primary,
+          rerun_from_step: rerunFromStep,
           params:
             primary.id === 'fork_candidate'
               ? { from_step: rerunFromStep, params: Object.fromEntries(entries) }
@@ -514,8 +520,13 @@ export function buildNoticeConfigPlan(
     if (!allowed(key)) return
     const currentValue = target ?? lookupWorkspaceParamValue(workspaceParams, key)
     return {
-      action: syntheticRepairAction('set_param', stepId, { [key]: recDensity }, false),
-      rerunFromStep: stepId,
+      action: syntheticRepairAction(
+        'set_param',
+        activePlanStep(stepId),
+        { [key]: recDensity },
+        false,
+      ),
+      rerunFromStep: activePlanStep(stepId),
       preferFork: false,
       fields: [
         {
@@ -695,11 +706,11 @@ export function localizeDiagnostic(
       return {
         summary: label(
           'Standard cells overlapped or conflicted with fixed macros during legalization.',
-          '合法化阶段检测到标准单元重叠或与固定宏单元发生位置冲突。',
+          '布局合法化时检测到标准单元重叠或与固定宏单元发生位置冲突。',
         ),
         suggestion: label(
-          'Check overlap and macro constraints in Chip Viewer before retrying legalization.',
-          '请先在版图视图中检查重叠位置与固定宏单元约束，再重试合法化。',
+          'Check overlap and macro constraints in Chip Viewer before rerunning placement.',
+          '请先在版图视图中检查重叠位置与固定宏单元约束，再重新运行布局。',
         ),
         chips,
       }
@@ -1128,8 +1139,8 @@ export function localizeStepNotice(notice: PersistedStepNotice, label: Label): s
       const util = finiteNumber(notice.values?.utilization)
       if (target !== undefined && util !== undefined) {
         return label(
-          `place.target_density (${target}) is below the actual design utilization (${util}), so DreamPlace placed at ${util} instead. Raise place.target_density to at least ${util}.`,
-          `目标密度 place.target_density（${target}）低于当前实际利用率（${util}），DreamPlace 已自动忽略该设置并按 ${util} 布局。可在下方直接调高 place.target_density 至 ≥ ${util}。`,
+          `place.target_density (${target}) is below the actual design utilization (${util}), so PlaceOpt placed at ${util} instead. Raise place.target_density to at least ${util}.`,
+          `目标密度 place.target_density（${target}）低于当前实际利用率（${util}），PlaceOpt 已自动忽略该设置并按 ${util} 布局。可在下方直接调高 place.target_density 至 ≥ ${util}。`,
         )
       }
       return notice.message

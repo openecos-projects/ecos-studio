@@ -12,17 +12,7 @@ pub(super) fn is_cts(step: &str) -> bool {
     normalize_step(step) == "cts"
 }
 
-fn normalize_step(step: &str) -> String {
-    let step = step.to_ascii_lowercase();
-    let step = step
-        .trim()
-        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '_');
-    let step = ["_ecc", "_sizer", "_dreamplace", "_kepler_formal"]
-        .iter()
-        .find_map(|suffix| step.strip_suffix(suffix))
-        .unwrap_or(step);
-    step.chars().filter(char::is_ascii_alphanumeric).collect()
-}
+use crate::step_name::kind as normalize_step;
 
 fn categories(step: &str) -> Option<&'static [DrawingCategory]> {
     use DrawingCategory::*;
@@ -225,6 +215,9 @@ mod tests {
     #[test]
     fn placement_aliases_share_rows_and_routing_checks_share_the_route_view() {
         for step in [
+            "05_placement_placeopt",
+            "06_placement_dreamplace",
+            "11_timing_optimization_sizer",
             "preplace",
             "diff_opt",
             "diff_sizing",
@@ -237,6 +230,8 @@ mod tests {
             .unwrap()
             .contains(&DrawingCategory::Placement));
         for step in [
+            "07_routing_placeopt",
+            "12_routing_ecc",
             "lvs",
             "antenna_check",
             "postRouteLec",
@@ -246,6 +241,8 @@ mod tests {
         ] {
             assert_eq!(categories(&normalize_step(step)), categories("routing"));
         }
+        assert!(is_cts("06_cts_placeopt"));
+        assert!(is_cts("09_CTS_ecc"));
         assert!(categories("unknown").is_none());
     }
 }

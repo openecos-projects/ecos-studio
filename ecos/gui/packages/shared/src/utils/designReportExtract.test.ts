@@ -597,3 +597,27 @@ describe('STAGE_CANONICAL_NAMES step vocabulary pin', () => {
     expect(canonicalizeStageName('power_analysis')).toBe('Power')
   })
 })
+
+it('reads indexed PlaceOpt physical metrics and preserves historical timing fallback', () => {
+  expect(canonicalizeStageName('08_diff_sizing_dreamplace')).toBe('Diff Sizing')
+  expect(canonicalizeStageName('05_preplace_sizer')).toBe('Preplace')
+  expect(canonicalizeStageName('03_macro_placement_placeopt')).toBe('Floor')
+  const result = extractDesignReportData({
+    workspacePath: '/ws',
+    flow: { steps: [{ name: '07_routing_placeopt', state: 'Success' }] },
+    stepMetrics: {
+      '05_placement_placeopt': { cell_count: 120, core_utilization: 0.42 },
+      '06_cts_placeopt': { core_utilization: 0.51, hold_wns_ns: 0.02 },
+      '07_routing_placeopt': { setup_wns_ns: -0.14 },
+    },
+  })
+  expect(result.routing.routingCompletionPct).toBe(100)
+  expect(result.physical).toMatchObject({ instanceCount: 120, coreUtilizationPct: 51 })
+  expect(result.timing).toMatchObject({ holdWnsNs: 0.02, setupWnsNs: -0.14 })
+  expect(
+    extractDesignReportData({
+      workspacePath: '/old',
+      stepMetrics: { '11_timing_optimization_sizer': { hold_wns: 0.03 } },
+    }).timing.holdWnsNs,
+  ).toBe(0.03)
+})

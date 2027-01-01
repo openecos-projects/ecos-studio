@@ -17,12 +17,9 @@ const snapshot: WorkspaceIterationSnapshot = {
   workspaceId: 'ws_1',
   label: 'Placement experiment',
   createdAt: '2026-12-05T00:00:00Z',
-  sets: ['placement:place.target_density=0.72', 'diff_opt:place.target_density=0.65'],
+  sets: ['placement:place.target_density=0.72'],
 }
-const steps = [
-  { id: 'place', state: 'unstart' },
-  { id: 'diff_opt', state: 'unstart' },
-] as const
+const steps = [{ id: 'place', state: 'unstart' }] as const
 
 beforeEach(() => {
   vi.mocked(readWorkspaceStepConfigurationApi).mockImplementation(
@@ -36,7 +33,7 @@ beforeEach(() => {
   )
 })
 
-it('restores independent DreamPlace values using the normal step config drafts', async () => {
+it('restores scoped PlaceOpt values using the normal step config drafts', async () => {
   expect(workspaceParameterKey('place', 'place.target_density')).toBe(
     'placement:place.target_density',
   )
@@ -47,10 +44,18 @@ it('restores independent DreamPlace values using the normal step config drafts',
     [...session.pending.value.values()]
       .flat()
       .map(({ persistedStepId, after }) => [persistedStepId, after]),
-  ).toEqual([
-    ['place', 0.72],
-    ['diff_opt', 0.65],
-  ])
+  ).toEqual([['place', 0.72]])
+})
+
+it('keeps historical scopes read-only', async () => {
+  await expect(
+    prepareSnapshot(
+      snapshot,
+      [...steps, { id: 'diff_opt', state: 'unstart' }],
+      'handle',
+      4,
+    ),
+  ).rejects.toThrow('read-only')
 })
 
 it('accepts legacy unscoped snapshots and refuses to stage an unavailable parameter', async () => {

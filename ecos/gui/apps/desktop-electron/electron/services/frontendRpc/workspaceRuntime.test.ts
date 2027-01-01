@@ -527,10 +527,10 @@ describe('EccWorkspaceRuntime', () => {
       {
         recovered: [
           {
-            logFile: '/work/demo/place_dreamplace/log/place.log',
+            logFile: '/work/demo/05_placement_placeopt/log/placement.log',
             operationId: 'operation-place',
             step: 'place',
-            tool: 'dreamplace',
+            tool: 'placeopt',
           },
         ],
         workspaceRevision: 12,

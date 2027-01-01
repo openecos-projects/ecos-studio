@@ -33,6 +33,10 @@ function insightStep(
 
 describe('flow insights data', () => {
   it('normalizes step keys', () => {
+    expect(canonicalStepKey('05_placement_placeopt')).toBe('Place')
+    expect(canonicalStepKey('06_cts_placeopt')).toBe('CTS')
+    expect(canonicalStepKey('07_routing_placeopt')).toBe('Route')
+    expect(canonicalStepKey('pre_floorplan')).toBe('Floor')
     expect(canonicalStepKey('Timing optimization')).toBe('Sizer')
     expect(canonicalStepKey('timing_optimization_sizer')).toBe('Sizer')
     expect(canonicalStepKey('sta_ecc')).toBe('STA')

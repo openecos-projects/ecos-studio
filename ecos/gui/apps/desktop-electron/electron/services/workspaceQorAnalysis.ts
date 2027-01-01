@@ -1,7 +1,9 @@
 import {
   engineeringSnapshotMetricStep,
+  parsePersistedStepFailure,
+  projectStepStatus as workspaceFlowStepStatus,
   parseProjectManifestFlowStep,
-  projectManifestFlowSteps,
+  flowStepCanonicalIds,
   reconcileAdvisoryChecklistFindings,
   type EccEngineeringSnapshot,
   type EccEngineeringAnalysisArtifactRef,
@@ -111,7 +113,7 @@ function snapshotMetric(value: unknown): MetricValue | null {
 }
 
 const QOR_STEP_ORDER = new Map(
-  projectManifestFlowSteps.map((step, order) => [step, order] as const),
+  flowStepCanonicalIds.map((step, order) => [step, order] as const),
 )
 
 // The producer only projects metrics from succeeded steps, so a step present
@@ -189,35 +191,7 @@ function snapshotQorProjection(
   }
 }
 
-export function workspaceFlowStepStatus(value: unknown): ProjectStepStatus | undefined {
-  if (typeof value !== 'string') return undefined
-  switch (value.trim().toLowerCase()) {
-    case 'success':
-    case 'succeeded':
-    case 'completed':
-    case 'complete':
-      return 'success'
-    case 'warning':
-      return 'warning'
-    case 'reused':
-      return 'reused'
-    case 'skipped':
-      return 'skipped'
-    case 'ongoing':
-    case 'running':
-      return 'running'
-    case 'failed':
-    case 'invalid':
-    case 'incomplete':
-      return 'failed'
-    case 'pending':
-    case 'unstart':
-    case 'not_started':
-      return 'unstart'
-    default:
-      return undefined
-  }
-}
+export { workspaceFlowStepStatus }
 
 export function workspaceFlowStates(flow: unknown): Record<string, ProjectStepStatus> {
   const steps = record(flow)?.steps
@@ -226,7 +200,10 @@ export function workspaceFlowStates(flow: unknown): Record<string, ProjectStepSt
     steps.flatMap((rawStep) => {
       const stepRecord = record(rawStep)
       const step = coarseFlowStep(stepRecord?.name ?? stepRecord?.stepId)
-      const state = workspaceFlowStepStatus(stepRecord?.state ?? stepRecord?.status)
+      const state = workspaceFlowStepStatus(
+        stepRecord?.state ?? stepRecord?.status,
+        parsePersistedStepFailure(stepRecord?.failure),
+      )
       return step && state ? [[step, state]] : []
     }),
   )
@@ -238,6 +215,7 @@ function workspaceStatus(
 ): ProjectQorWorkspaceInput['status'] {
   if (manifestStatus === 'archived') return manifestStatus
   const values = Object.values(states)
+  if (values.includes('cancelled')) return 'cancelled'
   if (values.includes('failed')) return 'failed'
   if (values.includes('running')) return 'running'
   if (values.includes('unstart')) return 'in_progress'

@@ -922,6 +922,7 @@ export default {
   'stage.postFloorplan.label': 'Post-floorplan',
   'stage.preplace.label': 'Pre-placement',
   'stage.place.label': 'Placement',
+  'stage.diff_opt.label': 'Diff Opt',
   'stage.diff_sizing.label': 'Diff sizing',
   'stage.CTS.label': 'CTS',
   'stage.legalization.label': 'Legalization',
@@ -1095,7 +1096,7 @@ export default {
   dieHeight: 'Height (µm)',
   invalidDieDimensions: 'Enter positive die width and height.',
   highUtilization:
-    'Core utilization above 70% leaves little headroom for CTS and timing optimization (which typically add 15–30% cell area) and may exceed the 99% legalization limit. Recommended: 0.45–0.65.',
+    'Core utilization above 70% leaves little space for PlaceOpt to insert clock buffers and route nets. Try 0.45–0.65.',
   lowUtilization: 'Core utilization below 10% can produce an unnecessarily large die.',
   advancedPdk: 'Advanced PDK file overrides',
   advancedDesignFiles: 'Design files and timing constraints (SDC)',
@@ -1208,6 +1209,8 @@ export default {
   skippable: 'Skippable',
   clockTree: 'Clock-tree visualization',
   staMaxCorners: 'Max parallel STA corners',
+  automaticMacroHint:
+    'Leave unchecked for automatic macro placement with iFP or PlaceOpt.',
   manualMacro: 'Manual macro placement',
   eccCreateCheck: 'ECC pre-creation check',
   noCreateIssues: 'ECC found no problems with this Workspace.',

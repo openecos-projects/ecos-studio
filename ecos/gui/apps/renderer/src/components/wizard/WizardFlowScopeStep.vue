@@ -285,6 +285,7 @@
           >
             <label
               for="macro-manual-placement"
+              :title="t('automaticMacroHint')"
               class="flex cursor-pointer items-center gap-2.5"
             >
               <input

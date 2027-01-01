@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
 import { ics55V2Corners } from '../../../../../fixtures/ics55V2Corners'
+import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { it, expect, vi, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { useI18n } from '@/i18n'
+import {
+  canonicalStepKey,
+  isStructuralJump,
+  type DbTrendMetricRow,
+} from '@/components/flow-insights/flowInsightsData'
 import { fixture, comparisonFixture, trendsFixture } from './analysisFixtures'
 import AnalysisTimingTab from './AnalysisTimingTab.vue'
 import AnalysisPowerTab from './AnalysisPowerTab.vue'
@@ -174,7 +180,7 @@ it('navigates from all six cards, gates baseline columns and exposes direct bloc
   await click(w, 'Adjust parameters')
   await click(w, 'Open in Chip Viewer')
   expect(w.emitted('open-layout')).toEqual([['sta']])
-  expect(w.emitted('open-params-step')).toEqual([['timingOptimization']])
+  expect(w.emitted('open-params-step')).toEqual([['cts']])
   setLocale('zh-CN')
   await nextTick()
   expect(w.text()).toContain('收敛阻塞项')
@@ -237,7 +243,7 @@ it('selects the worst executed corner, filters paths, expands the top five and c
   await click(w, 'Open CTS')
   expect(w.emitted('open-layout')).toEqual([['sta'], ['cts']])
   expect(w.emitted('recipe')).toHaveLength(1)
-  expect(w.emitted('open-params-step')).toEqual([['timingOptimization']])
+  expect(w.emitted('open-params-step')).toEqual([['cts']])
 })
 it('keeps all 13 ics55-v2 corners in slack order and resets the group on selection', async () => {
   const { timing } = fixture()
@@ -499,6 +505,88 @@ it('marks only actual changes and distinguishes a measured interval from a singl
   )
 })
 
+it('shows three area intervals and eight changed steps in the 17-step PlaceOpt fixture', async () => {
+  const steps = ECC_FLOW_STEPS.filter((stage) => stage !== 'lec').map((stage) => {
+    const name = persistedStepName(stage)
+    return {
+      name,
+      key: canonicalStepKey(name),
+      directory: name,
+      tool: 'ecc',
+      state: 'succeeded',
+      successful: true,
+      runtimeSeconds: null,
+      peakMemoryMb: null,
+    }
+  })
+  function trend(
+    id: string,
+    unit: string,
+    samples: Record<string, number>,
+  ): DbTrendMetricRow {
+    const values = steps.map(({ name }) => samples[name] ?? null)
+    let previous: number | null = null
+    const deltas = values.map((value) => {
+      if (value == null) return null
+      const delta = previous == null ? null : value - previous
+      previous = value
+      return delta
+    })
+    return {
+      id,
+      label: id,
+      group: unit === 'ratio' ? 'Utilization' : 'Area / Scale',
+      unit,
+      polarity: 'trend_only',
+      values,
+      deltas,
+      deltaStates: deltas.map((delta, i) => {
+        if (values[i] == null) return 'missing'
+        const baseline = values[i - 1]
+        return baseline != null &&
+          delta != null &&
+          isStructuralJump(steps[i].key, baseline, delta)
+          ? 'structural'
+          : 'neutral'
+      }),
+    }
+  }
+  // Match the sparse measurements in the desktop largeDataFixture.
+  const rows = [
+    trend('instance_area', 'um2', {
+      synthesis: 4000,
+      pre_floorplan: 4025,
+      placement: 4050,
+      cts: 4075,
+      routing: 4100,
+      sta: 4125,
+      harden: 4150,
+    }),
+    trend('instance_count', 'count', {
+      synthesis: 1000,
+      pre_floorplan: 1020,
+      macro_placement: 1020,
+      post_floorplan: 1025,
+      placement: 1030,
+      cts: 1090,
+      routing: 1095,
+      filler: 3095,
+    }),
+    trend('core_utilization', 'ratio', { placement: 0.64 }),
+  ]
+  const w = mount(AnalysisConvergenceTab, {
+    props: { dbTrends: { steps, rows }, instanceComposition: null, stepResources: null },
+  })
+  const area = w.findAll('tbody tr').find((row) => row.text().includes('Instance area'))!
+  const instances = w.findAll('tbody tr').find((row) => row.text().includes('Instances'))!
+  expect(area.findAll('td')).toHaveLength(17)
+  expect(area.findAll('td[data-change]')).toHaveLength(6)
+  expect(area.findAll('td[data-change="interval"]')).toHaveLength(3)
+  expect(instances.get('td[data-change="structural"]').text()).toContain('+2,000')
+  await w.get('input[type="checkbox"]').setValue(true)
+  expect(area.findAll('td')).toHaveLength(8)
+})
+
 it('filters database trends, focuses a metric, toggles composition and sorts runtime vs memory', async () => {
   const w = mount(AnalysisConvergenceTab, { props: trendsFixture() })
   expect(w.findAll('.ea-kpi')[2].text()).toContain('STA')
@@ -650,7 +738,7 @@ it('renders V5 TIMING_FAIL verdict, quality potential, early warning, critical p
   const dialog = w.get('dialog')
   expect(dialog.attributes('open')).toBeDefined()
   expect(dialog.text()).toContain('Check die area')
-  expect(dialog.text()).toContain("--from 'floorplan'")
+  expect(dialog.text()).toContain("--from 'pre_floorplan'")
   expect(dialog.text()).toContain('cts.skew_bound=0.05')
   expect(dialog.text()).toContain('floorplan.core_util=0.42')
   const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()

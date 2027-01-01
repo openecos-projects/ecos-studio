@@ -1,4 +1,3 @@
-import { runtimeTreeDigest } from '../ecosup/treeDigest'
 import {
   chmodSync,
   existsSync,
@@ -111,48 +110,68 @@ describe('createEccRuntimeEnv', () => {
     )
   })
 
-  it('uses the staged Sizer runtime in development', () => {
+  it('passes through only an executable absolute PlaceOpt override, even without an ECC shim', () => {
+    const fixture = createRepoFixture()
+    const file = join(fixture.repoRoot, 'custom-placeopt')
+    const resolve = (binary: string) =>
+      createEccRuntimeEnv({
+        ...fixture,
+        cwd: fixture.appPath,
+        platform: 'linux',
+        isPackaged: false,
+        dataHome: fixture.repoRoot,
+        env: { ECC_PLACEOPT_BINARY: binary, CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/missing' },
+      })
+    writeFileSync(file, 'fixture', { mode: 0o644 })
+    for (const invalid of [file, fixture.repoRoot, 'relative', ' ']) {
+      expect(resolve(invalid)).toEqual({})
+    }
+    chmodSync(file, 0o755)
+    expect(resolve(file)).toEqual({ ECC_PLACEOPT_BINARY: file })
+  })
+
+  it('honors an executable PlaceOpt root in development', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
     mkdirSync(wrapperDir, { recursive: true })
     writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
-    const sizerRoot = join(fixture.appPath, 'resources', 'binaries', 'sizer')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
+    const placeoptRoot = join(fixture.repoRoot, 'custom-placeopt')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '#!/usr/bin/env bash\n', {
+      mode: 0o755,
+    })
 
     const env = createEccRuntimeEnv({
       appPath: fixture.appPath,
       cwd: fixture.appPath,
-      env: { PATH: '/usr/bin' },
+      env: { PATH: '/usr/bin', CHIPCOMPILER_ECC_PLACEOPT_ROOT: placeoptRoot },
       isPackaged: false,
       platform: 'linux',
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(sizerRoot)
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(placeoptRoot)
   })
 
-  it('replaces an invalid inherited Sizer root with the installed runtime', () => {
+  it('replaces an invalid inherited PlaceOpt root with the installed runtime', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
     mkdirSync(wrapperDir, { recursive: true })
     writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
     const dataHome = join(fixture.repoRoot, 'data-home')
-    const sizerRoot = join(dataHome, 'ecc', 'tools', 'ecc-sizer', '0.1.0-alpha')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
+    const placeoptRoot = join(dataHome, 'ecc', 'tools', 'ecc-placeopt', '0.1.0-alpha')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '#!/usr/bin/env bash\n', {
+      mode: 0o755,
+    })
 
     const env = createEccRuntimeEnv({
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/stale/checkout/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/stale/checkout/ecc-placeopt',
         PATH: '/usr/bin',
       },
       isPackaged: false,
@@ -161,10 +180,10 @@ describe('createEccRuntimeEnv', () => {
       dataHome,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(sizerRoot)
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBe(placeoptRoot)
   })
 
-  it('drops an invalid inherited Sizer root when no runtime is installed', () => {
+  it('drops an invalid inherited PlaceOpt root when no runtime is installed', () => {
     const fixture = createRepoFixture()
     writeFileSync(join(fixture.repoRoot, 'ecc', 'pyproject.toml'), '')
     const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
@@ -175,7 +194,7 @@ describe('createEccRuntimeEnv', () => {
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/stale/checkout/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/stale/checkout/ecc-placeopt',
         PATH: '/usr/bin',
       },
       isPackaged: false,
@@ -184,7 +203,7 @@ describe('createEccRuntimeEnv', () => {
       dataHome: join(fixture.repoRoot, 'empty-data-home'),
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
   })
 
   it('leaves Windows development env unchanged', () => {
@@ -295,7 +314,7 @@ describe('createEccRuntimeEnv', () => {
     expect(env.ECOS_CHIP_VIEWER_BIN).toBe(join(binariesPath, 'chip-viewer-native'))
   })
 
-  it('adds packaged ECC libraries for geometry snapshot subprocesses on Linux', () => {
+  it('leaves the host LD_LIBRARY_PATH unchanged with packaged ECC libraries on Linux', () => {
     const fixture = createRepoFixture()
     const resourcesPath = join(fixture.repoRoot, 'packaged-resources')
     const binariesPath = join(resourcesPath, 'binaries')
@@ -318,38 +337,24 @@ describe('createEccRuntimeEnv', () => {
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.LD_LIBRARY_PATH).toBe(
-      `${join(binariesPath, '_internal', 'ecc_tools_bin', 'lib')}:/usr/local/lib`,
-    )
+    expect(env.LD_LIBRARY_PATH).toBe('/usr/local/lib')
   })
 
-  it('uses the packaged Sizer runtime instead of an inherited host runtime', () => {
+  it('ignores PlaceOpt under resources/binaries and inherited overrides in packaged mode', () => {
     const fixture = createRepoFixture()
     const resourcesPath = join(fixture.repoRoot, 'packaged-resources')
     const binariesPath = join(resourcesPath, 'binaries')
-    const sizerRoot = join(binariesPath, 'sizer')
-    mkdirSync(join(sizerRoot, 'bin'), { recursive: true })
-    mkdirSync(join(sizerRoot, 'src'), { recursive: true })
-    writeFileSync(join(binariesPath, 'ecc'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'bin', 'Sizer'), '#!/usr/bin/env bash\n')
-    writeFileSync(join(sizerRoot, 'src', 'sizer_os.tcl'), '')
-
-    chmodSync(join(sizerRoot, 'bin/Sizer'), 0o755)
-    const tree_sha256 = runtimeTreeDigest(sizerRoot)
-    writeFileSync(
-      sizerRoot + '.json',
-      JSON.stringify({
-        platform: 'linux-x86_64',
-        tree_sha256,
-        archive_sha256: 'a'.repeat(64),
-      }),
-    )
+    const placeoptRoot = join(binariesPath, 'ecc-placeopt')
+    mkdirSync(join(placeoptRoot, 'bin'), { recursive: true })
+    writeFileSync(join(placeoptRoot, 'bin', 'ecc-placeopt'), '', { mode: 0o755 })
     const env = createEccRuntimeEnv({
       dataHome: fixture.repoRoot,
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/host/ecc-placeopt',
+        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/retired',
+        ECC_PLACEOPT_BINARY: '/bin/sh',
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
         PATH: '/usr/bin',
       },
@@ -358,12 +363,12 @@ describe('createEccRuntimeEnv', () => {
       userDataPath: fixture.userDataPath,
     })
 
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBe(
-      join(fixture.repoRoot, 'ecos/trees', tree_sha256),
-    )
+    expect(env.ECC_PLACEOPT_BINARY).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
   })
 
-  it('adds packaged ECC libraries even when only chip viewer subprocesses are bundled', () => {
+  it('leaves LD_LIBRARY_PATH absent when only packaged libraries exist', () => {
     const fixture = createRepoFixture()
     const resourcesPath = join(fixture.repoRoot, 'packaged-resources')
     const binariesPath = join(resourcesPath, 'binaries')
@@ -386,9 +391,7 @@ describe('createEccRuntimeEnv', () => {
     })
 
     expect(env.PATH).toBe('/usr/bin')
-    expect(env.LD_LIBRARY_PATH).toBe(
-      join(binariesPath, '_internal', 'ecc_tools_bin', 'lib'),
-    )
+    expect(env).not.toHaveProperty('LD_LIBRARY_PATH')
   })
 
   it('does not inject bundled OSS CAD env when packaged resources include yosys', () => {
@@ -416,7 +419,7 @@ describe('createEccRuntimeEnv', () => {
     expect(env.PATH).toBe(`${join(resourcesPath, 'binaries')}:/usr/bin`)
     expect(env.CHIPCOMPILER_OSS_CAD_DIR).toBeUndefined()
     expect(env.ECOS_ELECTRON_OSS_CAD_DIR).toBeUndefined()
-    expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
   })
 
   it('removes inherited host OSS CAD vars in packaged mode', () => {
@@ -432,7 +435,9 @@ describe('createEccRuntimeEnv', () => {
       appPath: fixture.appPath,
       cwd: fixture.appPath,
       env: {
-        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/ecc-sizer',
+        CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/host/ecc-placeopt',
+        CHIPCOMPILER_ECC_SIZER_ROOT: '/host/retired',
+        ECC_PLACEOPT_BINARY: '/bin/sh',
         CHIPCOMPILER_OSS_CAD_DIR: '/host/oss-cad-suite',
         ECOS_ELECTRON_OSS_CAD_DIR: '/host/electron-oss-cad-suite',
         ECOS_ELECTRON_RESOURCES_PATH: resourcesPath,
@@ -445,7 +450,9 @@ describe('createEccRuntimeEnv', () => {
 
     expect(env.CHIPCOMPILER_OSS_CAD_DIR).toBeUndefined()
     expect(env.ECOS_ELECTRON_OSS_CAD_DIR).toBeUndefined()
+    expect(env.CHIPCOMPILER_ECC_PLACEOPT_ROOT).toBeUndefined()
     expect(env.CHIPCOMPILER_ECC_SIZER_ROOT).toBeUndefined()
+    expect(env.ECC_PLACEOPT_BINARY).toBeUndefined()
   })
 
   it('does not inject OSS CAD env when packaged yosys is missing', () => {
@@ -729,10 +736,9 @@ describe('bundle home resolution', () => {
       const selected = mount.startsWith('.mount_') ? binariesDir : bin
       expect(resolveEccRuntimeBinDir(options)).toBe(selected)
       expect(resolveDurableEccExecutable(options)).toBe(join(selected, 'ecc'))
-      expect(createEccRuntimeEnv(options)).toMatchObject({
-        PATH: selected + ':/usr/bin',
-        LD_LIBRARY_PATH: join(selected, '_internal', 'ecc_tools_bin', 'lib'),
-      })
+      const env = createEccRuntimeEnv(options)
+      expect(env.PATH).toBe(selected + ':/usr/bin')
+      expect(env).not.toHaveProperty('LD_LIBRARY_PATH')
       expect(resolveEccExecutable(options)).toBe(join(selected, 'ecc'))
     },
   )
@@ -753,7 +759,7 @@ describe('bundle home resolution', () => {
     expect(executable).toBeNull()
   })
 
-  it('prepends the bundle home to PATH and LD_LIBRARY_PATH', () => {
+  it('prepends the bundle home only to PATH', () => {
     const fixture = createRepoFixture()
     const { dataHome, binariesDir } = createBundleHome(fixture.repoRoot)
 
@@ -772,9 +778,7 @@ describe('bundle home resolution', () => {
     })
 
     expect(env.PATH).toBe(`${binariesDir}:/usr/bin`)
-    expect(env.LD_LIBRARY_PATH).toBe(
-      `${join(binariesDir, '_internal', 'ecc_tools_bin', 'lib')}:/existing/libs`,
-    )
+    expect(env.LD_LIBRARY_PATH).toBe('/existing/libs')
     expect(env.CHIPCOMPILER_OSS_CAD_DIR).toBeUndefined()
   })
 })
@@ -959,40 +963,40 @@ describe('external ECC override', () => {
     expect(executable).toBe(join(resourcesPath, 'binaries', 'ecc'))
   })
 
-  it('applies the override in development mode', () => {
-    const fixture = createRepoFixture()
-    writeFileSync(
-      join(fixture.repoRoot, 'ecc', 'pyproject.toml'),
-      '[project]\nname = "ecc"\n',
-    )
-    const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
-    mkdirSync(wrapperDir, { recursive: true })
-    writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
-    const externalBin = createExternalEccDir(fixture.repoRoot)
+  it.each([undefined, '/existing/libs'])(
+    'applies the development override with host LD_LIBRARY_PATH %s',
+    (hostPath) => {
+      const fixture = createRepoFixture()
+      writeFileSync(
+        join(fixture.repoRoot, 'ecc', 'pyproject.toml'),
+        '[project]\nname = "ecc"\n',
+      )
+      const wrapperDir = join(fixture.repoRoot, 'ecos', 'scripts')
+      mkdirSync(wrapperDir, { recursive: true })
+      writeFileSync(join(wrapperDir, 'ecc-wrapper.sh'), '#!/usr/bin/env bash\n')
+      const externalBin = createExternalEccDir(fixture.repoRoot)
 
-    const env = createEccRuntimeEnv({
-      appPath: fixture.appPath,
-      cwd: fixture.appPath,
-      env: {
-        ECOS_ECC_BIN_DIR: externalBin,
-        LD_LIBRARY_PATH: '/existing/libs',
-        PATH: '/usr/bin',
-      },
-      isPackaged: false,
-      platform: 'linux',
-      userDataPath: fixture.userDataPath,
-    })
+      const env = createEccRuntimeEnv({
+        appPath: fixture.appPath,
+        cwd: fixture.appPath,
+        env: {
+          ECOS_ECC_BIN_DIR: externalBin,
+          ...(hostPath ? { LD_LIBRARY_PATH: hostPath } : {}),
+          PATH: '/usr/bin',
+        },
+        isPackaged: false,
+        platform: 'linux',
+        userDataPath: fixture.userDataPath,
+      })
 
-    expect(env.PATH).toBe(`${externalBin}:/usr/bin`)
-    // The external bundle's native libraries resolve in development mode too.
-    expect(env.LD_LIBRARY_PATH).toBe(
-      `${join(externalBin, '_internal', 'ecc_tools_bin', 'lib')}:/existing/libs`,
-    )
-    // The development runtime-bin shim is not materialized.
-    expect(existsSync(join(fixture.userDataPath, 'runtime-bin', 'ecc'))).toBe(false)
-  })
+      expect(env.PATH).toBe(`${externalBin}:/usr/bin`)
+      expect(env.LD_LIBRARY_PATH).toBe(hostPath)
+      // The development runtime-bin shim is not materialized.
+      expect(existsSync(join(fixture.userDataPath, 'runtime-bin', 'ecc'))).toBe(false)
+    },
+  )
 
-  it('derives PATH and LD_LIBRARY_PATH from the external bin directory', () => {
+  it('prepends the external bin directory only to PATH', () => {
     const fixture = createRepoFixture()
     const externalBin = createExternalEccDir(fixture.repoRoot)
 
@@ -1011,9 +1015,7 @@ describe('external ECC override', () => {
     })
 
     expect(env.PATH).toBe(`${externalBin}:/usr/bin`)
-    expect(env.LD_LIBRARY_PATH).toBe(
-      `${join(externalBin, '_internal', 'ecc_tools_bin', 'lib')}:/existing/libs`,
-    )
+    expect(env.LD_LIBRARY_PATH).toBe('/existing/libs')
   })
 })
 

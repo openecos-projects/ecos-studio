@@ -280,13 +280,13 @@ export function buildIcs55_9tClosureRecipes(
         suffix: 'hold_closure_9t',
         title: '9T Hold 收敛',
         badge: '专治 Hold',
-        summary: '从 CTS 收紧偏斜上限，提高保持时间裕量并保留现有布局。',
+        summary: '从布局开始重跑，提高保持时间裕量并收紧 CTS 偏斜上限。',
         tradeoff: '禁止降低 floorplan.core_util 修 Hold。插入缓冲后请复查 Setup 和功耗。',
         recommended: holdRecommended,
         ...(holdRecommended
           ? { recommendReason: `Hold WNS ${metrics?.holdWnsNs} ns < 0` }
           : {}),
-        fromStep: 'CTS',
+        fromStep: 'placement',
         params: {
           'timing_opt.hold_margin': Math.max(0.14, round2(currentHoldMargin + 0.08)),
           'cts.skew_bound': '0.05',

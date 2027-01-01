@@ -8,8 +8,18 @@ describe('normalizeEccVersion', () => {
     expect(normalizeEccVersion('0.1.0rc1')).toBe('0.1.0-rc.1')
   })
 
-  it('preserves already-normalized and unparseable values', () => {
+  it('normalizes PEP 440 post-releases of prereleases', () => {
+    expect(normalizeEccVersion('0.2.0a2.post1')).toBe('0.2.0-alpha.2.post1')
+    expect(normalizeEccVersion('0.2.0b1.post2')).toBe('0.2.0-beta.1.post2')
+    expect(normalizeEccVersion('0.2.0rc1.post1')).toBe('0.2.0-rc.1.post1')
+    expect(normalizeEccVersion(' 0.2.0a2.post0 ')).toBe('0.2.0-alpha.2.post0')
+  })
+
+  it('preserves already-normalized, final post-release, and unparseable values', () => {
     expect(normalizeEccVersion('0.1.0-alpha.12')).toBe('0.1.0-alpha.12')
+    expect(normalizeEccVersion('0.2.0-alpha.2.post1')).toBe('0.2.0-alpha.2.post1')
+    expect(normalizeEccVersion('0.2.0.post1')).toBe('0.2.0.post1')
+    expect(normalizeEccVersion('0.2.0a2.post')).toBe('0.2.0a2.post')
     expect(normalizeEccVersion(' nightly ')).toBe('nightly')
   })
 })

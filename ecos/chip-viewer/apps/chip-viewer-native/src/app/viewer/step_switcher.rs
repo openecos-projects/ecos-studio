@@ -3,9 +3,10 @@ use std::io::Read;
 
 const MANIFEST: &str = "output/geometry/geometry.manifest";
 const STAGES: &[(&[&str], &str)] = &[
-    (&["pre_floorplan"], "Pre Floorplan"),
-    (&["macro_placement"], "Macro Placement"),
-    (&["post_floorplan"], "Post Floorplan"),
+    (&["synthesis"], "Synthesis"),
+    (&["pre_floorplan", "prefloorplan"], "Pre Floorplan"),
+    (&["macro_placement", "macroplacement"], "Macro Placement"),
+    (&["post_floorplan", "postfloorplan"], "Post Floorplan"),
     (&["preplace"], "Preplace"),
     (&["place", "placement"], "Placement"),
     (&["diff_opt"], "Diff Optimization"),
@@ -36,7 +37,7 @@ fn step_name(name: &str) -> (Option<u64>, usize, String) {
     let prefix = name
         .split_once('_')
         .filter(|(p, _)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    let raw = prefix.map_or(name, |(_, rest)| rest).to_ascii_lowercase();
+    let raw = crate::step_name::token(name).to_ascii_lowercase();
     let stage = STAGES.iter().position(|(aliases, _)| {
         aliases.iter().any(|&alias| {
             raw == alias || raw.strip_prefix(alias).is_some_and(|s| s.starts_with('_'))
@@ -268,16 +269,7 @@ impl StepCatalog {
                                 .find(|s| s["directory"].as_str() == Some(&name))
                         })
                         .and_then(|s| s["name"].as_str())
-                        .unwrap_or_else(|| {
-                            let raw = name
-                                .split_once('_')
-                                .filter(|(p, _)| p.parse::<u32>().is_ok())
-                                .map_or(name.as_str(), |(_, rest)| rest);
-                            ["_ecc", "_yosys", "_dreamplace", "_sizer", "_kepler"]
-                                .into_iter()
-                                .find_map(|suffix| raw.strip_suffix(suffix))
-                                .unwrap_or(raw)
-                        })
+                        .unwrap_or_else(|| crate::step_name::token(&name))
                         .to_owned(),
                     dir_name: name,
                     label,

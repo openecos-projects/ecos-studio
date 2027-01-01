@@ -147,6 +147,27 @@ it.each([
   },
 )
 
+it('preserves historical evidence while blocking mutations before any ECC command', async () => {
+  write('build/home/flow.json', {
+    steps: [
+      { name: 'preplace', tool: 'sizer', state: 'Success' },
+      { name: 'diff_sizing', state: 'Success' },
+      { name: 'timing_optimization', state: 'failed' },
+    ],
+  })
+  expect(await ecc.workspaceOutcome(root, 'main', 'timing_optimization')).toMatchObject({
+    state: 'failed',
+    outcome: {
+      completed: ['preplace', 'diff_sizing'],
+      failedStep: 'timing_optimization',
+    },
+  })
+  await expect(ecc.prepare(step)).rejects.toThrow('read-only')
+  await expect(ecc.launch(step)).rejects.toThrow('read-only')
+  expect(cli.run).not.toHaveBeenCalled()
+  expect(cli.spawnDetached).not.toHaveBeenCalled()
+})
+
 it('checks the project catalog against the active workspace flow, including precise firstAffected', async () => {
   const support = {
     schemaVersion: 1,
@@ -157,16 +178,15 @@ it('checks the project catalog against the active workspace flow, including prec
   }
   const rows = [
     {
-      param: 'timing_opt.vt_suffixes',
-      firstAffected: 'preplace',
-      applies: 'timing_optimization',
+      param: 'place.openroad_vt_suffixes',
+      firstAffected: 'pre_floorplan',
+      applies: 'cts',
       support,
     },
-    { param: 'timing_opt.hold_margin', firstAffected: 'timing_optimization', support },
+    { param: 'cts.skew_bound', firstAffected: 'cts', support },
     { param: 'placement:place.stop_overflow', firstAffected: 'placement', support },
-    { param: 'cts.max_fanout', firstAffected: 'cts', support },
     {
-      param: 'cts.skew_bound',
+      param: 'cts.max_fanout',
       firstAffected: 'cts',
       support: { ...support, consumption: 'not_consumed' },
     },
@@ -186,25 +206,25 @@ it('checks the project catalog against the active workspace flow, including prec
     steps: [
       'synthesis',
       'lec@synthesis',
-      'preplace',
+      'pre_floorplan',
       'placement',
       'cts',
-      'timing_optimization',
       'routing',
+      'filler',
       'sta',
-    ].map((name) => ({ name, state: name === 'cts' ? 'Skipped' : 'Success' })),
+    ].map((name) => ({ name, state: name === 'filler' ? 'Skipped' : 'Success' })),
   })
   cli.run.mockResolvedValueOnce({ stdout: JSON.stringify(rows), stderr: '', exitCode: 0 })
   const { select, restart, includes } = await ecc.tuningParameters(root, 'main')
-  expect(includes('cts')).toBe(false)
-  expect(includes('timing_optimization')).toBe(true)
+  expect(includes('filler')).toBe(false)
+  expect(includes('cts')).toBe(true)
   expect(cli.run).toHaveBeenCalledWith(
     ['param', 'list', '--all', '--project', root, '--json'],
     expect.objectContaining({ cwd: root }),
   )
   const sets = rows.map((row) => row.param + '=1')
   expect(select(sets, 'place', 'sta')).toEqual([
-    'timing_opt.hold_margin=1',
+    'cts.skew_bound=1',
     'placement:place.stop_overflow=1',
   ])
   expect(select(sets, 'routing', 'sta')).toEqual([])
@@ -212,16 +232,14 @@ it('checks the project catalog against the active workspace flow, including prec
     'placement:place.stop_overflow=1',
   ])
   expect(() => select(sets, 'missing', 'sta')).toThrow('flow_range_invalid')
-  expect(tuningParameters(rows).select(['cts.skew_bound=0.05'], 'cts', 'sta')).toEqual([])
-  expect(restart(['timing_opt.hold_margin=0.05'], 'synthesis')).toBe(
-    'timing_optimization',
-  )
+  expect(tuningParameters(rows).select(['cts.max_fanout=16'], 'cts', 'sta')).toEqual([])
+  expect(restart(['cts.skew_bound=0.05'], 'synthesis')).toBe('cts')
   expect(
-    restart(['timing_opt.vt_suffixes=[]', 'timing_opt.hold_margin=0.05'], 'synthesis'),
-  ).toBe('preplace')
+    restart(['place.openroad_vt_suffixes=[]', 'cts.skew_bound=0.05'], 'synthesis'),
+  ).toBe('pre_floorplan')
   expect(
     tuningParameters(rows, undefined, ['cts']).select(
-      ['cts.max_fanout=16'],
+      ['cts.skew_bound=0.05'],
       'synthesis',
       'sta',
     ),
@@ -270,12 +288,15 @@ it('uses the active catalog for future native support and quarantines ambiguous 
     firstAffected: 'routing',
   }
   const calibration = {
-    param: 'timing_opt.vt_suffixes',
+    param: 'place.openroad_vt_suffixes',
     support: { ...supported, recommendable: false },
-    firstAffected: 'preplace',
+    firstAffected: 'pre_floorplan',
   }
   const rows = [routing, calibration]
-  const sets = ['routing:route.RT.-enable_timing=1', 'timing_opt.vt_suffixes=["_9TSVT"]']
+  const sets = [
+    'routing:route.RT.-enable_timing=1',
+    'place.openroad_vt_suffixes=["_9TSVT"]',
+  ]
   expect(tuningParameters(rows).select(sets, 'synthesis', 'sta')).toEqual([sets[0]])
   expect(
     tuningParameters([
@@ -359,11 +380,13 @@ it('refuses to fork from a changed revision without invoking ECC', async () => {
 it('keeps the effective step margin during an automatic Hold repair', () => {
   const current = floorplanSettings(undefined, {
     'timing_opt.hold_margin': 0.05,
-    step_params: { timing_optimization: { 'timing_opt.hold_margin': 0.2 } },
+    step_params: { cts: { 'timing_opt.hold_margin': 0.2 } },
   })
   expect(current.holdMargin).toBe(0.2)
   for (const key of [
     'timing_opt.hold_margin',
+    'cts:timing_opt.hold_margin',
+    'routing:timing_opt.hold_margin',
     'timing_optimization:timing_opt.hold_margin',
     'sizer.hold_stage.hold_margin',
   ]) {
@@ -374,16 +397,17 @@ it('keeps the effective step margin during an automatic Hold repair', () => {
   }
 })
 
-it.each([0, 0.2])(
-  'reads a configured Sizer hold margin of %s from the workspace',
-  async (margin) => {
-    writeFileSync(
-      join(root, 'build/home/params.toml'),
-      '[params.config_overrides.sizer.hold_stage]\nhold_margin = ' + margin + '\n',
-    )
-    expect((await ecc.configuredFloorplan(root, 'main')).holdMargin).toBe(margin)
-  },
-)
+it.each([
+  ['placeopt', 0],
+  ['placeopt', 0.2],
+  ['sizer', 0.2],
+])('reads a configured %s hold margin of %s from the workspace', async (tool, margin) => {
+  writeFileSync(
+    join(root, 'build/home/params.toml'),
+    '[params.config_overrides.' + tool + '.hold_stage]\nhold_margin = ' + margin + '\n',
+  )
+  expect((await ecc.configuredFloorplan(root, 'main')).holdMargin).toBe(margin)
+})
 
 it.each([
   ['size = [253.0,253.8]', true],
@@ -468,14 +492,9 @@ it('separates the planned ratio, synthesis population and effective pre-route ut
     workspaceRevision: 3,
     workspaceSpec: { parameters: { 'floorplan.core_util': 0.5 } },
     flow: {
-      steps: [
-        'synthesis',
-        'pre_floorplan',
-        'placement',
-        'timing_optimization',
-        'routing',
-        'drc',
-      ].map((name, index) => ({ name, state: index < 4 ? 'Success' : 'Unstart' })),
+      steps: ['synthesis', 'pre_floorplan', 'placement', 'cts', 'routing', 'drc'].map(
+        (name, index) => ({ name, state: index < 4 ? 'Success' : 'Unstart' }),
+      ),
     },
     metrics: [
       { scope: 'synthesis', id: 'synthesis_cell_count', value: 20792 },
@@ -486,14 +505,14 @@ it('separates the planned ratio, synthesis population and effective pre-route ut
         unit: 'ratio',
       },
       {
-        scope: 'timing_optimization',
+        scope: 'cts',
         id: 'core_utilization',
         value: 0.6676477613524775,
         unit: 'ratio',
       },
-      { scope: 'timing_optimization', id: 'std_cell_count', value: 25509 },
+      { scope: 'cts', id: 'std_cell_count', value: 25509 },
       {
-        scope: 'timing_optimization',
+        scope: 'cts',
         id: 'effective_std_cell_utilization',
         value: 0.6901799505609223,
         unit: 'ratio',
@@ -519,17 +538,18 @@ it('separates the planned ratio, synthesis population and effective pre-route ut
     plannedCoreUtil: 0.5,
     coreUtilization: 0.49761140157647493,
     stdCellUtilization: 0.6901799505609223,
-    stdCellUtilizationStage: 'timing_optimization',
+    stdCellUtilizationStage: 'cts',
     routeLaTotalOverflow: null,
     drcCount: null,
   })
   write('build/home/flow.json', {
     run_id: step.runId,
-    steps: ['synthesis', 'pre_floorplan', 'placement', 'timing_optimization'].map(
-      (name) => ({ name, state: 'Success' }),
-    ),
+    steps: ['synthesis', 'pre_floorplan', 'placement', 'cts'].map((name) => ({
+      name,
+      state: 'Success',
+    })),
   })
-  expect(await ecc.inspect({ ...step, toStep: 'timing_optimization' })).toMatchObject({
+  expect(await ecc.inspect({ ...step, toStep: 'cts' })).toMatchObject({
     cellCount: 20792,
     metrics: { stdCellUtilization: 0.6901799505609223, drcCount: null },
   })
@@ -756,7 +776,9 @@ it('evaluates an attached manual run that targeted a wider step range', async ()
       'synthesis',
       'lec@synthesis',
       'post_floorplan',
-      'timing_optimization',
+      'cts',
+      'routing',
+      'filler',
       'drc',
       'lvs',
       'sta',

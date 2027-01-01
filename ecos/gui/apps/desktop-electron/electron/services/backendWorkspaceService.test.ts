@@ -814,7 +814,7 @@ describe('BackendWorkspaceService', () => {
       steps: [
         { name: 'Synthesis', tool: 'yosys', state: 'Success' },
         { name: 'Floorplan', tool: 'ecc', state: 'Success' },
-        { name: 'Place', tool: 'dreamplace', state: 'Unstart' },
+        { name: 'Place', tool: 'placeopt', state: 'Unstart' },
       ],
     }
     const second = structuredClone(first)
@@ -823,7 +823,7 @@ describe('BackendWorkspaceService', () => {
       steps: [
         { name: 'Synthesis', tool: 'yosys', state: 'Success' },
         { name: 'Floorplan', tool: 'ecc', state: 'Success' },
-        { name: 'Place', tool: 'dreamplace', state: 'Success' },
+        { name: 'Place', tool: 'placeopt', state: 'Success' },
       ],
     }
     second.qorSnapshotExtension!.score = 80
@@ -1670,7 +1670,7 @@ describe('BackendWorkspaceService', () => {
     stale.flow = {
       steps: [
         { name: 'Synthesis', tool: 'yosys', state: 'Success' },
-        { name: 'Place', tool: 'dreamplace', state: 'Success' },
+        { name: 'Place', tool: 'placeopt', state: 'Success' },
       ],
     }
     stale.artifacts = [
@@ -1688,7 +1688,7 @@ describe('BackendWorkspaceService', () => {
         availability: 'available',
         kind: 'layout_image',
         name: 'gcd_Place.png',
-        reference: 'Place_dreamplace/output/gcd_Place.png',
+        reference: 'Place_placeopt/output/gcd_Place.png',
         sizeBytes: 3,
         stepId: 'Place',
       },
@@ -1715,7 +1715,7 @@ describe('BackendWorkspaceService', () => {
     current.flow = {
       steps: [
         { name: 'Synthesis', tool: 'yosys', state: 'Success' },
-        { name: 'Place', tool: 'dreamplace', state: 'Ongoing' },
+        { name: 'Place', tool: 'placeopt', state: 'Ongoing' },
       ],
     }
     current.artifacts = [
@@ -3578,7 +3578,7 @@ describe('BackendWorkspaceService', () => {
     firstPass.flow = {
       steps: [
         { name: 'synthesis', state: 'Success', tool: 'yosys' },
-        { name: 'placement', state: 'Success', tool: 'dreamplace' },
+        { name: 'placement', state: 'Success', tool: 'placeopt' },
         { name: 'sta', state: 'Success', tool: 'ecc' },
       ],
     }
@@ -3589,7 +3589,7 @@ describe('BackendWorkspaceService', () => {
         availability: 'available',
         kind: 'layout_image',
         name: 'npc_placement.png',
-        reference: '06_placement_dreamplace/output/npc_placement.png',
+        reference: '05_placement_placeopt/output/npc_placement.png',
         stepId: 'placement',
       },
     ] as never
@@ -3616,7 +3616,7 @@ describe('BackendWorkspaceService', () => {
     repairRound.flow = {
       steps: [
         { name: 'synthesis', state: 'Ongoing', tool: 'yosys' },
-        { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+        { name: 'placement', state: 'Unstart', tool: 'placeopt' },
         { name: 'sta', state: 'Unstart', tool: 'ecc' },
       ],
     }
@@ -3671,7 +3671,7 @@ describe('BackendWorkspaceService', () => {
     first.flow = {
       steps: [
         { name: 'synthesis', state: 'Success', tool: 'yosys' },
-        { name: 'placement', state: 'Success', tool: 'dreamplace' },
+        { name: 'placement', state: 'Success', tool: 'placeopt' },
       ],
     }
     first.metrics = [engineeringMetric('instance_count', 300, { scope: 'synthesis' })]
@@ -3681,7 +3681,7 @@ describe('BackendWorkspaceService', () => {
     reset.flow = {
       steps: [
         { name: 'synthesis', state: 'Unstart', tool: 'yosys' },
-        { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+        { name: 'placement', state: 'Unstart', tool: 'placeopt' },
       ],
     }
     reset.metrics = []
@@ -3872,7 +3872,7 @@ describe('BackendWorkspaceService', () => {
       snapshot.flow = {
         steps: [
           { name: 'synthesis', state: 'Success', tool: 'yosys' },
-          { name: 'placement', state: 'Unstart', tool: 'dreamplace' },
+          { name: 'placement', state: 'Unstart', tool: 'placeopt' },
         ],
       }
       await writeFile(
@@ -3888,9 +3888,9 @@ describe('BackendWorkspaceService', () => {
             },
             {
               name: 'placement',
-              directory: '06_placement_dreamplace',
+              directory: '05_placement_placeopt',
               state: 'Unstart',
-              tool: 'dreamplace',
+              tool: 'placeopt',
             },
           ],
         }),
@@ -3915,9 +3915,9 @@ describe('BackendWorkspaceService', () => {
             },
             {
               name: 'placement',
-              directory: '06_placement_dreamplace',
+              directory: '05_placement_placeopt',
               state: 'Ongoing',
-              tool: 'dreamplace',
+              tool: 'placeopt',
             },
           ],
         }),

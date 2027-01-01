@@ -1,12 +1,13 @@
 import {
-  flowStepRegistry,
+  activeFlowStepRegistry,
   normalizeProjectManifestFlowStep,
   type SweepBatchRecord,
 } from '@ecos-studio/shared'
+import { isHistoricalStep } from '@/api/type'
 import { finiteMetric } from './specContract'
 import { parameterKeyPattern } from './workspaceCompare'
 
-export type SweepStatus = 'queued' | 'running' | 'succeeded' | 'failed'
+export type SweepStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export interface SweepVariant {
   id: string
   sets: string[]
@@ -32,6 +33,7 @@ const startByPrefix: Record<string, string> = {
   place: 'Place',
   placement: 'Place',
   cts: 'CTS',
+  timing_opt: 'CTS',
   route: 'Route',
   routing: 'Route',
   sta: 'STA',
@@ -41,6 +43,15 @@ const startByPrefix: Record<string, string> = {
 
 function normalizedKey(key: string): string {
   return key === 'config.placement.density' ? densityKey : key.trim()
+}
+
+function historicalParameter(key: string): boolean {
+  const trimmed = key.trim()
+  if (/^(?:(?:cts|routing):)?timing_opt\.hold_margin$/.test(trimmed)) return false
+  return trimmed.split(':').some((part) => {
+    const group = part.replace(/^config\./, '').split('.')[0]
+    return isHistoricalStep(group) || /^(timing_opt|dreamplace|sizer)$/i.test(group ?? '')
+  })
 }
 
 function affectedStep(key: string): string {
@@ -54,7 +65,7 @@ export function earliestAffectedStep(
 ): string {
   const earliest = keys.map(affectedStep)
   if (requested) earliest.push(normalizeProjectManifestFlowStep(requested))
-  return flowStepRegistry.find(({ id }) => earliest.includes(id))?.id ?? 'Synth'
+  return activeFlowStepRegistry.find(({ id }) => earliest.includes(id))?.id ?? 'Synth'
 }
 
 export function uniqueWorkspaceId(preferred: string, occupied: Set<string>): string {
@@ -78,6 +89,7 @@ export function planRecipeSweep(input: {
   const prefix = input.prefix.trim()
   if (!input.sourceWorkspaceId) return { error: 'source' }
   if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(prefix)) return { error: 'prefix' }
+  if (input.changes.some(({ key }) => historicalParameter(key))) return { error: 'key' }
   if (!input.changes.length) return { error: 'values' }
   const occupied = new Set(input.occupiedIds.map((id) => id.toLowerCase()))
   const variants = (['current', 'proposed'] as const).map((version, index) => ({
@@ -115,7 +127,7 @@ export function planParameterSweep(input: {
   const key = input.kind === 'frequency' ? frequencyKey : normalizedKey(input.key.trim())
   if (!input.sourceWorkspaceId) return { error: 'source' }
   if (!/^[a-z][a-z0-9_-]{0,39}$/i.test(prefix)) return { error: 'prefix' }
-  if (!parameterKeyPattern.test(key)) return { error: 'key' }
+  if (!parameterKeyPattern.test(key) || historicalParameter(key)) return { error: 'key' }
   const values = input.values.split(',').map((value) => value.trim())
   if (
     values.length < 2 ||

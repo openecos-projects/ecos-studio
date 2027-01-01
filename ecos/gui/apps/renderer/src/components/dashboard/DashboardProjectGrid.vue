@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFrequencyMhz } from '@/utils/formatFrequencyMhz'
 import { computed } from 'vue'
 import { useI18n } from '@/i18n'
 import type { Project } from '@/types'
@@ -79,7 +80,7 @@ function workspaceSpecs(group: DashboardProjectGroup): string {
       group.pdk,
       group.topModule,
       group.frequency != null
-        ? t('dashboardFrequencyValue', { value: group.frequency })
+        ? t('dashboardFrequencyValue', { value: formatFrequencyMhz(group.frequency) })
         : null,
     ]
       .filter(Boolean)

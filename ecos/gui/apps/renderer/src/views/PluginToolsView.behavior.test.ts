@@ -64,6 +64,23 @@ beforeEach(() => {
   viewMocks.bridge.mockReset()
 })
 
+it('identifies external tools separately from managed resource counts', async () => {
+  const store = useEcosupStore()
+  store.state = {
+    available: false,
+    dataRoot: '',
+    mode: 'external',
+    hostPdkConfigured: true,
+  }
+  const wrapper = mount(PluginToolsView, { global: { stubs: { StorageDrawer: true } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('External ECC')
+  expect(wrapper.text()).toContain('Host PDK')
+  expect(wrapper.text()).toContain('managed installs')
+  expect(viewMocks.store.resources).toHaveLength(0)
+  wrapper.unmount()
+})
+
 it('leaves the global resource change subscription owned by the store', async () => {
   viewMocks.store.cleanup.mockClear()
   const wrapper = mount(PluginToolsView, { global: { stubs: { StorageDrawer: true } } })

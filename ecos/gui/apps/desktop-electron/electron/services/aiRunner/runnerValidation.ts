@@ -195,13 +195,9 @@ export function validateProposals(
       check(
         parts.length === 0 ||
           (parts.length === 1 &&
-            [
-              'placement',
-              'cts',
-              'pre_floorplan',
-              'synthesis',
-              'timing_optimization',
-            ].includes(parts[0])),
+            ['placement', 'cts', 'pre_floorplan', 'synthesis', 'routing'].includes(
+              parts[0],
+            )),
       )
       check(!seen.has(knob) && extra === undefined && value)
       check(!isProtectedTuningKey(name) && !isProtectedWorkspaceParameter(knob, value))
@@ -214,7 +210,10 @@ export function validateProposals(
             value,
           ),
         )
-      else if (knob === 'timing_opt.vt_suffixes' || knob === 'sizer.vt_suffixes') {
+      else if (
+        knob === 'place.openroad_vt_suffixes' ||
+        knob === 'timing_opt.vt_suffixes'
+      ) {
         let parsed: unknown
         try {
           parsed = JSON.parse(value)

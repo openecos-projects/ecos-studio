@@ -319,7 +319,7 @@ describe('useVersion', () => {
       gui: '0.1.0-alpha.4',
       runtime: 'ECC RPC',
       ecc: '0.1.0a4',
-      dreamplace: '0.1.0a2',
+      placeopt: '0.1.0a2',
     }
     const getVersions = vi.fn().mockResolvedValue(expectedVersions)
     setWindow({ ecosDesktop: createDesktopBridge(getVersions) })
@@ -341,7 +341,7 @@ describe('useVersion', () => {
       gui: '0.1.0-alpha.4',
       runtime: 'ECC RPC',
       ecc: '0.1.0a4',
-      dreamplace: '0.1.0a2',
+      placeopt: '0.1.0a2',
     })
     setWindow({ ecosDesktop: createDesktopBridge(getVersions) })
     const { useVersion } = await import('./useVersion')
@@ -360,13 +360,13 @@ describe('useVersion', () => {
         gui: '0.1.0-alpha.4',
         runtime: 'ECC CLI',
         ecc: '0.1.0a4',
-        dreamplace: '0.1.0a2',
+        placeopt: '0.1.0a2',
       })
       .mockResolvedValueOnce({
         gui: '0.1.0-alpha.4',
         runtime: 'ECC CLI',
         ecc: '0.1.0a5',
-        dreamplace: '0.1.0a3',
+        placeopt: '0.1.0a3',
       })
     setWindow({ ecosDesktop: createDesktopBridge(getVersions) })
     const { useVersion } = await import('./useVersion')

@@ -689,7 +689,7 @@ describe('three-part triage', () => {
           unit: 'ns',
         },
       ],
-      rerunFromStep: 'timing_optimization',
+      rerunFromStep: 'placement',
     })
     expect(result.actions).toContainEqual(
       expect.objectContaining({
@@ -1259,7 +1259,11 @@ describe('Autopilot deployments', () => {
       ['awaiting_credentials', 'waiting'],
       ['failed', 'failed'],
     ] as const) {
-      const progress = computeAutopilotStageProgress({ status, currentStage: 'repair' })
+      const progress = computeAutopilotStageProgress({
+        status,
+        currentStage: 'repair',
+        repairRound: 1,
+      })
       expect(progress.map((p) => p.status)).toEqual([
         'done',
         'done',

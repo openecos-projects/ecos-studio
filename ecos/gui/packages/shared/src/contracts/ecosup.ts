@@ -141,6 +141,8 @@ export type EcosupRequest =
   | { action: 'cancel'; taskId?: string }
 
 export interface EcosupState {
+  /** A host override is configured. This does not attest to PDK readiness. */
+  hostPdkConfigured?: boolean
   mode?: RuntimeManagementMode
   selection?: EcosupSelection
   activeTask?: EcosupTask

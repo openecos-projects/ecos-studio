@@ -1,3 +1,4 @@
+import { ECC_FLOW_STEPS, persistedStepName } from '@ecos-studio/shared'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,17 +25,7 @@ export const outcome: EccOutcome = {
     irDropMv: 10,
     stdCellUtilization: 0.6,
   },
-  completed: [
-    'synthesis',
-    'lec',
-    'post_floorplan',
-    'timing_optimization',
-    'drc',
-    'lvs',
-    'sta',
-    'emir',
-    'harden',
-  ],
+  completed: ECC_FLOW_STEPS.filter((step) => step !== 'lec').map(persistedStepName),
   cellCount: 900,
   signoff: 'PASS',
   revision: 3,

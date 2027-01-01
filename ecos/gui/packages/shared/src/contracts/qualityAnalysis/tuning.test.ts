@@ -54,6 +54,13 @@ function benchmark() {
 }
 
 describe('project tuning wire contract', () => {
+  it('preserves a PlaceOpt CTS recommendation alongside historical reports', () => {
+    const report = qualityTuningFixture('ws_current', 1, 'ws_trial', 'placeopt')
+    accepted(report)
+    expect(report.tuning.selection?.key).toBe('cts.skew_bound')
+    expect(report.parameters.records[0].firstAffected).toBe('cts')
+  })
+
   it('preserves older v1 observations without manufacturing an approved trial', () => {
     const legacy: QualityAnalysisReport = qualityTuningFixture()
     delete legacy.tuning

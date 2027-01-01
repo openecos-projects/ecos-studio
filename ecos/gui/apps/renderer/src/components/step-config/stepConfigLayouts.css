@@ -190,7 +190,7 @@
 }
 
 /*
- * Uniform object-array tables (GenericStepConfig / dreamplace global_place_stages):
+ * Uniform object-array tables (GenericStepConfig / PlaceOpt global_place_stages):
  * many columns — let table grow past the panel and scroll horizontally; keep headers on one line.
  */
 .step-config-root .sc-pro-table--uniform {

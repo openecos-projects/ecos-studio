@@ -30,7 +30,13 @@ watch(
   async ([handle], previous, cleanup) => {
     if (previous?.[0] !== handle) freed.value = undefined
     let current = true
+    // Cover a lost IPC reply as well as the main process deadline.
+    const timer = setTimeout(() => {
+      current = false
+      loading.value = false
+    }, 15000)
     cleanup(() => {
+      clearTimeout(timer)
       current = false
     })
     data.value = undefined
@@ -41,6 +47,7 @@ watch(
     } catch {
       // An older bridge or a missing snapshot must never imply readiness.
     } finally {
+      clearTimeout(timer)
       if (current) loading.value = false
     }
   },
@@ -106,9 +113,7 @@ const macro = computed(() => {
       '存在硬宏，流程缺少摆宏步骤，请核对已有位置。',
     )
   const unsupported = scope.value.filter((step) =>
-    ['diff_sizing', 'timing_optimization', 'sta', 'power_analysis', 'emir'].includes(
-      step,
-    ),
+    ['placement', 'cts', 'routing', 'sta', 'power_analysis', 'emir'].includes(step),
   )
   if (unsupported.length)
     return (
@@ -137,13 +142,16 @@ const macro = computed(() => {
     <p v-if="loading" role="status">
       {{ label('Checking local resources…', '正在检查本机资源…') }}
     </p>
-    <p v-else-if="!data" class="wb-warn">
+    <p v-else-if="!data" class="wb-warn" role="alert">
       {{
         label(
           'Readiness unavailable. Check tools, flow and constraints before continuing.',
           '无法读取运行条件，请先核对工具、流程与约束。',
         )
       }}
+      <button type="button" class="wb-button" @click="refresh++">
+        {{ label('Retry', '重试') }}
+      </button>
     </p>
     <template v-else>
       <div>

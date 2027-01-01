@@ -15,7 +15,12 @@ import {
   diagnosePpaSymptoms,
   selectParetoFrontier,
 } from '@ecos/ai-core/ppa'
-import { estimateScoutFrequency } from '@ecos/ai-core/autopilot'
+import {
+  activePlanStep,
+  estimateScoutFrequency,
+  isFillerStep,
+  isPhysicalImplementationStep,
+} from '@ecos/ai-core/autopilot'
 import { evaluateTuningGoal, mergeTuningTargets } from '@ecos/ai-core/tuning'
 import { structuralAdvice } from './pareto'
 import {
@@ -183,12 +188,12 @@ async function targetStep(
   workspaceId: string,
   preferred = 'emir',
 ) {
-  return (
+  return activePlanStep(
     (await ctx.ecc.resolveTargetStep?.(
       ctx.session.projectRoot,
       workspaceId,
       preferred,
-    )) ?? preferred
+    )) ?? preferred,
   )
 }
 
@@ -202,7 +207,7 @@ async function repair(ctx: ExecutionContext) {
       const result = await ctx.run({
         workspaceId: a.workspaceId,
         key: 'repair-' + round,
-        fromStep: previous.fromStep,
+        fromStep: activePlanStep(previous.fromStep),
         toStep: await targetStep(ctx, a.workspaceId),
         sets: previous.appliedSets,
       })
@@ -233,9 +238,7 @@ async function repair(ctx: ExecutionContext) {
       })
       ctx.checkpoint('repair ' + round)
     }
-    const r =
-      job.outcomes[previous ? 'repair-' + previous.round : 'first_pass'] ??
-      job.outcomes.scout
+    const r = job.outcomes[previous ? 'repair-' + previous.round : 'first_pass']
     const category = diagnose(ctx, r)
     if (category === 'flow_or_infra' || category === 'emir_configuration') {
       a.status = 'failed'
@@ -296,12 +299,11 @@ async function repair(ctx: ExecutionContext) {
     if (category === 'hold_timing' && !hold)
       sets = mergeSets(sets, [
         'cts.skew_bound=' + (a.repairRound % 2 === 1 ? '0.04' : '0.05'),
-        'timing_opt.hold_margin=' + (0.12 + a.repairRound * 0.02).toFixed(2),
       ])
     if (category === 'setup_timing' && a.repairRound >= 1)
       sets = mergeSets(sets, ['synthesis.strategy=DELAY 6'])
     if (category === 'drc_or_congestion' && primarySymptom === 'area_over_target') {
-      sets = ['synthesis.strategy=AREA 2', 'timing_opt.hold_margin=0.05']
+      sets = ['synthesis.strategy=AREA 2']
     } else if (
       category === 'drc_or_congestion' &&
       primarySymptom === 'power_over_target'
@@ -368,7 +370,7 @@ async function repair(ctx: ExecutionContext) {
       ctx.tuningScope = { source: a.workspaceId, parameters }
       sets = parameters.select(sets, fromStep, await targetStep(ctx, a.workspaceId))
       if (!sets.length) throw Error('no_supported_tuning_setting')
-      fromStep = parameters.restart(sets, fromStep)
+      fromStep = activePlanStep(parameters.restart(sets, fromStep))
     }
     delete job.decision
     const round = ++a.repairRound
@@ -536,6 +538,14 @@ function hydrateScoutFromOutcome(ctx: ExecutionContext, outcome: EccOutcome) {
   }
 }
 
+function canStartRepair(first?: EccOutcome) {
+  return (
+    first?.completed.some(isFillerStep) &&
+    !first.skippedSteps?.some(isFillerStep) &&
+    !isPhysicalImplementationStep(first.failedStep)
+  )
+}
+
 export async function autopilotExecutor(ctx: ExecutionContext) {
   const { job } = ctx
   const a = job.autopilot!
@@ -544,6 +554,9 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
     a.stopReason = 'rtl_policy_blocked'
     return
   }
+  // Recheck restored sessions too, before emitting a repair event or running a plan.
+  if (a.currentStage === 'repair' && !canStartRepair(job.outcomes.first_pass))
+    throw Error('flow_range_invalid')
   stage(ctx, a.currentStage)
   if (a.currentStage === 'preflight') {
     if (!(await preflight(ctx))) return
@@ -608,7 +621,18 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
         a.scout!.appliedFrequencyMhz = a.targetFrequencyMhz = safe
       delete job.decision
     }
-    stage(ctx, r.ok ? 'first_pass' : 'repair')
+    if (!r.ok) {
+      // A synthesis retry belongs to intake, before the first physical pass.
+      if (diagnose(ctx, r) !== 'rtl_syntax_or_port') {
+        a.status = 'failed'
+        a.stopReason = 'unrecoverable_failure'
+        a.errorMessage = 'ECC 摸底失败，请检查工作区和运行日志。'
+        return
+      }
+      if (!(await preflight(ctx, true, r.failedStep))) return
+      delete job.decision
+    }
+    stage(ctx, 'first_pass')
   }
   if (a.currentStage === 'first_pass') {
     const startMode = a.startMode ?? 'fresh'
@@ -623,11 +647,6 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       }[qorProfile]
       if (strategy)
         sets.push('qor.profile=' + qorProfile, 'synthesis.strategy=' + strategy)
-      if (
-        (qorProfile === 'timing_critical' || qorProfile === 'area_optimized') &&
-        (job.outcomes.scout?.metrics.holdWns ?? 0) >= 0
-      )
-        sets.push('timing_opt.hold_margin=0.05')
       if (qorProfile === 'timing_critical') sets.push('cts.skew_bound=0.06')
       if (powerBudgetW != null) sets.push('qor.power_budget_w=' + powerBudgetW)
       if (!a.config.noClock && a.scout?.appliedFrequencyMhz)
@@ -649,7 +668,6 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
         if (a.scout && estimates.estimatedFmaxMhz)
           Object.assign(a.scout, estimates, { mode: 'full_sta' })
       }
-      stage(ctx, 'repair')
     } else if (startMode === 'attach_active') {
       const toStep = await targetStep(ctx, a.workspaceId)
       let outcome: EccOutcome | undefined = job.outcomes.first_pass_resume
@@ -694,10 +712,8 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
       })
       job.outcomes.first_pass = outcome
       hydrateScoutFromOutcome(ctx, outcome)
-      stage(ctx, 'repair')
     } else if (job.outcomes.first_pass) {
       hydrateScoutFromOutcome(ctx, job.outcomes.first_pass)
-      stage(ctx, 'repair')
     } else {
       const existing = await ctx.ecc.workspaceOutcome?.(
         a.projectRoot,
@@ -722,7 +738,6 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
               : '将直接针对已记录的失败步骤进行诊断与修复。',
         })
         hydrateScoutFromOutcome(ctx, existing.outcome)
-        stage(ctx, 'repair')
       } else {
         const outcome = await ctx.run({
           key: 'first_pass',
@@ -731,9 +746,17 @@ export async function autopilotExecutor(ctx: ExecutionContext) {
           sets: [],
         })
         hydrateScoutFromOutcome(ctx, outcome)
-        stage(ctx, 'repair')
       }
     }
+    const first = job.outcomes.first_pass
+    if (!canStartRepair(first)) {
+      a.status = 'failed'
+      a.stopReason = 'unrecoverable_failure'
+      a.errorMessage = '未完成 filler，无法启动智能签核修复。请检查工作区流程与运行日志。'
+      a.delivery = delivery(a, { ...first, ok: false })
+      return
+    }
+    stage(ctx, 'repair')
   }
   if (a.currentStage === 'repair') {
     if (!(await repair(ctx)) || !(await pareto(ctx))) return

@@ -671,59 +671,66 @@ describe('workspace flow diagram', () => {
     wrapper.unmount()
   })
 
-  it('renders all 21 snake_case NPC steps when sta and power_analysis run in parallel', () => {
-    const npcSteps = [
-      'synthesis',
-      'pre_floorplan',
-      'macro_placement',
-      'post_floorplan',
-      'preplace',
-      'placement',
-      'diff_sizing',
-      'cts',
-      'legalization',
-      'timing_optimization',
-      'routing',
-      'filler',
-      'lvs',
-      'drc',
-      'antenna_check',
-      'post_route_lec',
-      'rcx',
-      'sta',
-      'power_analysis',
-      'emir',
-      'harden',
-    ]
-    state.steps.value = npcSteps.map((stepId, order) => ({
-      stepId,
-      name: stepId,
-      order,
-      state:
-        stepId === 'sta' || stepId === 'power_analysis'
-          ? 'running'
-          : stepId === 'emir' || stepId === 'harden'
-            ? 'not-started'
-            : 'succeeded',
-    }))
-    const wrapper = render()
-    try {
-      expect(wrapper.find('.flow-empty').exists()).toBe(false)
-      expect(wrapper.findAll('.flow-step-card')).toHaveLength(21)
-      expect(wrapper.find('.flow-signoff-card').exists()).toBe(true)
-      expect(
-        wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
-      ).toEqual(['floorplan', 'placement', 'routing', 'verification'])
-      expect(
-        wrapper.findAll('.is-active-lane').map((lane) => lane.attributes('data-lane')),
-      ).toEqual(['verification'])
-      expect(
-        wrapper.findAll('path.is-active.is-flowing').map((edge) => edge.text()),
-      ).toEqual(expect.arrayContaining(['rcx → sta', 'filler → power_analysis']))
-    } finally {
-      wrapper.unmount()
-    }
-  })
+  it.each([17, 21, 22])(
+    'renders %i steps with STA and power analysis running in parallel',
+    (count) => {
+      const npcSteps = [
+        'synthesis',
+        'pre_floorplan',
+        'macro_placement',
+        'post_floorplan',
+        ...(count > 17 ? ['preplace'] : []),
+        'placement',
+        ...(count === 22 ? ['diff_opt'] : []),
+        ...(count > 17 ? ['diff_sizing'] : []),
+        'cts',
+        ...(count > 17 ? ['legalization', 'timing_optimization'] : []),
+        'routing',
+        'filler',
+        'lvs',
+        'drc',
+        'antenna_check',
+        'post_route_lec',
+        'rcx',
+        'sta',
+        'power_analysis',
+        'emir',
+        'harden',
+      ]
+      state.steps.value = npcSteps.map((stepId, order) => ({
+        stepId,
+        name: stepId,
+        order,
+        state:
+          stepId === 'sta' || stepId === 'power_analysis'
+            ? 'running'
+            : stepId === 'emir' || stepId === 'harden'
+              ? 'not-started'
+              : 'succeeded',
+      }))
+      const wrapper = render()
+      try {
+        expect(wrapper.find('.flow-empty').exists()).toBe(false)
+        expect(wrapper.findAll('.flow-step-card')).toHaveLength(count)
+        expect(wrapper.find('.flow-signoff-card').exists()).toBe(true)
+        expect(
+          wrapper.findAll('.flow-lane').map((lane) => lane.attributes('data-lane')),
+        ).toEqual(
+          count > 17
+            ? ['floorplan', 'placement', 'routing', 'verification']
+            : ['floorplan', 'implementation', 'verification'],
+        )
+        expect(
+          wrapper.findAll('.is-active-lane').map((lane) => lane.attributes('data-lane')),
+        ).toEqual(['verification'])
+        expect(
+          wrapper.findAll('path.is-active.is-flowing').map((edge) => edge.text()),
+        ).toEqual(expect.arrayContaining(['rcx → sta', 'filler → power_analysis']))
+      } finally {
+        wrapper.unmount()
+      }
+    },
+  )
 
   it('keeps the Flow DAG visible alongside a non-blocking alert when a refresh error occurs', async () => {
     state.error.value = 'ENGINEERING_SNAPSHOT_SECTION_INVALID'

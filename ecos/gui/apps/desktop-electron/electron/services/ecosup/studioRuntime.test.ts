@@ -42,13 +42,7 @@ it('exposes the candidate ECC during first verification and rolls back either ac
   })
   onTestFinished(() => installer.dispose())
   const bind = vi.spyOn(installer, 'bindSharedRuntime').mockResolvedValue(undefined)
-  const runtime = createStudioRuntime(
-    options,
-    undefined,
-    resources,
-    installer,
-    () => false,
-  )
+  const runtime = createStudioRuntime(options, resources, installer, () => false)
   const { activate } = vi.mocked(PdkTierService).mock.lastCall![0]
   const first = { bin: '/first', env: { ECC_PDK_ROOT: pdk } }
   const next = { ...first, bin: '/next' }
@@ -118,17 +112,14 @@ it('falls back to a ready 9T PDK from inventory when the inherited root is inval
     env: options.env,
   })
   onTestFinished(() => installer.dispose())
-  const runtime = createStudioRuntime(
-    options,
-    undefined,
-    resources,
-    installer,
-    () => false,
-  )
+  const runtime = createStudioRuntime(options, resources, installer, () => false)
   const resolved = await runtime.agentEnvironment({
     PATH: '/usr/bin',
+    CHIPCOMPILER_ECC_PLACEOPT_ROOT: '/runtime',
+    ECC_PLACEOPT_BINARY: '/override/ecc-placeopt',
     CHIPCOMPILER_ICS55_PDK_ROOT: invalidRoot,
   })
+  expect(resolved.PATH).toBe('/override:/runtime/bin:/usr/bin')
   expect(resolved.ECC_PDK_ROOT).toBe(managedRoot)
   expect(resolved.CHIPCOMPILER_ICS55_PDK_ROOT).toBe(managedRoot)
 

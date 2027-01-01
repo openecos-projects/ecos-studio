@@ -43,6 +43,23 @@ describe('workspaceFlowHint', () => {
     })
   })
 
+  it('prioritizes an explicit failure over residual step cancellation', () => {
+    expect(
+      workspaceFlowHint({
+        running: false,
+        steps: { placement: 'cancelled', STA: 'failed' },
+      }),
+    ).toEqual({ state: 'failed', label: 'Failed' })
+  })
+
+  it('shows Cancelled for a cancelled run or an isolated cancelled step', () => {
+    for (const flow of [
+      { steps: { STA: 'failed' }, running: false, cancelled: true },
+      { steps: { STA: 'cancelled' }, running: false },
+    ] as const)
+      expect(workspaceFlowHint(flow)).toEqual({ state: 'cancelled', label: 'Cancelled' })
+  })
+
   it('shows the actual running step, including changes within the same phase', () => {
     const flow = {
       steps: {

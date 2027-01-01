@@ -24,7 +24,11 @@ import {
 import { verifyRtl } from '../ai/rtlChecks'
 import { EccCliProcess, EccCliCommandError, processNotFound } from '../eccCli/cliProcess'
 import { applyForkEmir, workspaceEmirSettings } from '../eccCli/workspaceEmir'
-import { readProjectManifest } from '../eccCli/persistedState'
+import {
+  assertActiveWorkspace,
+  assertActiveStep,
+  readProjectManifest,
+} from '../eccCli/persistedState'
 import {
   isObjectiveSetting,
   readTuningCatalog,
@@ -318,12 +322,15 @@ export class EccCliAdapter implements EccExecutionAdapter {
       throw Error('unsupported_tuning_setting')
   }
   async prepare(s: EccStep) {
+    if (s.fromStep) assertActiveStep(s.fromStep)
+    assertActiveStep(s.toStep)
     const { projectRoot: root, workspaceId: id, sourceWorkspaceId: source } = s
     let w = await workspace(root, id)
     const creatingFork = !w && !!source
     if (w && s.expectedSourceRevision != null) throw Error('Workspace target exists')
     if (w) {
       if (w.active) throw Error('Workspace busy')
+      await assertActiveWorkspace(w.dir)
       await this.checkSettings(s)
     } else {
       const path = join(root, id)
@@ -337,6 +344,7 @@ export class EccCliAdapter implements EccExecutionAdapter {
         const parent = await workspace(root, source)
         if (!parent) throw Error('Unknown source workspace')
         if (parent.active) throw Error('Workspace busy')
+        await assertActiveWorkspace(parent.dir)
         if (
           s.expectedSourceRevision != null &&
           String(s.expectedSourceRevision) !== (await revision(parent.dir, source))
@@ -408,6 +416,9 @@ export class EccCliAdapter implements EccExecutionAdapter {
     if (!w) throw Error('Workspace unavailable')
     if (w.active) throw Error('Workspace busy')
     identifier(s.runId)
+    if (s.fromStep) assertActiveStep(s.fromStep)
+    assertActiveStep(s.toStep)
+    await assertActiveWorkspace(w.dir)
     const id = s.workspaceId
     const current = await revision(w.dir, id)
     if (s.expectedRevision !== undefined && String(s.expectedRevision) !== current)

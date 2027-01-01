@@ -185,7 +185,9 @@ export interface VersionInfo {
   gui: string
   runtime: string
   ecc: string
-  dreamplace: string
+  placeopt?: string
+  /** Historical runtime reports. */
+  dreamplace?: string
   eccTools?: string
 }
 

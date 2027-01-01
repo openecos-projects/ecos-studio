@@ -39,7 +39,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
 
 - Treat `.github/workflows/ci.yml` as the source of truth for product CI jobs
   and `.github/workflows/pr-metadata.yml` for commit and PR-title checks.
-  Product E2E runs GCD against the pinned ECC runtime on relevant PRs and
+  Product E2E runs the 17-step PlaceOpt flow for GCD against the pinned ECC runtime on relevant PRs and
   `release/v*` pushes, nightly schedules, and manual runs. Pushes to `main`
   skip E2E and run fast checks and packaging for relevant paths.
   Subdomain path routing selects only the affected E2E jobs (`e2e-gui-p0`
@@ -47,7 +47,7 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   `cli-flow`, and `flow-concurrency`, and `e2e-native-editing` for `wire-pdn`
   and `macro-ipc`); PRs targeting `release/v*` or labeled `run-full-e2e` run
   the full E2E matrix and AppImage build. On PRs, `cli-flow` ends at
-  `diff_sizing`; `rtl2gds` runs the full flow and checks Signoff Review and
+  `cts`; `rtl2gds` runs the full flow and checks Signoff Review and
   Export. `Build Linux AppImage` runs on relevant `push` / `workflow_dispatch`
   events and on PRs touching packaging, native, build, version, or CI surfaces
   (or targeting `release/v*` or labeled `build-cross-platform` / `run-full-e2e`).
@@ -61,8 +61,9 @@ and [CONTRIBUTING.md](CONTRIBUTING.md) for setup and development workflows.
   PR title or description edits only run PR Metadata and do not replace or
   cancel product CI results. GUI integration tests exercise the pinned
   `ecos-agent/` submodule. Its Python test suite runs upstream.
-- Resolve third-party E2E inputs from a successful packaged-design job in the
-  pinned ECC CI run. Keep PDK and Sizer artifacts in that same run, and reuse
+- Prefer a successful packaged-design job in the pinned ECC CI run for E2E
+  provenance. When a completed push to `main` skips E2E, use the verified
+  runtime publishers. Keep PDK and `ecc-placeopt` artifacts in that same run, and reuse
   its OSS CAD Suite release and Kepler release archive. The original ECC
   design-suite commit remains recorded as provenance.
   Preserve the uploaded `ecc-toolchain-provenance` manifest when diagnosing

@@ -1,4 +1,9 @@
-import { catalogAppliesToFlowStep, sameFlowStepName, type StepEnum } from '@/api/type'
+import {
+  catalogAppliesToFlowStep,
+  isHistoricalStep,
+  sameFlowStepName,
+  type StepEnum,
+} from '@/api/type'
 import { eccFlowStepKey, type FlowStepState } from '@ecos-studio/shared'
 import {
   isStepScopedParameter,
@@ -69,6 +74,11 @@ const readsByTool: Record<string, Record<string, ConfigTarget[]>> = {
     sta: [['db'], ['rcx'], ['sta']],
     emir: [['db'], ['emir']],
   },
+  placeopt: {
+    placement: [['db'], ['placeopt'], ['sta']],
+    cts: [['db'], ['cts'], ['sta', 'liberty']],
+    routing: [['db'], ['routing'], ['sta', 'liberty']],
+  },
   dreamplace: {
     macro_placement: [['dreamplace'], ['macro_location']],
     placement: [['dreamplace'], ['sta']],
@@ -88,24 +98,6 @@ for (const [tool, steps] of Object.entries(readsByTool)) {
       reads.map(([key, ...path]) => new ConfigRead(key, path)),
     )
   }
-}
-
-const sizerPaths: Readonly<Record<string, string[]>> = {
-  'timing_opt.vt_suffixes': ['vt_suffixes'],
-  'timing_opt.hold_margin': ['hold_stage', 'hold_margin'],
-  'timing_opt.hold_rc_mode': ['hold_stage', 'rc_mode'],
-  'timing_opt.global_routing_rc': ['hold_stage', 'global_routing_rc'],
-  'timing_opt.placement_wire_rc_corner': ['hold_stage', 'placement_wire_rc', 'corner'],
-  'timing_opt.placement_wire_resistance_ohm_per_um': [
-    'hold_stage',
-    'placement_wire_rc',
-    'resistance_ohm_per_um',
-  ],
-  'timing_opt.placement_wire_capacitance_pf_per_um': [
-    'hold_stage',
-    'placement_wire_rc',
-    'capacitance_pf_per_um',
-  ],
 }
 
 function configTargets(param: string): ConfigTarget[] {
@@ -133,10 +125,6 @@ function configTargets(param: string): ConfigTarget[] {
         (field) => ['floorplan', 'die_builder', 'margin', field],
       )
     default:
-      if (group === 'timing_opt') {
-        const target = sizerPaths[param]
-        return target ? [['sizer', ...target]] : []
-      }
       if (group && ['sta', 'rcx', 'floorplan'].includes(group)) return [[group, ...path]]
       return []
   }
@@ -169,10 +157,35 @@ export function computeDownstreamInvalidation(
   flowStages: readonly FlowStage[],
   options?: { flowProjectionAvailable?: boolean },
 ): DownstreamInvalidation {
+  const hasStep = (name: string) =>
+    flowStages.some((stage) => sameFlowStepName(stage.stepId ?? stage.path, name))
+  function firstReader(change: StagedParameterChange) {
+    const { param, firstAffected, persistedStepId } = change
+    // Respect explicit catalog readers, including an unknown boundary (null).
+    // Retired readers from a stale catalog only apply to a matching legacy flow.
+    if (
+      firstAffected !== undefined &&
+      (!firstAffected || hasStep(firstAffected) || !isHistoricalStep(firstAffected))
+    ) {
+      return firstAffected
+    }
+    if (param.startsWith('timing_opt.')) {
+      if (hasStep('timing_optimization')) return 'timing_optimization'
+      return hasStep('routing') ? 'routing' : 'cts'
+    }
+    if (param.startsWith('cts.')) return 'cts'
+    if (isStepScopedParameter(param)) {
+      return isHistoricalStep(persistedStepId) && hasStep(persistedStepId)
+        ? persistedStepId
+        : 'placement'
+    }
+    return firstAffected
+  }
   const edits = changes
     .filter(({ param }) => !outputOnly.has(param))
     .map((change) => ({
       ...change,
+      firstAffected: firstReader(change),
       targets: change.firstAffected === undefined ? configTargets(change.param) : [],
     }))
   const unknownReader = edits.some(
@@ -199,8 +212,6 @@ export function computeDownstreamInvalidation(
     const reads = stepConfigReads.get(`${tool}:${eccFlowStepKey(id)}`)
     return edits.some((change) => {
       if (change.firstAffected) return sameFlowStepName(id, change.firstAffected)
-      if (isStepScopedParameter(change.param))
-        return eccFlowStepKey(id) === eccFlowStepKey(change.persistedStepId)
       return (
         change.applies === 'all' ||
         (change.applies
@@ -222,7 +233,7 @@ export function computeDownstreamInvalidation(
             executed.has((stage.runtimeState ?? stage.state).toLowerCase()),
           )
       : [],
-    earliestStepId: earliest?.stepId,
+    earliestStepId: earliest?.stepId ?? earliest?.path,
     earliestStepLabel: earliest?.label,
     startsWithFirstStep: first === 0,
     impactUnknown: false,

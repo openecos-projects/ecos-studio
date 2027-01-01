@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { validateConcurrencySteps, validateThroughStep } from './concurrencySteps'
 
-const steps = ['preplace', 'placement', 'diff_sizing', 'routing', 'filler', 'harden']
+const steps = ['post_floorplan', 'placement', 'cts', 'routing', 'filler', 'harden']
 
 describe('validateThroughStep', () => {
   it('accepts a bounded flow ending at the requested step', () => {
-    const bounded = ['synthesis', 'preplace', 'placement', 'diff_sizing']
-    expect(() => validateThroughStep(bounded, 'diff_sizing')).not.toThrow()
+    const bounded = ['synthesis', 'post_floorplan', 'placement', 'cts']
+    expect(() => validateThroughStep(bounded, 'cts')).not.toThrow()
   })
 
   it('accepts a full flow without a requested endpoint', () => {
@@ -24,15 +24,15 @@ describe('validateThroughStep', () => {
   })
 
   it('rejects a flow that continues past the requested endpoint', () => {
-    expect(() => validateThroughStep(steps, 'diff_sizing')).toThrow(
-      'Expected persisted flow to end at diff_sizing, got harden',
+    expect(() => validateThroughStep(steps, 'cts')).toThrow(
+      'Expected persisted flow to end at cts, got harden',
     )
   })
 })
 
 describe('validateConcurrencySteps', () => {
   it('allows overlap before the PR endpoint', () => {
-    expect(() => validateConcurrencySteps(steps, 'preplace', 'diff_sizing')).not.toThrow()
+    expect(() => validateConcurrencySteps(steps, 'post_floorplan', 'cts')).not.toThrow()
   })
 
   it('defaults to the final step for a full flow', () => {
@@ -46,7 +46,7 @@ describe('validateConcurrencySteps', () => {
 
   it.each([
     ['placement', 'placement'],
-    ['routing', 'diff_sizing'],
+    ['routing', 'cts'],
     ['harden', undefined],
   ])('rejects a start after %s with endpoint %s', (start, end) => {
     expect(() => validateConcurrencySteps(steps, start, end)).toThrow(/must precede/)

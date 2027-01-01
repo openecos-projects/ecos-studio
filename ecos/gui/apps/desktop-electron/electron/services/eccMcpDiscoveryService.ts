@@ -69,7 +69,8 @@ export class EcosAgentDiscoveryService {
       env.ECOS_VERILATOR,
       env.CHIPCOMPILER_OSS_CAD_DIR,
       env.CHIPCOMPILER_KEPLER_FORMAL_ROOT,
-      env.CHIPCOMPILER_ECC_SIZER_ROOT,
+      env.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
+      env.ECC_PLACEOPT_BINARY,
       env.ECOS_SNAPSHOT_DIGEST,
     ])
     const pending = this.pending.get(key)

@@ -97,9 +97,9 @@ describe('readWorkspaceFlow', () => {
       steps: [
         {
           name: 'placement',
-          tool: 'dreamplace',
+          tool: 'placeopt',
           category: 'PNR',
-          directory: '06_placement_dreamplace',
+          directory: '05_placement_placeopt',
           state: 'Ongoing',
           runtime: '',
           'peak memory (mb)': 0,
@@ -113,11 +113,11 @@ describe('readWorkspaceFlow', () => {
       steps: [
         {
           name: 'placement',
-          directory: '06_placement_dreamplace',
+          directory: '05_placement_placeopt',
           peakMemory: 0,
           runtime: '',
           state: 'Ongoing',
-          tool: 'dreamplace',
+          tool: 'placeopt',
         },
       ],
     })

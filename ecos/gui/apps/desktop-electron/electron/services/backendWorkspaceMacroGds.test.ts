@@ -21,7 +21,7 @@ it('reports missing masters even after successful Filler, without guessing names
     issues: [],
     data: { findings: [] },
   }
-  const report = '12_filler_ecc/output/chip_filler.merge.json'
+  const report = '08_filler_ecc/output/chip_filler.merge.json'
   const params = { pdk_overrides: { lefs: ['/project/macros/sram/SRAM.lef'] } }
   await put(report, { status: 'complete', missing_count: 0 })
   await enrichMacroGds(workspacePath, flow, checklist, params)

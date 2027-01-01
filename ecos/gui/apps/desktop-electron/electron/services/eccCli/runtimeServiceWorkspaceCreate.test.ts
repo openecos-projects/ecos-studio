@@ -311,14 +311,14 @@ describe('ECC CLI Workspace creation validation', () => {
     delete input.workspaceSpec.inputs
     input.workspaceSpec.flow = {
       flowId: 'rtl2gds',
-      fromStepId: 'timing_optimization',
+      fromStepId: 'cts',
       throughStepId: 'harden',
     }
     input.workspaceSpec.parameters = { 'timing_opt.hold_margin': 0.07 }
     const commands = mockCli(() => '')
     await service().createWorkspace(input)
     expect(commands[0]?.slice(0, 4)).toEqual(['workspace', 'derive', 'ws_active', 'ws_1'])
-    expect(commands[0]).toContain('timing_optimization')
+    expect(commands[0]).toContain('cts')
     expect(commands[0]).not.toContain('--set')
     expect(commands[1]?.slice(0, 2)).toEqual(['param', 'apply'])
     expect(commands[1]).toEqual(

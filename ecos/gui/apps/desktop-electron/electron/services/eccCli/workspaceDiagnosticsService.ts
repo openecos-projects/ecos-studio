@@ -15,7 +15,7 @@ import {
 import { EccCliCommandError, type EccCliProcess } from './cliProcess'
 import { shellQuote } from '../cliInstallerArtifacts'
 import { plainRecords } from './plainRecords'
-import { readProjectManifest } from './persistedState'
+import { assertActiveWorkspace, readProjectManifest } from './persistedState'
 import { isPathWithinRoot } from '../pathScope'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +86,7 @@ export class WorkspaceDiagnosticsService implements WorkspaceDiagnosticsApi {
   ): Promise<WorkspaceRepairResult> {
     const input = repairInput(raw)
     const { project, path, entry, fixedFrame } = await this.workspace(input)
+    if (mode === 'apply') await assertActiveWorkspace(path)
     const changes = repairParameters(input)
     if (changes.some(([key]) => key.split(':').at(-1) === 'floorplan.core_util')) {
       if (fixedFrame) throw Error('Fixed MPC frame cannot expand for utilization rescue.')

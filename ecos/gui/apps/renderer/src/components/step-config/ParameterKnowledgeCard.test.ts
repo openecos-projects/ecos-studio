@@ -17,8 +17,8 @@ it('expands the audited domain and emits reference and interaction actions', asy
   expect(toggle.attributes('aria-expanded')).toBe('true')
   expect(wrapper.get('section').attributes('id')).toBe(toggle.attributes('aria-controls'))
   expect(wrapper.text()).toContain('Source-audited')
-  expect(wrapper.text()).toContain('DREAMPlace')
-  expect(wrapper.text()).toContain('[0.1, 0.95] ratio')
+  expect(wrapper.text()).toContain('PlaceOpt')
+  expect(wrapper.text()).toContain('[0.1, 1] ratio')
   expect(wrapper.text()).toContain(card.mechanism)
   expect(wrapper.text()).toContain(card.effectivenessConditions[0])
   await wrapper
@@ -46,6 +46,21 @@ it('shows localized knowledge and keeps reference values static while readonly',
   expect(wrapper.text()).toContain('iFP')
   expect(wrapper.text()).toContain('核心区尺寸')
   expect(wrapper.findAll('button[disabled]').length).toBeGreaterThan(0)
+})
+
+it('passes PlaceOpt site counts through unchanged and translates the mechanism', async () => {
+  const wrapper = mount(ParameterKnowledgeCard, {
+    props: { card: resolveParameterKnowledge('place.cell_padding_sites')! },
+  })
+  await wrapper.get('[aria-expanded]').trigger('click')
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === '4')!
+    .trigger('click')
+  expect(wrapper.emitted('applyValue')).toEqual([[4]])
+  useI18n().setLocale('zh-CN')
+  await nextTick()
+  expect(wrapper.text()).toContain('PlaceOpt 在布局')
 })
 
 it.each([190, null])(

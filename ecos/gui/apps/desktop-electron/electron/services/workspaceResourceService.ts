@@ -1,6 +1,6 @@
-import { open, readdir, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { readBoundedHandle } from './boundedFileRead'
+import { openRegularFile, readBoundedHandle } from './boundedFileRead'
 import { reviewHistory } from './frontendProjectRuns'
 import { isFixedReviewRun } from './frontendReviewSettings'
 import {
@@ -340,9 +340,10 @@ export class WorkspaceResourceService {
 
     if (toolKey === 'yosys') {
       addYosysResources(resources, directory, design, step.name)
-    } else if (eccFlowStepKey(step.name) === 'postroutelec' || toolKey === 'ecc') {
-      addEccLikeResources(resources, directory, design, topModule, step.name)
-    } else if (toolKey === 'dreamplace') {
+    } else if (
+      eccFlowStepKey(step.name) === 'postroutelec' ||
+      ['ecc', 'ifp', 'placeopt', 'dreamplace'].includes(toolKey)
+    ) {
       addEccLikeResources(resources, directory, design, topModule, step.name)
     } else if (toolKey === 'sizer') {
       addEccLikeResources(
@@ -607,7 +608,7 @@ export class WorkspaceResourceService {
   private async readTextOrNull(path: string): Promise<string | null> {
     try {
       const canonicalPath = await this.projectScopeProvider.requestProjectPathAccess(path)
-      const handle = await open(canonicalPath, 'r')
+      const handle = await openRegularFile(canonicalPath)
       try {
         const { bytes } = await readBoundedHandle(handle, WORKSPACE_INDEX_JSON_MAX_BYTES)
         if (!bytes) {
@@ -920,16 +921,14 @@ function uniqueStrings(values: string[]): string[] {
 }
 
 export function workspaceStepDirectoryName(stepName: string, tool: string): string {
-  // Workaround for Sizer step directory name
-  // Perhaps we should establish some conventions for naming folder paths
-  // during the creation of the ecc tool directory to better unify these paths.
+  // Historical Sizer ledgers used normalized directory and output stems.
   if (tool.toLowerCase() === 'sizer') {
-    return `${stepName.trim().split(/\s+/).join('_').toLowerCase()}_sizer`
+    return workspaceStepFileName(stepName, tool) + '_sizer'
   }
   return `${stepName}_${tool}`
 }
 
-function workspaceStepFileName(stepName: string, tool: string): string {
+export function workspaceStepFileName(stepName: string, tool: string): string {
   if (tool.toLowerCase() === 'sizer') {
     return stepName.trim().split(/\s+/).join('_').toLowerCase()
   }

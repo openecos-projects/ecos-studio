@@ -115,7 +115,7 @@ impl StepPlan {
             };
             // Older captures include RCX's helper events used to measure the
             // final clock tree. Apply their deltas, but give them no filler clip.
-            if recording.manifest.step.eq_ignore_ascii_case("filler")
+            if super::step_kind(&recording.manifest.step) == "filler"
                 && frame.subflow.eq_ignore_ascii_case("run rcx")
             {
                 continue;

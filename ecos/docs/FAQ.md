@@ -6,10 +6,10 @@
 
 ECOS Studio is a desktop environment for project and workspace management,
 RTL-to-GDS execution through ECC, native layout viewing, and Agent-assisted
-workflows. The Linux package includes the Agent, Chip Viewer, `ecosup` and
-an offline Sizer seed. Open [Resource Manager](user-guide.md#managing-resources)
-to reuse compatible ECC CLI assets, choose an ICS55 9T tier and install or
-import additional tools, PDKs and templates.
+workflows. The Linux packages include the Agent, Chip Viewer and `ecosup`.
+Open [Resource Manager](user-guide.md#managing-resources) to install PlaceOpt
+on demand, reuse compatible ECC CLI assets, choose an ICS55 9T tier and
+install or import additional tools, PDKs and templates.
 
 > [!NOTE]
 > IP integration and additional tool support are still in progress. Stay tuned for updates.
@@ -44,14 +44,14 @@ Yes, ECOS Studio is open-source software. See the [LICENSE](../../LICENSE) file 
 **Q: How do I install ECOS Studio?**
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 
 To download and install the Debian package, run:
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 For the portable option, download and run the AppImage.
@@ -59,12 +59,18 @@ For the portable option, download and run the AppImage.
 > [AppImage](https://en.wikipedia.org/wiki/AppImage) is a portable Linux application format — download a single file, make it executable, and run it without installation. ECOS Studio is a GUI application and requires a desktop environment (X11 or Wayland) to run — it cannot be launched from a headless environment.
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
 The AppImage uses the static FUSE 3 runtime and runs directly on modern distributions (including Ubuntu 24.04) without requiring FUSE 2 (`libfuse2`). In environments where FUSE is unavailable (such as unprivileged containers), see the Troubleshooting section below.
+
+**Q: Where does Resource Manager download components from?**
+
+Resource Manager uses `ecosup` to download components from CNB in China and
+GitHub Releases elsewhere. Both routes fall back to Cloudflare R2 at
+<https://release.openecos.com> using the existing mirror ID `cn-oss`.
 
 ## Usage
 
@@ -116,14 +122,21 @@ progress, include the log and **Help → About → Copy version info** in an iss
 [#48](https://github.com/openecos-projects/ecos-studio/issues/48) describes an
 older timeout issue.
 
-**Q: DreamPlace placement fails with "overflow is significant" or HPWL is infinity/nan**
+**Q: How do I troubleshoot a failed PlaceOpt step?**
 
-High core utilization or target density can prevent placement from converging.
-Open [Parameters & Recipes](user-guide.md#configuring-the-flow) in the backend
-workspace. Under **Floorplan**, try lowering Core Utilization. Under **Placement**,
-try lowering Target Density, increasing Cell Padding, or enabling routability
-optimization. Save the changes and rerun the affected steps. See
-[#50](https://github.com/openecos-projects/ecos-studio/issues/50) for details.
+Open **Log** on the failed placement, CTS or routing card. If the executable
+cannot start, check the installed tools in **Resource Manager**. For a
+development installation, verify that `CHIPCOMPILER_ECC_PLACEOPT_ROOT`
+contains an executable `bin/ecc-placeopt` and `share/ecc-placeopt/build-manifest.json`.
+Check for a stale `ECC_PLACEOPT_BINARY` override. If placement reports
+density overflow, open [Parameters & Recipes](user-guide.md#configuring-the-flow)
+and review Core Utilization and Target Density before rerunning placement.
+
+**Q: Can I resume a historical 21- or 22-step workspace?**
+
+Studio opens historical 21- and 22-step workspaces read-only so you can review
+saved reports and layouts. Create a new workspace under the same project
+to run the 17-step PlaceOpt flow.
 
 **Q: How do I enable Electron host diagnostic logs?**
 

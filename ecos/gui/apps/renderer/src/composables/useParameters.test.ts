@@ -23,7 +23,7 @@ describe('useParameters helpers', () => {
         },
         max_fanout: 32,
         global_right_padding: 0,
-        dreamplace: {
+        placeopt: {
           target_density: 0.2,
           stop_overflow: 0.07,
           cell_padding_x: 300,
@@ -53,6 +53,20 @@ describe('useParameters helpers', () => {
       frequencyMax: 50,
     })
   })
+
+  it.each([
+    [{ placeopt: { target_density: 0.5 }, place: { target_density: 0.6 } }, 0.5],
+    [{ place: { target_density: 0.6 } }, 0.6],
+    [{}, 0.7],
+  ] as const)(
+    'prefers the active placement block over historical values (%j)',
+    (blocks, expected) => {
+      const parsed = parseParametersData(
+        JSON.stringify({ ...blocks, dreamplace: { target_density: 0.7 } }),
+      )
+      expect(parsed['Target density']).toBe(expected)
+    },
+  )
 
   it('parses the current parameters schema into normalized data', () => {
     const parsed = parseParametersData(

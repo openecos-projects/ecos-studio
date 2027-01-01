@@ -60,7 +60,7 @@ describe('ecos-agent discovery', () => {
       missingPrerequisites: [
         'ecc',
         'yosys',
-        'ecc-sizer',
+        'ecc-placeopt',
         'kepler-formal',
         'pdk:ics55',
         'slang',
@@ -87,7 +87,7 @@ describe('ecos-agent discovery', () => {
       'ecc',
       'ecc-fe',
       'yosys',
-      'Sizer',
+      'ecc-placeopt',
       'kepler-formal',
       'slang',
       'verilator',
@@ -131,6 +131,24 @@ describe('ecos-agent discovery', () => {
       localAvailable: false,
     })
   })
+
+  it.each([true, false])(
+    'uses PlaceOpt availability from a current Agent probe (%s)',
+    async (available) => {
+      await fixture(
+        'ecos-agent',
+        JSON.stringify({
+          ...probe,
+          placeoptAvailable: available,
+          placeoptVersion: available ? 'PlaceOpt 2.0' : null,
+        }),
+      )
+      const status = await new EcosAgentDiscoveryService({
+        env: { PATH: root },
+      }).getStatus()
+      expect(status.missingPrerequisites.includes('ecc-placeopt')).toBe(!available)
+    },
+  )
 
   it.each(['', 'relative', '/missing/ecos-agent'])(
     'rejects invalid override %s even with PATH available',
@@ -220,7 +238,7 @@ describe('ecos-agent discovery', () => {
       env: { PATH: root },
     }).getStatus()
     expect(status.launch?.source).toBe('path')
-    expect(status.detail).toContain('Python 3.11')
+    expect(status.detail).toContain('Python 3.10')
   })
 })
 
@@ -256,7 +274,7 @@ async function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line).result)
-  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.2.0-alpha.1' })
+  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.2.0-alpha.2' })
   expect(list.tools).toContainEqual(
     expect.objectContaining({ name: 'ecc_waveform_inspect' }),
   )
@@ -276,7 +294,7 @@ it('discovers the pinned submodule and completes a real MCP handshake without EC
     env: noBackend,
   }).getStatus()
   expect(status).toMatchObject({
-    agentVersion: '0.2.0-alpha.1',
+    agentVersion: '0.2.0-alpha.2',
     contractMajor: 1,
     backendAvailable: false,
     cloudProxyAvailable: false,

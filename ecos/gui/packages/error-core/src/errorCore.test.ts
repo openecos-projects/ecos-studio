@@ -6,6 +6,7 @@ import {
   buildRepairCards,
   computeDiagnosticFingerprint,
   computeSecurityDigestJcs,
+  containsSecretPattern,
   createErrorCore,
   decodeDiagnosticInput,
   jcsCanonicalize,
@@ -13,6 +14,7 @@ import {
   projectEcosErrorForAudience,
   rankDiagnostics,
   resolveAttemptOutcome,
+  safeRedactText,
   sha256Hex,
   validateDiagnosticRecord,
   validateEcosError,
@@ -157,8 +159,8 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
     const fp1 = computeDiagnosticFingerprint({
       code: 'placement.area_or_density_infeasible',
       scope: 'step',
-      canonicalStepToken: 'timing_optimization',
-      toolName: 'sizer',
+      canonicalStepToken: 'placement',
+      toolName: 'placeopt',
       substage: 'legalization',
       terminationSignalOrType: null,
       normalizedPublicFactSignature: { limit_bp: 9900, observed_util_bp: 10344 },
@@ -166,8 +168,8 @@ describe('@ecos/error-core SHA-256 & JCS fingerprint', () => {
     const fp2 = computeDiagnosticFingerprint({
       code: 'placement.area_or_density_infeasible',
       scope: 'step',
-      canonicalStepToken: 'timing_optimization',
-      toolName: 'sizer',
+      canonicalStepToken: 'placement',
+      toolName: 'placeopt',
       substage: 'legalization',
       terminationSignalOrType: null,
       normalizedPublicFactSignature: { observed_util_bp: 10344, limit_bp: 9900 },
@@ -209,21 +211,27 @@ describe('@ecos/error-core ADR-D5 arbitration golden differential suite (SPI-18)
     ),
   ]
   const goldenPath = candidateGoldenPaths.find((p) => existsSync(p))
-  if (!goldenPath) {
-    throw new Error(
+  // A missing external fixture must fail verification without preventing the
+  // independent diagnostic and fingerprint tests from running.
+  it('requires the authoritative D5 arbitration fixture', () => {
+    expect(
+      goldenPath,
       `Could not locate d5-arbitration-golden.json in ${candidateGoldenPaths.join(', ')}`,
-    )
-  }
-  const golden = JSON.parse(readFileSync(goldenPath, 'utf8')) as {
-    cases: Array<
-      ArbitrationInput & {
-        id: string
-        expected: Record<string, unknown>
-      }
-    >
-  }
+    ).toBeDefined()
+  })
+  const golden =
+    goldenPath !== undefined
+      ? (JSON.parse(readFileSync(goldenPath, 'utf8')) as {
+          cases: Array<
+            ArbitrationInput & {
+              id: string
+              expected: Record<string, unknown>
+            }
+          >
+        })
+      : undefined
 
-  for (const testCase of golden.cases) {
+  for (const testCase of golden?.cases ?? []) {
     it(`passes golden case '${testCase.id}' across all stop_decisions permutations`, () => {
       const permutations = permute<StopDecision>(testCase.stop_decisions)
       const baseline = resolveAttemptOutcome(testCase)
@@ -504,6 +512,53 @@ describe('EcosError v1 envelope boundaries', () => {
 })
 
 describe('@ecos/error-core Privacy projection, Open-Core guard, SPI-06 & SPI-08', () => {
+  it.each([
+    ['/tmp/ecos_qa_studio_gui/projects/gcd_qa/ws_signoff', '<redacted_path>'],
+    ['/opt/ecos_repos/ecc_placeopt_run/ws_01', '<redacted_path>'],
+    ['ecos_qa_studio_gui', 'ecos_qa_studio_gui'],
+    ['ecc_placeopt_run', 'ecc_placeopt_run'],
+  ])('preserves %s in Studio and strips only paths on export', (text, exported) => {
+    const error: EcosError = {
+      schema_version: 1,
+      occurrence_id: 'err_1234567890',
+      code: 'platform.internal_error',
+      category: 'engine_internal',
+      retryable: false,
+      retry_mode: 'never',
+      message: text,
+    }
+    const record = makeValidDiagnostic({
+      summary: text,
+      privacy_tags: {
+        sensitivity: 'public',
+        data_types: ['runtime'],
+        allowed_purposes: ['local_diagnostics', 'support_export'],
+        handling: ['display'],
+      },
+    })
+
+    expect(containsSecretPattern(text)).toBe(false)
+    expect(safeRedactText(text)).toBe(text)
+    expect(projectEcosErrorForAudience(error, 'studio_user').message).toBe(text)
+    expect(projectDiagnosticForAudience(record, 'studio_user').summary).toBe(text)
+    expect(projectEcosErrorForAudience(error, 'support_export').message).toBe(exported)
+    expect(projectDiagnosticForAudience(record, 'support_export').summary).toBe(exported)
+  })
+
+  it.each([
+    ['ecos_pat_1234567890abcdef', '[REDACTED_SECRET]'],
+    ['ecc_sk_1234567890abcdef', '[REDACTED_SECRET]'],
+    ['ecc_pat_deadbeef12345678', '[REDACTED_SECRET]'],
+    ['v1ecc_pat_deadbeef12345678', 'v1[REDACTED_SECRET]'],
+    ['sk_live_secret_1234567890', '[REDACTED_SECRET]'],
+    ['pk_test_1234567890', '[REDACTED_SECRET]'],
+    ['tok_1234567890', '[REDACTED_SECRET]'],
+    ['pat_1234567890', '[REDACTED_SECRET]'],
+  ])('detects and redacts the credential in %s', (text, redacted) => {
+    expect(containsSecretPattern(text)).toBe(true)
+    expect(safeRedactText(text)).toBe(redacted)
+  })
+
   it('enforces ExportSafe whitelist, redacts ecc_pat_, strips unknown fields, enforces sensitivity, and fails closed', () => {
     const publicRecord = makeValidDiagnostic({
       privacy_tags: {

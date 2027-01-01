@@ -8,6 +8,57 @@ import {
   sortEditedSteps,
 } from './stepInvalidationPreview'
 
+const active = [
+  'synthesis',
+  'pre_floorplan',
+  'macro_placement',
+  'post_floorplan',
+  'placement',
+  'cts',
+  'routing',
+  'filler',
+  'lvs',
+  'drc',
+  'antenna_check',
+  'post_route_lec',
+  'rcx',
+  'sta',
+  'power_analysis',
+  'emir',
+  'harden',
+].map((stepId) => ({
+  stepId,
+  path: getStepMetadata(stepId)!.path,
+  label: stepId,
+  state: 'succeeded',
+  tool: ['placement', 'cts', 'routing'].includes(stepId) ? 'placeopt' : 'ecc',
+}))
+
+it.each([
+  ['place.target_density', 'placement', 'placement'],
+  ['cts.max_fanout', 'cts', 'cts'],
+  ['place.target_density', 'routing', 'placement'],
+  ['place.target_density', 'diff_opt', 'placement'],
+  ['timing_opt.hold_margin', 'timing_optimization', 'routing'],
+])('invalidates the active suffix for %s', (key, owner, expected) => {
+  const change = edit(key, owner, owner)
+  const preview = computeDownstreamInvalidation([change], active)
+  expect(preview.earliestStepId).toBe(expected)
+  expect(preview.affectedSteps).toEqual(
+    active.slice(active.findIndex((s) => s.stepId === expected)),
+  )
+})
+it('routes a stale timing reader to the last available PlaceOpt phase', () => {
+  const change = {
+    ...edit('timing_opt.hold_margin', 'timing_optimization'),
+    firstAffected: 'timing_optimization',
+  }
+  expect(computeDownstreamInvalidation([change], active).earliestStepId).toBe('routing')
+  expect(computeDownstreamInvalidation([change], active.slice(0, 6)).earliestStepId).toBe(
+    'cts',
+  )
+})
+
 const stages = [
   'synthesis',
   'pre_floorplan',
@@ -120,7 +171,12 @@ it.each([
   ['sta.max_paths', 'sta', 'sta', 'sta'],
   ['sta.liberty', 'sta', 'sta', 'preplace'],
   ['sta.max_parallel_corners', 'sta', 'sta', 'placement'],
-  ['timing_opt.hold_margin', 'timing_optimization', 'timing_optimization', 'preplace'],
+  [
+    'timing_opt.hold_margin',
+    'timing_optimization',
+    'timing_optimization',
+    'timing_optimization',
+  ],
   ['rcx.thread_num', 'rcx', 'sta', 'rcx'],
   ['place.target_density', 'placement,diff_opt', 'placement', 'placement'],
   ['place.target_density', 'placement,diff_opt', 'diff_opt', 'diff_opt'],

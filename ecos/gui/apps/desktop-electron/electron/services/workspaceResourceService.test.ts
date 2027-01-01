@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkspaceResourceFile } from '@ecos-studio/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { writeClockTree } from '../../e2e/support/clockTreeFixture'
 import { WorkspaceResourceService } from './workspaceResourceService'
 
 const tempDirectories: string[] = []
@@ -79,6 +80,43 @@ describe('WorkspaceResourceService', () => {
       join(root, 'home', 'flow.json'),
     )
   })
+
+  it.each([
+    ['post_floorplan', 'ecc', '04_post_floorplan_ecc'],
+    ['placement', 'placeopt', '05_placement_placeopt'],
+    ['cts', 'placeopt', '06_cts_placeopt'],
+    ['routing', 'placeopt', '07_routing_placeopt'],
+    ['filler', 'ecc', '08_filler_ecc'],
+  ])(
+    'discovers indexed %s geometry and its native snapshot manifest',
+    async (name, tool, directory) => {
+      const root = await tempWorkspace()
+      await writeWorkspace(root, [])
+      await writeJson(join(root, 'home/flow.json'), {
+        schema_version: 3,
+        steps: [{ name, tool, directory, state: 'Success' }],
+      })
+      const geometry = join(root, directory, 'output/geometry')
+      await mkdir(geometry, { recursive: true })
+      const manifest = join(geometry, 'geometry.manifest')
+      await writeFile(manifest, 'schema_version=2\n')
+      if (['post_floorplan', 'cts', 'filler'].includes(name))
+        await writeClockTree(geometry)
+      const service = new WorkspaceResourceService({
+        projectScopeProvider: provider(root),
+      })
+      await expect(
+        service.resolveStepInfo({ step: name, id: 'layout' }),
+      ).resolves.toMatchObject({
+        response: 'available',
+        info: {
+          geometryManifest: manifest,
+          def: join(root, directory, 'output', 'gcd_' + name + '.def.gz'),
+        },
+      })
+      expect(await service.latestLayoutStepForWorkspace(root)).toBe(name)
+    },
+  )
   it('uses the latest available candidate geometry without changing the active scope', async () => {
     const root = await tempWorkspace()
     const active = provider(await tempWorkspace())
@@ -360,6 +398,13 @@ describe('WorkspaceResourceService', () => {
 
     const parameters = await service.readParameters()
     expect(parameters).toMatchObject({ design: 'gcd', top_module: 'gcd', pdk: 'ics55' })
+  })
+
+  it('rejects a non-file parameter input during preflight', async () => {
+    const root = await tempWorkspace()
+    await mkdir(join(root, 'home', 'parameters.json'), { recursive: true })
+    const service = new WorkspaceResourceService({ projectScopeProvider: provider(root) })
+    await expect(service.readParameters()).rejects.toThrow('regular file')
   })
 
   it('marks the index error when home/params.toml is malformed', async () => {
@@ -692,6 +737,8 @@ describe('WorkspaceResourceService', () => {
 
   it.each([
     ['Floorplan', 'ecc'],
+    ['macro_placement', 'ifp'],
+    ['macro_placement', 'placeopt'],
     ['place', 'dreamplace'],
     ['CTS', 'ecc'],
     ['legalization', 'dreamplace'],

@@ -48,7 +48,7 @@ impl Preset {
                 "preplace" | "filler" => 76.0,
                 "prefloorplan" | "postfloorplan" => 72.0,
                 "legalization" => 82.0,
-                "diffsizing" | "timingoptimization" => 65.0,
+                "diffopt" | "diffsizing" | "timingoptimization" => 65.0,
                 "cts" => 52.0,
                 "drc" | "antennacheck" => 70.0,
                 "poweranalysis" => 72.0,

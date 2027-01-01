@@ -2,8 +2,6 @@ import * as transport from '../copilot/providerTransport'
 import { beforeEach, afterEach, it, vi, expect } from 'vitest'
 import { TestRunner, outcome } from './runnerTestKit'
 import { tuningParameters } from './tuningParameters'
-import { buildIcs55_9tClosureRecipes } from '@ecos/ai-core'
-import { HOLD_RECIPE_ID } from './floorplanSettings'
 import {
   estimateBackendInflationSafetyWindow,
   selectParetoFrontier,
@@ -99,7 +97,7 @@ it.each([
   },
 )
 
-it('prefers a dedicated Hold trial if available without blocking an explicitly approved experiment', async () => {
+it('prefers a dedicated Hold trial without blocking an explicitly approved experiment', async () => {
   h.ecc.baseline.mockResolvedValue({ ...outcome.metrics, holdWns: -0.04 })
   await h.start({
     ecc: {
@@ -120,13 +118,8 @@ it('prefers a dedicated Hold trial if available without blocking an explicitly a
   )
   const [proposal] = (await h.wait('awaiting_approval', 'tune')).tuning!.rounds[0]
     .pendingProposals!
-  if (buildIcs55_9tClosureRecipes().some((r) => r.id === HOLD_RECIPE_ID)) {
-    expect(proposal.sets).toEqual(['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'])
-  } else {
-    expect(proposal.sets).toContain('placement:place.stop_overflow=0.08')
-    expect(proposal.sets.join(' ')).not.toMatch(/hold_margin|floorplan\./)
-  }
-  const sets = ['timing_opt.hold_margin=0.05']
+  expect(proposal.sets).toEqual(['timing_opt.hold_margin=0.28', 'cts.skew_bound=0.05'])
+  const sets = ['cts.skew_bound=0.05']
   await h.client.approveTuningRound('tune', [
     { label: 'control', rationale: 'explicit trial', sets },
   ])
@@ -137,8 +130,12 @@ it('prefers a dedicated Hold trial if available without blocking an explicitly a
 it('screens synthesis, records congestion without pruning, stops on stagnation and hardens a retained candidate', async () => {
   await h.start()
   h.respond = (s) =>
-    s.workspaceId.endsWith('_2') && s.toStep === 'timing_optimization'
-      ? { ...outcome, metrics: { ...outcome.metrics, congestionSeverity: 0.95 } }
+    s.workspaceId.endsWith('_2') && s.toStep === 'cts'
+      ? {
+          ...outcome,
+          completed: ['placement', 'cts'],
+          metrics: { ...outcome.metrics, congestionSeverity: 0.95 },
+        }
       : outcome
   const input = h.tune({
     budget: {
@@ -159,6 +156,7 @@ it('screens synthesis, records congestion without pruning, stops on stagnation a
   expect(t.rounds[0].proposedCandidates[1]).toMatchObject({
     status: 'succeeded',
     preRouteWarning: {
+      stage: 'cts',
       reason: 'pre_route_risk',
       autoStop: false,
       congestionSeverity: 0.95,
@@ -225,17 +223,17 @@ it('rechecks the entire approved round against the current catalog before creati
     recommendable: true,
   }
   const parameters = tuningParameters([
-    { param: 'timing_opt.hold_margin', support, firstAffected: 'timing_optimization' },
+    { param: 'cts.skew_bound', support, firstAffected: 'cts' },
     {
-      param: 'timing_opt.vt_suffixes',
+      param: 'place.openroad_vt_suffixes',
       support: { ...support, recommendable: false },
-      firstAffected: 'preplace',
+      firstAffected: 'placement',
     },
   ])
   await h.start({ ecc: { ...h.ecc, tuningParameters: async () => parameters } })
   await h.client.startSession(
     h.tune({
-      targets: { objective: 'timing', fromStep: 'preplace', toStep: 'sta' },
+      targets: { objective: 'timing', fromStep: 'placement', toStep: 'sta' },
       plannerMode: 'step_approval',
       budget: { maxRounds: 1, candidatesPerRound: 2 },
     }),
@@ -244,7 +242,7 @@ it('rechecks the entire approved round against the current catalog before creati
   const allowed = {
     label: 'hold',
     rationale: 'check hold margin',
-    sets: ['timing_opt.hold_margin=0.05'],
+    sets: ['cts.skew_bound=0.05'],
   }
   await expect(
     h.client.approveTuningRound('tune', [{ ...allowed, fromStep: 'synthesis' }]),
@@ -254,7 +252,7 @@ it('rechecks the entire approved round against the current catalog before creati
     {
       label: 'calibration',
       rationale: 'old draft',
-      sets: ['timing_opt.vt_suffixes=["_9TSVT"]'],
+      sets: ['place.openroad_vt_suffixes=["_9TSVT"]'],
     },
   ])
   expect((await h.wait('failed', 'tune')).tuning?.errorMessage).toContain('最早生效步骤')
@@ -377,11 +375,7 @@ it('adopts a completed synthesis screen after restart without forking again', as
   await h.client.reconcileSessions(h.root)
   const t = (await h.wait('completed', 'tune')).tuning!
   expect(t.bestCandidateWorkspaceId).toBe(first.workspaceId)
-  expect(h.launched.map((s) => s.toStep)).toEqual([
-    'synthesis',
-    'timing_optimization',
-    'sta',
-  ])
+  expect(h.launched.map((s) => s.toStep)).toEqual(['synthesis', 'cts', 'sta'])
   expect(h.ecc.prepare.mock.calls.filter(([s]) => s.fromStep)).toHaveLength(1)
 })
 it('accepts an unedited deterministic proposal after approval', async () => {
@@ -408,7 +402,7 @@ it.each([
   'floorplan.aspect_ratio=2',
   'route.RT.-enable_timing=1',
   'route.enable_timing=true',
-  'timing_opt.vt_suffixes=["_9THVT","_9TSVT"]',
+  'place.openroad_vt_suffixes=["_9THVT","_9TSVT"]',
   'timing_opt.placement_wire_capacitance_pf_per_um=0.1',
   'qor.profile=timing_critical',
 ])(
@@ -420,7 +414,7 @@ it.each([
       'placement:place.routability_opt_flag=1',
       'placement:place.timing_objective_lane=timing_slew_cap',
       'synthesis.strategy=DELAY 6',
-      'timing_opt.hold_margin=0.05',
+      'cts.skew_bound=0.05',
     ]
     if (forbidden) sets.unshift(forbidden)
     const content = JSON.stringify([{ label: 'test', rationale: 'spacing', sets }])
@@ -526,7 +520,7 @@ it.each(['fixed', 'other_pdk'] as const)(
   },
 )
 
-it.each(['routing', 'timing_optimization'] as const)(
+it.each(['routing', 'cts'] as const)(
   'protects the committed prefix at %s and skips output-only trials',
   async (fromStep) => {
     const support = {
@@ -539,8 +533,12 @@ it.each(['routing', 'timing_optimization'] as const)(
     const select = tuningParameters([
       { param: 'placement:place.target_density', firstAffected: 'placement', support },
       { param: 'floorplan.core_util', firstAffected: 'pre_floorplan', support },
-      { param: 'cts.max_fanout', firstAffected: 'cts', support },
-      { param: 'timing_opt.hold_margin', firstAffected: 'timing_optimization', support },
+      {
+        param: 'cts.max_fanout',
+        firstAffected: 'cts',
+        support: { ...support, recommendable: false },
+      },
+      { param: 'cts.skew_bound', firstAffected: 'cts', support },
       {
         param: 'qor.profile',
         firstAffected: null,
@@ -569,9 +567,7 @@ it.each(['routing', 'timing_optimization'] as const)(
       return
     }
     await h.wait('completed', 'tune')
-    expect(h.launched.flatMap((step) => step.sets)).toEqual([
-      'timing_opt.hold_margin=0.05',
-    ])
+    expect(h.launched.flatMap((step) => step.sets)).toEqual(['cts.skew_bound=0.06'])
     expect(h.launched[0]).toMatchObject({ fromStep, sourceWorkspaceId: 'main' })
   },
 )
@@ -586,15 +582,15 @@ it('replays pre-route risk with the measured checkpoint and retains the later si
   }
   h.ecc.baseline.mockResolvedValue(baseline)
   h.respond = (s) =>
-    s.toStep === 'timing_optimization'
+    s.toStep === 'cts'
       ? {
           ...outcome,
           cellCount: 20792,
-          completed: ['synthesis', 'placement', 'timing_optimization'],
+          completed: ['synthesis', 'placement', 'cts'],
           metrics: {
             ...baseline,
             stdCellUtilization: measured,
-            stdCellUtilizationStage: 'timing_optimization',
+            stdCellUtilizationStage: 'cts',
             congestionSeverity: 1,
             drcCount: null,
             lvsCount: null,
@@ -617,6 +613,7 @@ it('replays pre-route risk with the measured checkpoint and retains the later si
   expect(c.status).toBe('succeeded')
   expect(c.pruneDetails).toBeFalsy()
   expect(c.preRouteWarning).toMatchObject({
+    stage: 'cts',
     reason: 'pre_route_risk',
     autoStop: false,
     stdCellUtilization: measured,
@@ -627,11 +624,7 @@ it('replays pre-route risk with the measured checkpoint and retains the later si
     drcCount: 0,
     lvsCount: 0,
   })
-  expect(h.launched.map((s) => s.toStep)).toEqual([
-    'synthesis',
-    'timing_optimization',
-    'sta',
-  ])
+  expect(h.launched.map((s) => s.toStep)).toEqual(['synthesis', 'cts', 'sta'])
   expect(h.launched.flatMap((s) => s.sets).join(' ')).not.toContain('floorplan.')
 })
 
@@ -641,14 +634,9 @@ it('resolves skipped emir target step cleanly so candidates succeed and harden u
     async (_root: string, _workspaceId: string, preferred: string) =>
       preferred === 'emir' ? 'power_analysis' : preferred,
   )
-  const flow = [
-    'synthesis',
-    'placement',
-    'timing_optimization',
-    'routing',
-    'sta',
-    'power_analysis',
-  ].map((name) => ({ name, state: 'Success' }))
+  const flow = ['synthesis', 'placement', 'cts', 'routing', 'sta', 'power_analysis'].map(
+    (name) => ({ name, state: 'Success' }),
+  )
   const parameters = tuningParameters(
     [{ param: 'synthesis.strategy', firstAffected: 'synthesis' }],
     flow,
@@ -685,11 +673,7 @@ it('resolves skipped emir target step cleanly so candidates succeed and harden u
   )
   const t = (await h.wait('completed', 'tune')).tuning!
   expect(resolveTargetStep).toHaveBeenCalledWith(h.root, 'main', 'emir')
-  expect(h.launched.map((s) => s.toStep)).toEqual([
-    'synthesis',
-    'timing_optimization',
-    'power_analysis',
-  ])
+  expect(h.launched.map((s) => s.toStep)).toEqual(['synthesis', 'cts', 'power_analysis'])
   expect(t.status).toBe('succeeded')
   expect(t.rounds[0].proposedCandidates[0]).toMatchObject({
     status: 'succeeded',
@@ -776,9 +760,10 @@ it('continues after a legacy ECC preRouteEarlyWarning PRUNE and forwards path-fr
 
   await h.start()
   h.respond = (s) =>
-    s.toStep === 'timing_optimization'
+    s.toStep === 'cts'
       ? {
           ...outcome,
+          completed: ['placement', 'cts'],
           preRouteEarlyWarning: {
             triggered: true,
             severity: 'PRUNE',
@@ -800,6 +785,7 @@ it('continues after a legacy ECC preRouteEarlyWarning PRUNE and forwards path-fr
   expect(t.rounds[0].proposedCandidates[0]).toMatchObject({
     status: 'succeeded',
     preRouteWarning: {
+      stage: 'cts',
       reason: 'pre_route_risk',
       autoStop: false,
       thresholdDetail: 'std_ut 0.74 > 0.70',

@@ -2,7 +2,7 @@
 import { stepTitleFor } from '@/i18n/steps'
 import { computed, ref, watch } from 'vue'
 import type { EccQorSnapshotPrescription } from '@ecos-studio/shared'
-import { isUnsupportedTuningKey } from '@ecos/ai-core'
+import { activePlanStep, isUnsupportedTuningKey } from '@ecos/ai-core'
 import { copyText } from '../workbenchExport'
 import { useAnalysisI18n } from './analysisI18n'
 
@@ -19,7 +19,7 @@ watch(
 function owner(key: string) {
   const step = key.split(/[.:]/)[0]
   if (step === 'place') return 'placement'
-  if (step === 'timing_opt') return 'timingOptimization'
+  if (step === 'timing_opt') return 'routing'
   if (step === 'floorplan') return 'preFloorplan'
   return step
 }
@@ -43,7 +43,7 @@ const command = computed(() => {
   const settings = entries.value.map((entry) => '--set ' + quote(entry.setting)).join(' ')
   return (
     'ecc workspace fork "${WORKSPACE:?}" "${CANDIDATE:?}" --project "${PROJECT:?}" --from ' +
-    quote(from) +
+    quote(activePlanStep(from)) +
     ' && ecc param apply ' +
     target +
     ' ' +
@@ -78,7 +78,10 @@ async function copyCommand() {
         </button>
       </header>
       <strong
-        >{{ t('rerunFrom') }} · {{ stepTitleFor(item.rerunFromStep ?? '—') }}</strong
+        >{{ t('rerunFrom') }} ·
+        {{
+          stepTitleFor(item.rerunFromStep ? activePlanStep(item.rerunFromStep) : '—')
+        }}</strong
       >
       <div v-for="entry in entries" :key="entry.key" class="ea-toolbar">
         <code>{{ entry.setting }}</code>

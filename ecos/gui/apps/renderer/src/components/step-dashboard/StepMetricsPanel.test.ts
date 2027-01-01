@@ -33,6 +33,131 @@ function metric(
   }
 }
 
+it('finds the localized Clock buffers row by its CTS metric ID', async () => {
+  const data = stepMeasurements({
+    metrics: [
+      metric('cts_buffer_count', { display_name: 'CTS Buffer Count' }),
+      metric('cts_skew'),
+    ],
+  })
+  const wrapper = mount(StepMetricsPanel, { props: { data, step: 'cts' } })
+  await wrapper.get('input').setValue('cts_buffer_count')
+  expect(wrapper.findAll('.metric-row')).toHaveLength(1)
+  expect(wrapper.get('.metric-row').text()).toContain('Clock buffers')
+  wrapper.unmount()
+})
+
+it('groups and localizes PlaceOpt CTS results and finds clock cells by ID', async () => {
+  const { locale, setLocale } = useI18n()
+  const saved = locale.value
+  const data = stepMeasurements({
+    metrics: [
+      metric('clock_count', {
+        display_name: 'Clock Cell Count',
+        source: { path: 'feature/cts.db.json', selector: '/Instances/clock/num' },
+      }),
+      metric('clock_area', { unit: 'um2' }),
+      metric('cts_added_instances'),
+      metric('cts_changed_masters'),
+      metric('cts_displacement_p95_um', { unit: 'um' }),
+      metric('cts_unplaced_std_cells'),
+      metric('placeopt_setup_wns_ns', {
+        display_name: 'PlaceOpt Setup WNS',
+        category: 'timing',
+        unit: 'ns',
+        confidence: 'medium',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+        step_role: 'secondary',
+        source: {
+          kind: 'feature',
+          path: 'feature/cts.step.json',
+          selector: '/placeopt/placeopt_setup_wns_ns',
+        },
+      }),
+      metric('placeopt_gr_overflow', {
+        display_name: 'PlaceOpt GR Overflow',
+        category: 'routability_physical',
+        confidence: 'medium',
+        scope: 'placeopt_optimization',
+        analysis_group: 'placeopt_optimization',
+        step_role: 'secondary',
+        source: {
+          kind: 'feature',
+          path: 'feature/cts.step.json',
+          selector: '/placeopt/placeopt_gr_overflow',
+        },
+      }),
+      metric('runtime_seconds', { category: 'runtime', unit: 's' }),
+    ],
+  })
+  const wrapper = mount(StepMetricsPanel, { props: { data, step: 'cts' } })
+  try {
+    expect(wrapper.findAll('.group-header').map((btn) => btn.text())).toEqual([
+      'Clock tree 4',
+      'Optimization 2',
+      'Area & design size 2',
+      'Run resources 1',
+    ])
+    const search = wrapper.get('input')
+    await search.setValue('clock_count')
+    expect(wrapper.findAll('.metric-row')).toHaveLength(1)
+    expect(wrapper.get('.metric-row').text()).toContain('Clock cells')
+    expect(wrapper.text()).not.toContain('feature/')
+
+    setLocale('zh-CN')
+    await search.setValue('')
+    const names = wrapper.findAll('.metric-name').map((el) => el.text())
+    expect(names.slice(0, 6)).toEqual([
+      '未放置标准单元数',
+      '位移 P95',
+      '更换主单元的实例数',
+      '新增实例数',
+      'PlaceOpt 建立时间 WNS',
+      'PlaceOpt 全局布线溢出量',
+    ])
+  } finally {
+    wrapper.unmount()
+    setLocale(saved)
+  }
+})
+
+it('keeps routing-specific terms and puts PlaceOpt before verification', async () => {
+  const data = stepMeasurements({
+    metrics: [
+      metric('drc_count'),
+      metric('placeopt_pre_dr_hold_tns_ns', {
+        display_name: 'PlaceOpt Pre-DR Hold TNS',
+        category: 'timing',
+        unit: 'ns',
+        confidence: 'medium',
+        scope: 'placeopt_pre_dr',
+        analysis_group: 'placeopt_optimization',
+        step_role: 'secondary',
+        source: {
+          kind: 'feature',
+          path: 'feature/routing.step.json',
+          selector: '/placeopt/placeopt_pre_dr_hold_tns_ns',
+        },
+      }),
+      metric('routing_added_instances'),
+      metric('routing_active_nets_connected', { unit: 'boolean' }),
+    ],
+  })
+  const wrapper = mount(StepMetricsPanel, { props: { data, step: 'routing' } })
+  expect(wrapper.findAll('.group-header').map((btn) => btn.text())).toEqual([
+    'Routing 2',
+    'Optimization 1',
+    'Verification & delivery 1',
+  ])
+  const search = wrapper.get('input')
+  await search.setValue('活动网络全部连通')
+  expect(wrapper.get('.metric-name').text()).toBe('routing_active_nets_connected')
+  await search.setValue('新增实例数')
+  expect(wrapper.get('.metric-name').text()).toBe('routing_added_instances')
+  wrapper.unmount()
+})
+
 it('shows all visible results once and filters by localized name, ID and corner', async () => {
   const { locale, setLocale } = useI18n()
   const saved = locale.value

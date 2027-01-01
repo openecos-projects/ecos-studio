@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
       runtime: 'ECC CLI',
       ecc: '0.1.0a12',
       eccTools: '0.1.0a13',
-      dreamplace: '0.1.0a7',
+      placeopt: '0.1.0a7',
     } satisfies VersionInfo,
   },
   refreshVersions: vi.fn(async () => undefined),

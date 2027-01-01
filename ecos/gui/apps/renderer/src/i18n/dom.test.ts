@@ -214,6 +214,27 @@ it('translates the RTL file kind without translating the protected tab filename'
   expect(root.textContent).toBe('保存Testbench')
 })
 
+it('translates file kinds inserted and patched inside a live RTL tab', async () => {
+  root.innerHTML =
+    '<section class="ecos-ai"><button role="tab">rtl/保存.v</button></section>'
+  stop = installDomTranslator(root)
+  const tab = root.querySelector('button')!
+  const kind = document.createElement('small')
+  kind.textContent = '测试台'
+  tab.append(kind)
+  await vi.waitFor(() => expect(tab.textContent).toBe('rtl/保存.vTestbench'), {
+    timeout: 5000,
+    interval: 10,
+  })
+  kind.firstChild!.nodeValue = '测试台'
+  await vi.waitFor(() => expect(kind.textContent).toBe('Testbench'), {
+    timeout: 5000,
+    interval: 10,
+  })
+  setLocale('zh-CN')
+  expect(tab.textContent).toBe('rtl/保存.v测试台')
+})
+
 it('translates only the unknown-state column in the RTL waveform table', () => {
   root.innerHTML =
     '<section class="ecos-ai"><div class="wave"><table><tbody>' +

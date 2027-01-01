@@ -128,7 +128,7 @@ impl ReplayApp {
             painter.layout(
                 format!(
                     "{} / {}",
-                    self.catalog.steps[self.displayed_step()].name,
+                    crate::step_name::token(&self.catalog.steps[self.displayed_step()].name),
                     if self.displayed_complete() {
                         "RESULT"
                     } else {
@@ -371,7 +371,7 @@ impl ReplayApp {
         if self.displayed_complete()
             || !matches!(
                 super::step_kind(&self.catalog.steps[self.displayed_step()].name).as_str(),
-                "diffsizing" | "timingoptimization" | "placement" | "preplace"
+                "diffopt" | "diffsizing" | "timingoptimization" | "placement" | "preplace"
             )
         {
             return None;
@@ -426,10 +426,7 @@ impl ReplayApp {
             };
         }
         if self.complete && self.clock_overlay.len() > 0 {
-            return if self.catalog.steps[self.step]
-                .name
-                .eq_ignore_ascii_case("filler")
-            {
+            return if super::step_kind(&self.catalog.steps[self.step].name) == "filler" {
                 "Clock wavefront follows recorded wires and vias"
             } else {
                 "Clock wavefront follows recorded root-to-sink connectivity"
@@ -589,7 +586,7 @@ fn describe(step: &str, phase: &str, complete: bool) -> &'static str {
         "preplace" | "placement" | "legalization" => {
             "Captured placement changes and cell positions"
         }
-        "diffsizing" | "timingoptimization" => {
+        "diffopt" | "diffsizing" | "timingoptimization" => {
             "Cell sizing and buffering changes committed by the tool"
         }
         "cts" => "Clock cell insertion and placement changes",
@@ -704,6 +701,19 @@ mod tests {
             assert_eq!(clock_headline(view, step), Some(expected));
         }
         assert_eq!(clock_headline(ClockCompareView::Auto, "routing"), None);
+    }
+
+    #[test]
+    fn directory_captions_follow_the_recorded_step() {
+        for (name, directory) in [
+            ("macro_placement", "03_macro_placement_placeopt"),
+            ("placement", "05_placement_placeopt"),
+            ("cts", "06_cts_placeopt"),
+            ("routing", "07_routing_placeopt"),
+            ("timing_optimization", "11_timing_optimization_sizer"),
+        ] {
+            assert_eq!(describe(directory, "", false), describe(name, "", false));
+        }
     }
 
     #[test]

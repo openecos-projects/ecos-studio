@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activeFlowStepCanonicalIds,
+  activeFlowStepRegistry,
+  isLegacyFlowStep,
+  eccFlowStepKey,
   eccCliFlowStepId,
   flowStepCanonicalIds,
   flowStepDefinition,
@@ -8,6 +12,7 @@ import {
   isLayoutFlowStep,
   isObsoleteFlowStepName,
   normalizeFlowStepName,
+  projectStepStatus,
   normalizeProjectManifestFlowStep,
   parseProjectManifestFlowStep,
   sameProjectManifestFlowStep,
@@ -15,7 +20,22 @@ import {
 import { ECC_PERSISTED_STEP_NAMES } from '../contracts/eccFlowSteps.ts'
 
 describe('flow step registry', () => {
+  it('uses the Workbench cancellation diagnostics for project steps', () => {
+    expect(projectStepStatus('Incomplete', { code: 'operation.cancelled' })).toBe(
+      'cancelled',
+    )
+    expect(projectStepStatus('Failed', { summary: 'Canceled by user' })).toBe('cancelled')
+    expect(projectStepStatus('Incomplete')).toBe('failed')
+    expect(projectStepStatus('Canceled')).toBe('cancelled')
+    expect(projectStepStatus('Reused')).toBe('reused')
+  })
+
   it.each([
+    ['placement', 'placement'],
+    ['CTS', 'cts'],
+    ['routing', 'routing'],
+    ['legalization', 'legalization'],
+    ['timing_optimization', 'timing_optimization'],
     ['diff_sizing', 'diff_sizing'],
     ['place', 'placement'],
     ['route', 'routing'],
@@ -23,7 +43,33 @@ describe('flow step registry', () => {
     ['postRouteLec', 'post_route_lec'],
     ['lec@timing_optimization', 'lec@timing_optimization'],
   ])('resolves the CLI selector %s to %s', (input, expected) => {
+    expect(eccFlowStepKey(input)).toBe(eccFlowStepKey(expected))
     expect(eccCliFlowStepId(input)).toBe(expected)
+  })
+
+  it('separates historical cards from the executable steps', () => {
+    expect(activeFlowStepCanonicalIds).toEqual(
+      flowStepCanonicalIds.filter((id) => !isLegacyFlowStep(id)),
+    )
+    expect(
+      activeFlowStepRegistry
+        .flatMap((step) => step.eccNames)
+        .filter((name) => name !== 'lec'),
+    ).toHaveLength(17)
+    expect(
+      activeFlowStepRegistry
+        .filter((step) => step.tool === 'placeopt')
+        .map((step) => step.id),
+    ).toEqual(['Place', 'CTS', 'Route'])
+    for (const id of [
+      'Legal',
+      'Timing Opt',
+      'sizer',
+      'legalization',
+      'timing_optimization',
+    ])
+      expect(isLegacyFlowStep(id)).toBe(true)
+    expect(isLayoutFlowStep('diff_opt')).toBe(false)
   })
 
   it('defines every canonical step exactly once, in canonical order', () => {
@@ -125,7 +171,7 @@ describe('flow step registry', () => {
       'post_floorplan',
     ])
     expect(flowStepDefinition('Place')).toMatchObject({
-      eccNames: ['preplace', 'placement', 'diff_sizing'],
+      eccNames: ['placement'],
       qorProducerEccNames: ['placement', 'preplace', 'diff_sizing'],
       layoutEccNames: ['placement'],
     })

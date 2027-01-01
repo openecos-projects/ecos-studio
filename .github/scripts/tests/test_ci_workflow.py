@@ -430,9 +430,9 @@ class GateTests(unittest.TestCase):
                 pr = event == "pull_request"
                 self.assertEqual(evaluate(expression(CI, "cancel-in-progress"), context), pr)
                 self.assertEqual(evaluate(expression(job(MATRIX), "ECOS_E2E_CLI_THROUGH_STEP"), context),
-                                 "diff_sizing" if pr else "")
-                for key, value in (("START_AFTER_STEP", "preplace" if pr else "filler"),
-                                   ("THROUGH_STEP", "diff_sizing" if pr else "")):
+                                 "cts" if pr else "")
+                for key, value in (("START_AFTER_STEP", "post_floorplan" if pr else "filler"),
+                                   ("THROUGH_STEP", "cts" if pr else "")):
                     setting = expression(job(MATRIX), "ECOS_E2E_CONCURRENCY_" + key)
                     self.assertEqual(evaluate(setting, context), value)
 
@@ -793,9 +793,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("run: make setup\n", release)
         self.assertIn("run: make build\n", release)
         verify = release.split("- name: Verify Linux packages", 1)[1].split("- name:", 1)[0]
-        self.assertIn("build/ECOS-Studio_*.AppImage", verify)
+        self.assertIn("find -L build -type f", verify)
+        for ext in ("AppImage", "deb"):
+            pattern = f"ECOS-Studio_*.{ext}"
+            self.assertIn(f"-name '{pattern}'", verify)
+            self.assertIn(f"verified-linux-packages/**/{pattern}", release)
         self.assertIn("--appimage-version", verify)
-        self.assertIn("build/ECOS-Studio_*.deb", verify)
         self.assertIn("dpkg-deb --info", verify)
 
     def test_gui_filter_includes_renderer_docs(self):

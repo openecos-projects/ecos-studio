@@ -10,8 +10,7 @@ export async function isNineTrackPdk(root?: string) {
   return (await ics55DataVersion(root).catch(() => null)) === DEFAULT_ICS55_DATA_VERSION
 }
 
-// The v1 probe only checks the two CLI entry points. Verify the runtime
-// programs separately, using the same trusted search path as the Agent.
+// Older v1 probes omit PlaceOpt. Fall back to the Agent's trusted search path.
 export async function missingAgentPrerequisites(
   found: Found,
   env: NodeJS.ProcessEnv,
@@ -43,7 +42,15 @@ export async function missingAgentPrerequisites(
   const checks: [string, boolean | Promise<boolean>][] = [
     ['ecc', probe?.backendAvailable ?? available('ecc', env.ECOS_ECC_BIN)],
     ['yosys', available('yosys', undefined, cad)],
-    ['ecc-sizer', available('Sizer', undefined, env.CHIPCOMPILER_ECC_SIZER_ROOT)],
+    [
+      'ecc-placeopt',
+      probe?.placeoptAvailable ??
+        available(
+          'ecc-placeopt',
+          env.ECC_PLACEOPT_BINARY,
+          env.CHIPCOMPILER_ECC_PLACEOPT_ROOT,
+        ),
+    ],
     [
       'kepler-formal',
       available('kepler-formal', undefined, env.CHIPCOMPILER_KEPLER_FORMAL_ROOT),

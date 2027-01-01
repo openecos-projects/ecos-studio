@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { stepTitleFor } from '@/i18n/steps'
 import { computed } from 'vue'
 import DecisionReferences from './DecisionReferences.vue'
 import ParameterSupport from './ParameterSupport.vue'
@@ -169,10 +170,11 @@ const prior = computed(() =>
             <strong>{{ value(selected.to) }}</strong> {{ parameter?.unit }}
           </div>
           <span v-if="step" class="qt-note"
-            >{{ t('First affected step', '最早受影响步骤') }} · {{ step }}</span
+            >{{ t('First affected step', '最早受影响步骤') }} ·
+            {{ stepTitleFor(step) }}</span
           >
         </div>
-        <div class="ea-row">
+        <div v-if="parameter && catalogPreviewAvailable(parameter)" class="ea-row">
           <button
             type="button"
             class="ea-btn qt-primary"

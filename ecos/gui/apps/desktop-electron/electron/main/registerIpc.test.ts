@@ -1216,6 +1216,9 @@ describe('registerIpc', () => {
       projectComparisonContextId: 'context-1',
     })
     expect(services.workspaceService.registerProjectRoot).not.toHaveBeenCalled()
+    expect(
+      services.workspaceService.registerProjectManagementReadRoot,
+    ).toHaveBeenCalledWith('/projects/canonical')
     expect(services.workspaceService.registerProjectReadRoot).toHaveBeenCalledWith(
       '/projects/requested',
     )
@@ -1249,6 +1252,9 @@ describe('registerIpc', () => {
       ok: true,
       projectComparisonContextId: 'context-1',
     })
+    expect(
+      services.workspaceService.registerProjectManagementReadRoot,
+    ).toHaveBeenCalledWith('/projects/canonical')
     expect(services.workspaceService.registerProjectRoot).toHaveBeenCalledWith(
       '/projects/requested',
     )
@@ -1606,7 +1612,7 @@ describe('registerIpc', () => {
       gui: '0.1.0-alpha.4',
       runtime: 'ECC RPC',
       ecc: '0.1.0a4',
-      dreamplace: '0.1.0a2',
+      placeopt: '0.1.0a2',
     }
     services.appInfoService.getVersions.mockResolvedValue(versions)
 
@@ -2398,12 +2404,13 @@ describe('registerIpc', () => {
     const dto = serializeIpcError(
       {
         code: 'ECC_CLI_PLATFORM_UNSUPPORTED',
-        message: `${message} ECC_TIMING_ESTIMATE_BIN-hidden ECC_pat_hiddenvalue token=hidden`,
+        message: `${message} ecc_placeopt_run ECC_TIMING_ESTIMATE_BIN-hidden ECC_AREA_ESTIMATE_BIN_hidden ECC_pat_hiddenvalue token=hidden`,
       },
       'request',
     )
     expect(dto.code).toBe('ECC_CLI_PLATFORM_UNSUPPORTED')
     expect(dto.message).toContain(message)
+    expect(dto.message).toContain('ecc_placeopt_run')
     expect(dto.ecos_error.message).toBe(dto.message)
     expect(JSON.stringify(dto)).not.toContain('hidden')
   })
@@ -5808,7 +5815,7 @@ describe('registerIpc', () => {
   it('returns a missing project binary file as an IPC error without warning', async () => {
     const { handlers, services } = registerHandlers()
     const event = { sender: { id: 'web-contents' } }
-    const path = '/tmp/project/place_dreamplace/output/minirv_place.png'
+    const path = '/tmp/project/05_placement_placeopt/output/minirv_placement.png'
     const error = Object.assign(
       new Error(`ENOENT: no such file or directory, open '${path}'`),
       {
@@ -5943,6 +5950,50 @@ describe('registerIpc', () => {
 
     expect(electronLogger.warn).not.toHaveBeenCalled()
   })
+})
+
+it('returns structured catalog unavailability only for a missing frontend executable', async () => {
+  const { handlers, services } = registerHandlers()
+  const catalog = handlers.get(desktopApiIpcChannels.designRuntimeFrontendCatalog)!
+  services.frontendRpcRuntimeService.catalogList
+    .mockRejectedValueOnce(
+      Object.assign(new Error('missing'), { code: 'ecc_fe_missing' }),
+    )
+    .mockRejectedValueOnce(new Error('malformed'))
+  await expect(catalog({ sender: { id: 7 } })).resolves.toEqual({
+    availability: 'unavailable',
+    code: 'ecc_fe_missing',
+  })
+  await expect(catalog({ sender: { id: 7 } })).resolves.toMatchObject({ ok: false })
+})
+
+it('bounds readiness even if the owned snapshot never arrives', async () => {
+  const { handlers, services } = registerHandlers()
+  const event = {
+    sender: Object.assign(new EventEmitter(), {
+      id: 7,
+      isDestroyed: () => false,
+      send: vi.fn(),
+    }),
+  }
+  const session = { directory: '/work/demo', workspaceHandle: 'handle-1' }
+  services.eccRuntimeService.openWorkspace.mockResolvedValue(session)
+  await openBackendWorkspace(handlers, event, { directory: session.directory })
+  services.eccRuntimeService.workspaceSnapshot.mockReturnValue(new Promise(() => {}))
+  vi.useFakeTimers()
+  try {
+    const pending = handlers.get(desktopApiIpcChannels.workspaceExperimentReadiness)!(
+      event,
+      session.workspaceHandle,
+    )
+    await vi.advanceTimersByTimeAsync(15000)
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: { message: expect.stringMatching(/timed out/i) },
+    })
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('authorizes experiment evidence only for the sender owning the backend session', async () => {

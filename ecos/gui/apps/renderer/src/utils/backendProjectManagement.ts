@@ -3,7 +3,9 @@ import {
   MPC_SPEC_PATHS,
   normalizeProjectManifestFlowStep,
   type ProjectManifestMpc,
-  projectManifestFlowSteps,
+  activeFlowStepCanonicalIds,
+  flowStepCanonicalIds,
+  isLegacyFlowStep,
   type BackendProjectComparison,
   type ProjectAnalysisSnapshot,
   type ProjectManifest,
@@ -24,7 +26,7 @@ import {
 import type { Project } from '@/types'
 import { applyProjectResultStates } from './projectResultPresentation'
 
-export const FLOW_STEPS = projectManifestFlowSteps
+export const FLOW_STEPS = activeFlowStepCanonicalIds
 
 export type FlowStep = ProjectManifestFlowStep
 export type ProjectStepStatus = SharedProjectStepStatus
@@ -87,7 +89,7 @@ export interface ProjectWorkspace {
 }
 
 export interface ProjectFlowStatusHint {
-  state: 'success' | 'warning' | 'failed' | 'running' | 'unstart' | 'skipped'
+  state: Exclude<ProjectStepStatus, 'reused'>
   step?: FlowStep
   label: string
 }
@@ -467,24 +469,27 @@ function buildV3WorkspaceSummaries(
       workspacePath: workspace.workspace_path,
       finalMetrics,
       flowMetrics,
-      steps: FLOW_STEPS.map((step) => {
-        const status =
-          projectWorkspace?.steps.find((cell) => cell.step === step)?.status ?? 'skipped'
-        const analysis = authoritativeSnapshot.steps[step]
-        return {
-          step,
-          title: step,
-          status,
-          metrics: (analysis?.metrics ?? [])
-            .filter(
-              (metric) =>
-                metric.stepRole === 'primary' || metric.stepRole === 'secondary',
-            )
-            .map(v3SummaryMetric)
-            .sort((left, right) => left.label.localeCompare(right.label)),
-          detailHint: detailHintForStep(step),
-        }
-      }),
+      steps: (projectWorkspace?.steps.map((cell) => cell.step) ?? FLOW_STEPS).map(
+        (step) => {
+          const status =
+            projectWorkspace?.steps.find((cell) => cell.step === step)?.status ??
+            'skipped'
+          const analysis = authoritativeSnapshot.steps[step]
+          return {
+            step,
+            title: step,
+            status,
+            metrics: (analysis?.metrics ?? [])
+              .filter(
+                (metric) =>
+                  metric.stepRole === 'primary' || metric.stepRole === 'secondary',
+              )
+              .map(v3SummaryMetric)
+              .sort((left, right) => left.label.localeCompare(right.label)),
+            detailHint: detailHintForStep(step),
+          }
+        },
+      ),
       deltaSummaries: [],
       analysis: authoritativeSnapshot,
     }
@@ -843,7 +848,12 @@ function buildProjectWorkspace(
     ? normalizeProjectManifestFlowStep(workspace.branch_from.source_step)
     : null
 
-  const steps = FLOW_STEPS.map((step) =>
+  const catalog = [startStep, endStep, ...Object.keys(flowStateMap)].some(
+    isLegacyFlowStep,
+  )
+    ? flowStepCanonicalIds
+    : FLOW_STEPS
+  const steps = catalog.map((step) =>
     buildStepCell(workspace, step, startStep, endStep, branchStep, flowStateMap),
   )
 
@@ -876,8 +886,9 @@ export function workspaceStatusFromFlow(
   flowStates: ProjectWorkspaceFlowStateMap,
 ): ProjectWorkspaceStatus {
   if (manifestStatus === 'archived') return 'archived'
-  if (manifestStatus === 'failed') return 'failed'
   const states = Object.values(flowStates)
+  if (states.includes('cancelled')) return 'cancelled'
+  if (manifestStatus === 'failed') return 'failed'
   if (states.length === 0) {
     return manifestStatus === 'running' || manifestStatus === 'in_progress'
       ? 'not_started'
@@ -905,6 +916,7 @@ function projectFlowStatusHint(
   if (workspaceStatus === 'running' && flowHint.state !== 'running') {
     return { state: 'running', label: 'Running' }
   }
+  if (workspaceStatus === 'cancelled') return { state: 'cancelled', label: 'Cancelled' }
   const hasRecordedFailure = Object.values(flowStateMap).includes('failed')
   if (workspaceStatus === 'failed' && !hasRecordedFailure) {
     return { state: 'failed', label: 'Failed' }
@@ -976,11 +988,11 @@ function buildFlowStatusHint(
   endStep: FlowStep,
   flowStateMap: ProjectWorkspaceFlowStateMap,
 ): ProjectFlowStatusHint {
-  const startIndex = FLOW_STEPS.indexOf(startStep)
-  const endIndex = FLOW_STEPS.indexOf(endStep)
+  const startIndex = flowStepCanonicalIds.indexOf(startStep)
+  const endIndex = flowStepCanonicalIds.indexOf(endStep)
   const recordedFlow = Object.keys(flowStateMap).length > 0
   const configuredSteps = steps.filter((cell) => {
-    const stepIndex = FLOW_STEPS.indexOf(cell.step)
+    const stepIndex = flowStepCanonicalIds.indexOf(cell.step)
     if (stepIndex < startIndex || stepIndex > endIndex) return false
     return !recordedFlow || flowStateMap[cell.step] !== undefined
   })
@@ -1003,6 +1015,7 @@ function buildFlowStatusHint(
 }
 
 function flowHintState(status: ProjectStepStatus): ProjectFlowStatusHint['state'] {
+  if (status === 'cancelled') return 'cancelled'
   if (status === 'failed') return 'failed'
   if (status === 'running') return 'running'
   if (status === 'warning') return 'warning'
@@ -1025,9 +1038,9 @@ function buildStepCell(
   branchStep: FlowStep | null,
   flowStateMap: ProjectWorkspaceFlowStateMap,
 ): ProjectStepCell {
-  const stepIndex = FLOW_STEPS.indexOf(step)
-  const startIndex = FLOW_STEPS.indexOf(startStep)
-  const endIndex = FLOW_STEPS.indexOf(endStep)
+  const stepIndex = flowStepCanonicalIds.indexOf(step)
+  const startIndex = flowStepCanonicalIds.indexOf(startStep)
+  const endIndex = flowStepCanonicalIds.indexOf(endStep)
   const isBeforeStart = stepIndex < startIndex
   const isAfterEnd = stepIndex > endIndex
   let status: ProjectStepStatus
@@ -1039,7 +1052,9 @@ function buildStepCell(
     status = 'skipped'
   } else if (isBeforeStart) {
     status =
-      workspace.branch_from && branchStep && stepIndex <= FLOW_STEPS.indexOf(branchStep)
+      workspace.branch_from &&
+      branchStep &&
+      stepIndex <= flowStepCanonicalIds.indexOf(branchStep)
         ? 'reused'
         : 'skipped'
   } else if (isAfterEnd) {
@@ -1135,6 +1150,7 @@ function buildRunStateSlices(workspaces: ProjectWorkspace[]): ProjectRunStateSli
     success: 'Success',
     warning: 'Completed with warnings',
     failed: 'Failed',
+    cancelled: 'Cancelled',
     running: 'Running',
     unstart: 'Not Started',
     skipped: 'Skipped',
@@ -1151,6 +1167,7 @@ function buildRunStateSlices(workspaces: ProjectWorkspace[]): ProjectRunStateSli
       'success',
       'warning',
       'failed',
+      'cancelled',
       'running',
       'unstart',
       'skipped',
@@ -1328,6 +1345,7 @@ function labelForStepStatus(status: ProjectStepStatus): string {
     unstart: 'U',
     running: '...',
     failed: '!',
+    cancelled: 'C',
   }
   return map[status]
 }

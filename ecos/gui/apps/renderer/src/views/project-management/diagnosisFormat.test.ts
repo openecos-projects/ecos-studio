@@ -83,7 +83,7 @@ describe('formatFeasibilityVerdict and helpers', () => {
       formatParamPatchEntries(
         {
           'route.RT.-enable_timing': 1,
-          'timing_opt.hold_margin': 0.05,
+          'cts.skew_bound': 0.05,
         },
         (key) => key === 'route.RT.-enable_timing',
       ),

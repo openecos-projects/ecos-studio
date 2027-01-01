@@ -7,23 +7,27 @@ export const EDA_FLOW_STEPS = [
   'Pre-floorplan',
   'Macro placement',
   'Post-floorplan',
-  'Pre-placement',
   'Placement',
-  'Diff sizing',
-  'Legalization',
   'CTS',
-  'Timing optimization',
   'Routing',
   'Filler',
+  'LVS',
+  'DRC',
+  'Antenna',
+  'Post-route LEC',
   'RCX',
   'STA',
   'Power analysis',
   'EMIR',
-  'DRC',
-  'LVS',
-  'Antenna',
-  'Post-route LEC',
   'Harden',
+] as const
+
+export const LEGACY_EDA_FLOW_STEPS = [
+  'Pre-placement',
+  'Diff Opt',
+  'Diff sizing',
+  'Legalization',
+  'Timing optimization',
 ] as const
 
 export const edaGlossary: Readonly<typeof glossary> = glossary

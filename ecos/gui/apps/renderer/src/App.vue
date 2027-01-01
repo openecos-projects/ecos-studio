@@ -11,7 +11,7 @@
         ref="topBar"
         :mutations-disabled="mutationsDisabled"
         :signoff-export-disabled="workspaceFlowRunning"
-        :workspace-update-disabled="workspaceFlowRunning"
+        :workspace-update-disabled="workspaceFlowRunning || historicalWorkspace"
         @open-command-palette="shellActions.openCommandPalette"
         @open-workspace="openActiveWorkspace"
         @menu-action="handleMenuAction"
@@ -435,6 +435,7 @@ const {
   loadRecentProjects,
   currentProject,
   workspaceSession,
+  historicalWorkspace,
   openProject,
   newProject,
   closeProject,
@@ -576,8 +577,14 @@ function updatePdkNameDialogVisibility(visible: boolean): void {
 }
 
 watch(
-  [hasWorkspace, mutationsDisabled, workspaceFlowRunning, backendWorkspace],
-  ([workspaceOpen, mutationsBlocked, flowRunning, backendOpen]) => {
+  [
+    hasWorkspace,
+    mutationsDisabled,
+    workspaceFlowRunning,
+    backendWorkspace,
+    historicalWorkspace,
+  ],
+  ([workspaceOpen, mutationsBlocked, flowRunning, backendOpen, historical]) => {
     void (async () => {
       try {
         const api = desktopApi.value ?? (await waitForDesktopApi({ timeoutMs: 5000 }))
@@ -585,7 +592,7 @@ watch(
         await Promise.all([
           api.menu.setActionEnabled(
             appMenuActionIds.reconfigureWorkspace,
-            workspaceOpen && !mutationsBlocked && !flowRunning,
+            workspaceOpen && !mutationsBlocked && !flowRunning && !historical,
           ),
           api.menu.setActionEnabled(appMenuActionIds.viewDef, backendOpen),
           api.menu.setActionEnabled(appMenuActionIds.viewGds, backendOpen),
@@ -883,7 +890,12 @@ async function syncProjectManagedWorkspace(
 }
 
 async function openWorkspaceReconfigureWizard() {
-  if (!isWorkspaceRoute.value || mutationsDisabled.value || workspaceFlowRunning.value)
+  if (
+    historicalWorkspace?.value ||
+    !isWorkspaceRoute.value ||
+    mutationsDisabled.value ||
+    workspaceFlowRunning.value
+  )
     return
   const workspacePath = currentProject.value?.path
   if (!workspacePath) {

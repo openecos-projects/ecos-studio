@@ -65,6 +65,22 @@ describe('fork from step', () => {
     listEntries.mockResolvedValue(['ws_0001', 'ws_0002'])
   })
 
+  it.each([
+    'preplace',
+    'diff_opt',
+    'diff_sizing',
+    'legalization',
+    'timing_optimization',
+    'lec@diff_opt',
+  ])('blocks historical forks involving %s', async (id) => {
+    const retired = { ...step, id }
+    expect(nextForkTargets([step, retired, { ...step, id: 'cts' }]).size).toBe(0)
+    const { forkFromStep } = useStepForkAction()
+    await forkFromStep(retired, 'cts')
+    await forkFromStep(step, id)
+    expect(getIndex).not.toHaveBeenCalled()
+  })
+
   it('selects the next valid runtime stage and excludes terminal or inserted steps', () => {
     const steps = [
       { ...step, id: 'synthesis', path: 'synthesis' },

@@ -231,6 +231,11 @@ const metricFields = {
   maxDrcCount: 'drcCount',
   maxPowerMw: 'powerTotalUw',
   maxIrDropMv: 'irDropMv',
+  maxVddDropMv: 'vddDropMv',
+  maxVssBounceMv: 'vssBounceMv',
+  maxVddDropRatio: 'vddDropRatio',
+  maxVssBounceRatio: 'vssBounceRatio',
+  maxWorstVoltageDeviationRatio: 'irDropRatio',
   maxTdrcCount: 'tdrcCount',
 } as const satisfies Record<Metric, keyof WorkspaceMetricsSummary>
 const metricKeys = Object.keys(metricFields) as Metric[]

@@ -42,13 +42,15 @@ const floorplan = [
   'macroPlacement',
   'postFloorplan',
 ]
-const placement = ['preplace', 'place', 'diffOpt', 'diff_sizing', 'cts']
+// The four PlaceOpt implementation cards fit on one row. Historical ledgers
+// retain their extra cards and split at CTS below.
+const placement = ['placement', 'cts', 'preplace', 'diff_opt', 'diff_sizing']
 const routing = [
   'legalization',
   'legalize',
   'sizer',
   'Timing optimization',
-  'route',
+  'routing',
   'filler',
 ]
 const implementation = [...placement, ...routing]

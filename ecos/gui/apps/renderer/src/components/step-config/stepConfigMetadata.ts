@@ -37,6 +37,7 @@ const parameterTitles: Readonly<Record<string, MessageKey>> = {
   'floorplan.core_util': 'stepConfigTitleCoreUtil',
   'floorplan.die_builder.die_util.utilization': 'stepConfigTitleCoreUtil',
   'floorplan.core_margin': 'stepConfigTitleCoreMargin',
+  'place.cell_padding_sites': 'stepConfigTitleCellPadding',
   'place.cell_padding_x': 'stepConfigTitleCellPadding',
   'place.density_weight': 'stepConfigTitleDensityWeight',
   'place.routability_opt': 'stepConfigTitleRoutability',

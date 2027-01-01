@@ -74,6 +74,23 @@
               @refresh="handleToolbarRefresh"
             />
 
+            <p
+              v-if="ecosup.mode === 'external' || ecosup.state.hostPdkConfigured"
+              role="status"
+              class="px-3 py-2 text-xs text-(--text-secondary)"
+            >
+              <strong v-if="ecosup.mode === 'external'"
+                >{{ ui('External ECC selected') }} ·
+              </strong>
+              <strong v-if="ecosup.state.hostPdkConfigured"
+                >{{ ui('Host PDK configured') }} ·
+              </strong>
+              {{
+                ui(
+                  'Host tools and PDKs are excluded from managed installs. Check Environment Doctor for readiness.',
+                )
+              }}
+            </p>
             <PluginFrontendReadiness
               v-if="categoryFilter === 'frontend'"
               :summary="frontendSummary"
@@ -124,6 +141,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '@/i18n/messages'
 import { useI18n } from '@/i18n'
 import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
 import { useEcosupStore } from '@/stores/ecosupStore'

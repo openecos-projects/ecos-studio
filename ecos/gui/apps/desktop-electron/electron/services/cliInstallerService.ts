@@ -631,17 +631,17 @@ export class CliInstallerService {
       // Never write into the external tree; the env file lives in our data
       // dir just like the development-mode layout.
       await mkdir(this.dataDir, { recursive: true })
-      await this.writeEnvFile(this.dataDir, this.externalBinDir)
+      await this.envWriter.writeEnvFile(this.dataDir, this.externalBinDir)
       return
     }
     if (this.isPackaged) {
       const versionDir = await this.resolveCurrentVersionDir()
       if (!versionDir) return
-      await this.writeEnvFile(versionDir, join(versionDir, 'binaries'))
+      await this.envWriter.writeEnvFile(versionDir, join(versionDir, 'binaries'))
       return
     }
     await mkdir(this.dataDir, { recursive: true })
-    await this.writeEnvFile(
+    await this.envWriter.writeEnvFile(
       this.dataDir,
       resolveEccRuntimeBinDir(this.eccRuntimeOptions()),
     )
@@ -662,8 +662,8 @@ export class CliInstallerService {
       resourceManager: this.resourceManager,
       buildRuntimeEnv: (binariesDirOverride) =>
         this.envWriter.buildRuntimeEnv(binariesDirOverride),
-      writeEnvFile: (targetDir, eccBinDir, libDirProbe) =>
-        this.writeEnvFile(targetDir, eccBinDir, libDirProbe),
+      writeEnvFile: (targetDir, eccBinDir) =>
+        this.envWriter.writeEnvFile(targetDir, eccBinDir),
       spawnImpl: this.spawnImpl,
       selfCheckTimeoutMs: this.selfCheckTimeoutMs,
       now: this.resolveNow,
@@ -845,14 +845,6 @@ export class CliInstallerService {
       ...(this.externalBinDir ? { externalEccBinDir: this.externalBinDir } : {}),
       ...(this.explicitDataHome !== undefined ? { dataHome: this.explicitDataHome } : {}),
     }
-  }
-
-  private async writeEnvFile(
-    targetDir: string,
-    eccBinDir: string | null,
-    libDirProbe?: string,
-  ): Promise<void> {
-    await this.envWriter.writeEnvFile(targetDir, eccBinDir, libDirProbe)
   }
 
   private shimContent(): string {

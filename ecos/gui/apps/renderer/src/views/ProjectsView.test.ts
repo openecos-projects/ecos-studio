@@ -468,6 +468,46 @@ describe('ProjectsView background lifecycle integration', () => {
     )
   })
 
+  it('blocks archive and delete when historical steps arrive during confirmation', async () => {
+    const flow = Promise.withResolvers<unknown>()
+    testState.watchWorkspaceFlows.mockReturnValue(flow.promise)
+    const wrapper = mountHub()
+    await flushPromises()
+    const open = () =>
+      wrapper.get('button[aria-label="More actions for ws_0001"]').trigger('click')
+    const item = (name: string) =>
+      wrapper
+        .get('.row-action-menu')
+        .findAll('button')
+        .find((b) => b.text() === name)!
+    await open()
+    await item('Delete workspace').trigger('click')
+    const confirm = wrapper.get(
+      '[aria-labelledby="delete-workspace-title"] button.danger',
+    )
+    expect(confirm.attributes('disabled')).toBeUndefined()
+    flow.resolve({
+      '/projects/demo': {
+        ws_0001: { steps: { diff_sizing: 'success' }, running: false },
+      },
+    })
+    await flushPromises()
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await wrapper
+      .get('[aria-labelledby="delete-workspace-title"] button')
+      .trigger('click')
+    await open()
+    for (const name of ['Archive workspace', 'Delete workspace'])
+      expect(item(name).attributes('disabled')).toBeDefined()
+    wrapper
+      .getComponent({ name: 'ProjectWorkspacesTable' })
+      .vm.$emit('delete-workspace', 'ws_0001')
+    await flushPromises()
+    expect(wrapper.find('#delete-workspace-title').exists()).toBe(false)
+    expect(testState.mutateProjectManifest).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('dispatches managed workspace commands and confirms destructive actions against the menu target', async () => {
     const id = 'ws_0001'
     const path = '/projects/demo/' + id

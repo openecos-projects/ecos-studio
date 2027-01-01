@@ -68,14 +68,14 @@ export interface StepResourcesModel {
 
 const FLOW_STEP_CANONICAL_KEYS: Array<[RegExp, string]> = [
   [/^synth/i, 'Synth'],
-  [/^(?:pre|post)?floorplan/i, 'Floor'],
-  [/^macroplacement/i, 'Floor'],
+  [/^(?:(?:pre|post)_?)?floorplan/i, 'Floor'],
+  [/^macro_?placement/i, 'Floor'],
   [/^place/i, 'Place'],
   [/^cts/i, 'CTS'],
   [/^legal/i, 'Legal'],
   [/^timing[ _]+optimization/i, 'Sizer'],
   [/^sizer/i, 'Sizer'],
-  [/^route/i, 'Route'],
+  [/^rout(?:e|ing)/i, 'Route'],
   [/^drc/i, 'DRC'],
   [/^filler/i, 'Filler'],
   [/^rcx/i, 'RCX'],
@@ -85,7 +85,7 @@ const FLOW_STEP_CANONICAL_KEYS: Array<[RegExp, string]> = [
 ]
 
 export function canonicalStepKey(stepName: string): string {
-  const trimmed = stepName.trim()
+  const trimmed = stepName.trim().replace(/^\d+_/, '')
   for (const [pattern, key] of FLOW_STEP_CANONICAL_KEYS) {
     if (pattern.test(trimmed)) return key
   }

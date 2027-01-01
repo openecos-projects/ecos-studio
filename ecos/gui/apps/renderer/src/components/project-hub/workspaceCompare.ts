@@ -21,13 +21,35 @@ function stableValue(value: unknown): string | undefined {
   )
 }
 
+function comparableParameters(values: Record<string, unknown>) {
+  const parameters = new Map<string, unknown>()
+  for (const [key, value] of Object.entries(values)) {
+    if (/(^|\.)_/.test(key) || /^core\.(?:area|size|bounding_box)(?:\.|$)/.test(key))
+      continue
+    // ECC applies step-scoped placement values after workspace defaults.
+    const placement = key.replace(
+      /^(?:step_params\.placement\.|placement:)(?=place\.)/,
+      '',
+    )
+    const canonical = placement.replace(
+      /^core\.(?:utilization|utilitization)$/,
+      'floorplan.core_util',
+    )
+    if (placement !== key || key === 'floorplan.core_util' || !parameters.has(canonical))
+      parameters.set(canonical, value)
+  }
+  return parameters
+}
+
 export function buildParameterDiff(
   a: Record<string, unknown>,
   b: Record<string, unknown>,
 ): ParameterDiffRow[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().map((key) => {
-    const valueA = Object.prototype.hasOwnProperty.call(a, key) ? a[key] : undefined
-    const valueB = Object.prototype.hasOwnProperty.call(b, key) ? b[key] : undefined
+  const left = comparableParameters(a)
+  const right = comparableParameters(b)
+  return [...new Set([...left.keys(), ...right.keys()])].sort().map((key) => {
+    const valueA = left.get(key)
+    const valueB = right.get(key)
     const changed = stableValue(valueA) !== stableValue(valueB)
     return {
       key,

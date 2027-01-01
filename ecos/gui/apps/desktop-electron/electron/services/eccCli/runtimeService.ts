@@ -119,11 +119,13 @@ import {
   scaffoldedProjectInputs,
 } from './scaffoldedProjectInit'
 import { parseEccLineRecords, parseJsonLiteral } from './lineRecords'
-import { flowBlockOutcome, readRunFailure, terminalState } from './operationOutcome'
+import { flowBlockOutcome, readRunRecord, terminalState } from './operationOutcome'
 import { stepSubprocessArgs } from './workspaceExecution'
 import {
   discoverProject,
   readProjectManifest,
+  assertActiveStep,
+  assertActiveWorkspace,
   readWorkspaceCreateCommandIds,
   readWorkspaceFlow,
   workspaceDirectoryForId,
@@ -463,10 +465,9 @@ export class EccCliRuntimeService {
         ])
       } else if (type === 'archive-workspace' || type === 'delete-workspace') {
         const workspaceId = requireString(requested.workspaceId)
-        const snapshot = await readPersistedEngineeringSnapshot(
-          workspaceDirectoryForId(manifest, workspaceId),
-          workspaceId,
-        )
+        const directory = workspaceDirectoryForId(manifest, workspaceId)
+        await assertActiveWorkspace(directory)
+        const snapshot = await readPersistedEngineeringSnapshot(directory, workspaceId)
         const args = [
           'workspace',
           type === 'archive-workspace' ? 'archive' : 'delete',
@@ -898,6 +899,7 @@ export class EccCliRuntimeService {
     await this.ensureContract()
     this.validateWorkspaceExecution(request.workspaceSpec)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     const [manifest, snapshot] = await Promise.all([
       readProjectManifest(session.projectRoot),
       readPersistedEngineeringSnapshot(session.directory, session.workspaceId),
@@ -1173,6 +1175,7 @@ export class EccCliRuntimeService {
   async writeLegacyEccDb(directory: string, content: string): Promise<void> {
     const handle = this.handleByDirectory.get(normalizeWorkspacePath(directory))
     const session = this.requireSession(handle ?? '')
+    await assertActiveWorkspace(session.directory)
     const discovery = await this.describeWorkspaceSpec()
     await this.parameterAccess.run(session.directory, 'write', () =>
       writeLegacyEccDbConfig(session.directory, content, discovery, () => {
@@ -1218,6 +1221,7 @@ export class EccCliRuntimeService {
     request: EccWorkspaceStepConfigurationUpdateRequest,
   ): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
+    assertActiveStep(request.stepId)
     const committedRevision = await this.applyWorkspaceParameters(
       session,
       request.parameters,
@@ -1246,6 +1250,7 @@ export class EccCliRuntimeService {
   ): Promise<EccLayoutEditApplyResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     return this.parameterAccess.run(session.directory, 'write', async () => {
       const receipt = await runLayoutEdit(
         this.cli,
@@ -1274,6 +1279,7 @@ export class EccCliRuntimeService {
   ): Promise<EccLayoutEditResetResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     return this.parameterAccess.run(session.directory, 'write', async () => {
       const receipt = await runLayoutEdit(
         this.cli,
@@ -1332,6 +1338,7 @@ export class EccCliRuntimeService {
   }): Promise<EccWorkspaceUpdateResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     return await this.parameterAccess.run(session.directory, 'write', async () => {
       await this.cli.run(
         [
@@ -1576,6 +1583,7 @@ export class EccCliRuntimeService {
   async defView(request: EccWorkspaceDefViewRequest): Promise<EccWorkspaceDefViewResult> {
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     const workspaceKey = normalizeWorkspacePath(session.directory)
     if (this.defViewsInFlight.has(workspaceKey)) {
       throw codedError(
@@ -1751,6 +1759,7 @@ export class EccCliRuntimeService {
   ): Promise<EccWorkspaceDeriveResult> {
     const source = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(source.projectRoot)
+    await assertActiveWorkspace(source.directory)
     const target = resolve(request.targetDirectory)
     if (
       this.isWorkspaceRuntimeActive(source.directory) ||
@@ -1907,6 +1916,7 @@ export class EccCliRuntimeService {
     await this.ensureContract()
     const session = this.requireSession(request.workspaceHandle)
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     const runId = randomUUID()
     const step =
       kind === 'step'
@@ -2253,18 +2263,23 @@ export class EccCliRuntimeService {
       return
     }
     if (tracked.registrationPending) return
-    const failure = await readRunFailure(
+    const run = await readRunRecord(
       tracked.session.directory,
       tracked.operation.operationId,
+      tracked.session.workspaceId,
     )
     if (
       refreshSequence !== tracked.refreshSequence ||
       isTerminal(tracked.operation.state)
     )
       return
-    const ledgerState = terminalState(flow, tracked.requestedCancel)
+    const failure = run?.failure
+    const cancelled = tracked.requestedCancel || !!run?.cancelled
+    const ledgerState = terminalState(flow, cancelled)
     const terminal =
-      ledgerState === 'succeeded' && (failure || telemetry?.failure)
+      !cancelled &&
+      (ledgerState === 'succeeded' || ledgerState === 'cancelled') &&
+      (failure || telemetry?.failure)
         ? 'failed'
         : ledgerState
     const flowBlock = flowBlockOutcome(flow, tracked.operation.kind, terminal)
@@ -2399,6 +2414,7 @@ export class EccCliRuntimeService {
 
   private async runWorkspaceMutation(session: WorkspaceSession, args: string[]) {
     this.assertProjectWritable(session.projectRoot)
+    await assertActiveWorkspace(session.directory)
     const { stdout } = await this.cli.run(args, { cwd: session.projectRoot })
     if (args[0] !== 'param' || args[1] !== 'apply') {
       await this.refreshSessionRevision(session)
@@ -2848,6 +2864,8 @@ function parseWorkspaceParameterRecords(output: string): {
 
 function workspaceFlowArgs(spec: Record<string, unknown>): string[] {
   const flow = isRecord(spec.flow) ? spec.flow : {}
+  for (const step of [flow.fromStepId, flow.throughStepId])
+    if (typeof step === 'string') assertActiveStep(step)
   return [
     ...(typeof flow.fromStepId === 'string'
       ? ['--from', eccCliFlowStepId(flow.fromStepId)]
@@ -3356,6 +3374,7 @@ export function workspaceParameterValue(
 }
 
 async function resolveRunStep(directory: string, requested: string): Promise<string> {
+  assertActiveStep(requested)
   const flow = await readWorkspaceFlow(directory).catch(() => null)
   if (!flow || flow.steps.some(({ name }) => name === requested)) return requested
   const key = eccFlowStepKey(requested)

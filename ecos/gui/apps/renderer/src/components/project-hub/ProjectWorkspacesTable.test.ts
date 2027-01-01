@@ -97,7 +97,7 @@ function mountTable(openMenuWorkspaceId: string | null = null) {
       flowHint: (w) => w.flowStatusHint,
       executionActions: () => ['runFlow'],
       isActionDisabled: () => false,
-      isActionLocked: () => false,
+      isDeleteLocked: () => false,
       openMenuWorkspaceId,
       popoverWorkspaceId: '',
       popoverBranchRows: { status: 'ready', rows: [] },

@@ -12,6 +12,7 @@ export interface AboutVersionRow {
     | 'expectedEcc'
     | 'installedEcc'
     | 'eccTools'
+    | 'placeopt'
     | 'dreamplace'
     | 'eccSource'
     | 'eccAlignment'
@@ -83,11 +84,18 @@ export function aboutVersionRows({
       label: 'ECC-Tools',
       version: versions?.eccTools ?? UNKNOWN_VERSION,
     },
-    {
-      key: 'dreamplace',
-      label: 'ECC-DreamPlace',
-      version: versions?.dreamplace ?? UNKNOWN_VERSION,
-    },
+    ...(versions?.placeopt && versions.placeopt !== UNKNOWN_VERSION
+      ? [{ key: 'placeopt' as const, label: 'ECC-PlaceOpt', version: versions.placeopt }]
+      : []),
+    ...(versions?.dreamplace && versions.dreamplace !== UNKNOWN_VERSION
+      ? [
+          {
+            key: 'dreamplace' as const,
+            label: 'ECC-DreamPlace',
+            version: versions.dreamplace,
+          },
+        ]
+      : []),
     {
       key: 'eccSource',
       label: 'ECC source',

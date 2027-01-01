@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatFrequencyMhz } from '@/utils/formatFrequencyMhz'
 import { computed, ref, watch } from 'vue'
 import Textarea from 'primevue/textarea'
 import InputText from 'primevue/inputtext'
@@ -117,6 +118,18 @@ function setScalar(value: unknown) {
     model.value = value
 }
 
+const frequencyDraft = ref<string>()
+function stageFrequency(value: string | undefined) {
+  frequencyDraft.value = value
+  if (value && Number.isFinite(Number(value))) setScalar(Number(value))
+}
+
+function restoreFrequency(event: FocusEvent) {
+  const field = event.target as HTMLInputElement
+  frequencyDraft.value = undefined
+  if (typeof model.value === 'number') field.value = formatFrequencyMhz(model.value)
+}
+
 function setPrim(index: number, value: number) {
   if (!Array.isArray(model.value)) return
   setScalar(model.value.map((item, position) => (position === index ? value : item)))
@@ -136,6 +149,8 @@ const jsonEdit = ref<string>()
 watch(
   [() => model.value, () => props.json],
   ([value, json]) => {
+    if (frequencyDraft.value !== undefined && Number(frequencyDraft.value) !== value)
+      frequencyDraft.value = undefined
     jsonInvalid.value = false
     if (json) jsonEdit.value = formatFallback(value)
   },
@@ -230,6 +245,21 @@ function applyJsonEdit(): void {
         fluid
         class="w-full min-w-0"
         @update:model-value="setScalar($event)"
+      />
+      <!-- Stage MHz edits on input, including fractional changes to integral values. -->
+      <InputText
+        v-else-if="path === 'design.frequency_mhz' && typeof model === 'number'"
+        type="number"
+        step="any"
+        :aria-label="title"
+        :readonly="readonly"
+        :model-value="frequencyDraft ?? formatFrequencyMhz(model)"
+        @focus="frequencyDraft = String(model)"
+        size="small"
+        fluid
+        class="w-full min-w-0"
+        @update:model-value="stageFrequency"
+        @blur="restoreFrequency"
       />
       <InputNumber
         v-else-if="typeof model === 'number'"

@@ -120,7 +120,7 @@ it('requests a retry after errors and forwards step actions', async () => {
   }
   expect(wrapper.emitted('recipe')).toEqual([[]])
   expect(wrapper.emitted('open-layout')).toEqual([['sta']])
-  expect(wrapper.emitted('open-params-step')).toEqual([['timingOptimization']])
+  expect(wrapper.emitted('open-params-step')).toEqual([['cts']])
   await wrapper.setProps({ tab: 'physical', snapshot: null })
   await wrapper
     .findAll('button')
@@ -197,7 +197,7 @@ it('keeps the engineering overview accessible with an older desktop bridge', asy
 })
 
 it('forwards advisor navigation, edits and explicit trial actions to the workspace', async () => {
-  const report = qualityTuningFixture()
+  const report = qualityTuningFixture('ws_current', 1, 'ws_trial', 'placeopt')
   const read = vi.fn().mockResolvedValue({ ok: true, report })
   vi.stubGlobal('ecosDesktop', { backendWorkspace: { readQualityAnalysis: read } })
   const view = render('overview')
@@ -210,9 +210,9 @@ it('forwards advisor navigation, edits and explicit trial actions to the workspa
   const [, edit, fork] = view.findAll('.qt-suggestion button')
   await edit.trigger('click')
   await fork.trigger('click')
-  expect(view.emitted('open-params-step')).toEqual([['timing_opt']])
+  expect(view.emitted('open-params-step')).toEqual([['cts']])
   expect(view.emitted('fork-suggestion')).toEqual([
-    [{ key: 'timing_opt.hold_margin', value: 0.05, fromStep: 'timing_opt' }],
+    [{ key: 'cts.skew_bound', value: 0.05, fromStep: 'cts' }],
   ])
   expect(read).toHaveBeenCalledTimes(1)
   await view.setProps({ canFork: () => false })

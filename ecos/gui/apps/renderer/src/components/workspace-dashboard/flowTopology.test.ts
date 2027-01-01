@@ -215,62 +215,70 @@ describe('workspace flow topology', () => {
     expect(topology.edges).toHaveLength(Math.max(0, ids.length - 1))
   })
 
-  it('positions all 21 snake_case NPC steps and signoff milestone with zero missing nodes or dangling edges', () => {
-    const npcStepIds = [
-      'synthesis',
-      'pre_floorplan',
-      'macro_placement',
-      'post_floorplan',
-      'preplace',
-      'placement',
-      'diff_sizing',
-      'cts',
-      'legalization',
-      'timing_optimization',
-      'routing',
-      'filler',
-      'lvs',
-      'drc',
-      'antenna_check',
-      'post_route_lec',
-      'rcx',
-      'sta',
-      'power_analysis',
-      'emir',
-      'harden',
-    ]
-    const npcSteps = npcStepIds.map((id) => ({ id }))
-    const topology = withSignoffMilestone(buildFlowTopology(npcSteps), npcSteps)
+  it.each([17, 22])(
+    'positions all %i steps and the signoff milestone without dangling edges',
+    (count) => {
+      const npcStepIds = [
+        'synthesis',
+        'pre_floorplan',
+        'macro_placement',
+        'post_floorplan',
+        ...(count === 22 ? ['preplace'] : []),
+        'placement',
+        ...(count === 22 ? ['diff_opt', 'diff_sizing'] : []),
+        'cts',
+        ...(count === 22 ? ['legalization', 'timing_optimization'] : []),
+        'routing',
+        'filler',
+        'lvs',
+        'drc',
+        'antenna_check',
+        'post_route_lec',
+        'rcx',
+        'sta',
+        'power_analysis',
+        'emir',
+        'harden',
+      ]
+      const npcSteps = npcStepIds.map((id) => ({ id }))
+      const topology = withSignoffMilestone(buildFlowTopology(npcSteps), npcSteps)
 
-    expect(topology.lanes.map((lane) => lane.id)).toEqual([
-      'floorplan',
-      'placement',
-      'routing',
-      'verification',
-    ])
-    expect(topology.nodes.map((node) => node.id).sort()).toEqual(
-      [...npcStepIds, SIGNOFF_MILESTONE_ID].sort(),
-    )
-    expect(
-      topology.edges.filter((edge) => edge.from === 'filler').map((edge) => edge.to),
-    ).toEqual(['lvs', 'drc', 'antenna_check', 'post_route_lec', 'rcx', 'power_analysis'])
-    expect(
-      topology.edges.filter((edge) => edge.to === 'harden').map((edge) => edge.from),
-    ).toEqual(['lvs', 'drc', 'antenna_check', 'post_route_lec', 'sta', 'emir'])
-    expect(topology.edges).toContainEqual({ from: 'harden', to: SIGNOFF_MILESTONE_ID })
+      expect(topology.lanes.map((lane) => lane.id)).toEqual([
+        'floorplan',
+        ...(count === 22 ? ['placement', 'routing'] : ['implementation']),
+        'verification',
+      ])
+      expect(topology.nodes.map((node) => node.id).sort()).toEqual(
+        [...npcStepIds, SIGNOFF_MILESTONE_ID].sort(),
+      )
+      expect(
+        topology.edges.filter((edge) => edge.from === 'filler').map((edge) => edge.to),
+      ).toEqual([
+        'lvs',
+        'drc',
+        'antenna_check',
+        'post_route_lec',
+        'rcx',
+        'power_analysis',
+      ])
+      expect(
+        topology.edges.filter((edge) => edge.to === 'harden').map((edge) => edge.from),
+      ).toEqual(['lvs', 'drc', 'antenna_check', 'post_route_lec', 'sta', 'emir'])
+      expect(topology.edges).toContainEqual({ from: 'harden', to: SIGNOFF_MILESTONE_ID })
 
-    for (const compact of [false, true]) {
-      const layout = flowGraphLayout(topology, compact)
-      for (const id of [...npcStepIds, SIGNOFF_MILESTONE_ID]) {
-        const position = layout.positions.get(id)
-        expect(position).toBeDefined()
-        expect(Number.isFinite(position!.x)).toBe(true)
-        expect(Number.isFinite(position!.y)).toBe(true)
+      for (const compact of [false, true]) {
+        const layout = flowGraphLayout(topology, compact)
+        for (const id of [...npcStepIds, SIGNOFF_MILESTONE_ID]) {
+          const position = layout.positions.get(id)
+          expect(position).toBeDefined()
+          expect(Number.isFinite(position!.x)).toBe(true)
+          expect(Number.isFinite(position!.y)).toBe(true)
+        }
+        for (const edge of topology.edges) {
+          expect(layout.positions.has(edge.from)).toBe(true)
+          expect(layout.positions.has(edge.to)).toBe(true)
+        }
       }
-      for (const edge of topology.edges) {
-        expect(layout.positions.has(edge.from)).toBe(true)
-        expect(layout.positions.has(edge.to)).toBe(true)
-      }
-    }
-  })
+    },
+  )
 })

@@ -271,10 +271,10 @@ describe('EccRpcRuntimeService pool', () => {
     pool.clientFor('/work/demo').responses.push({
       recovered: [
         {
-          logFile: '/work/demo/place_dreamplace/log/place.log',
+          logFile: '/work/demo/05_placement_placeopt/log/placement.log',
           operationId: 'operation-previous',
           step: 'place',
-          tool: 'dreamplace',
+          tool: 'placeopt',
         },
       ],
       workspaceRevision: 12,

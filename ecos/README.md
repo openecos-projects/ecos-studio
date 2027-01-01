@@ -2,6 +2,8 @@
 
 ECOS Studio is a desktop environment for chip design. It combines project and
 workspace management, an RTL-to-GDS flow dashboard, and a native Chip Viewer.
+The default 17-step flow uses PlaceOpt for placement, clock tree synthesis
+and routing. Studio can open historical 21- and 22-step workspaces for read-only review.
 You can run backend flows from the GUI or the built-in terminal. Both use ECC
 and update the same workspace state. An experimental frontend environment
 supports RTL review, elaboration, lint, and CPU verification.
@@ -21,33 +23,38 @@ warnings. Execution status and signoff readiness are explained in the
 ## Download ECOS Studio Alpha
 
 For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.1](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.1)
+or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
 To download and install the Debian package, run:
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_amd64.deb
-sudo apt install ./ECOS-Studio_0.2.0-alpha.1_amd64.deb
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
+sudo apt install ./ECOS-Studio_0.2.0-alpha.2_amd64.deb
 ```
 
 The Linux package includes `ecosup`. Open **Resource Manager → ICS55 9T**.
 Preview the download and disk requirements, then choose **standard** (~195 MB,
 recommended), **lite** (~126 MB) or **full** (~578 MB). Add **extra** NLDM
-corners or **CCS** as needed. The regional routes use CNB and OSS in China
-and GitHub with OSS fallback elsewhere. Studio and ECC CLI reuse verified
-components without downloading them twice. The packaged Sizer works as an
-offline seed and stays available to `ecos-ecc` after the AppImage exits.
+corners or **CCS** as needed. Downloads use CNB in China and GitHub Releases
+elsewhere. Both routes fall back to Cloudflare R2 at <https://release.openecos.com>
+using the existing mirror ID `cn-oss`. Studio and ECC CLI reuse verified
+components without downloading them twice.
+
+The AppImage and `.deb` exclude `ecc-placeopt` because it links GPLv3
+`cpu-opensta` (ADR-05). Resource Manager uses `ecosup` to install
+`tool:ecc-placeopt` on demand. Once installed, it remains available to
+`ecos-ecc` after Studio exits.
 See the [installation guide](docs/user-guide.md#managing-resources).
 
 Download and run the AppImage on a Linux x86_64 desktop with X11 or Wayland
 and glibc 2.34 or newer.
 
 ```bash
-wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.1/ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-chmod +x ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
-./ECOS-Studio_0.2.0-alpha.1_x86_64.AppImage
+wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
+./ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 ```
 
 See the [FAQ](docs/FAQ.md) for FUSE and virtual-machine startup issues.
@@ -111,7 +118,7 @@ make setup
 # Prepare ECC. If Nix is available, enter the dev shell before syncing.
 cd ecc
 nix develop
-uv sync --no-build-isolation-package ecc-dreamplace --no-build-isolation-package ecc-tools-bin --verbose
+uv sync --no-build-isolation-package ecc-tools-bin --verbose
 
 # Install GUI dependencies and run GUI in dev mode.
 cd ../ecos/gui
@@ -155,18 +162,17 @@ Run the Linux packaging pipeline from the repository root:
 make build
 ```
 
-Before Electron packaging, `.github/scripts/build-binaries.sh` stages four
+Before Electron packaging, `.github/scripts/build-binaries.sh` stages three
 payloads under `gui/apps/desktop-electron/resources/binaries/`:
 
 - `chip-viewer-native` — the native layout viewer.
 - `ecosup` — the installer for managed tools and PDKs.
-- `sizer/` — the offline Sizer runtime seed.
 - `ecos-agent/` — the Agent Python archive and its manifest.
 
 The repository root `build/` link points to the AppImage and `.deb` output.
 Neither package bundles ECC. Use the `ecosup` Studio profile in Resource Manager
-to install or reuse ECC, Yosys, Kepler Formal and the selected PDK. Frontend
-resources and MPC templates are available separately.
+to install or reuse ECC, PlaceOpt, Yosys, Kepler Formal and the selected PDK.
+Frontend resources and MPC templates are available separately.
 
 ## Documentation
 
