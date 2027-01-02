@@ -33,6 +33,13 @@ it('derives both indexes and entries from one raw discovery, including concurren
   expect(get).toHaveBeenCalledTimes(2)
 })
 
+it('advertises geometry.mode only when present, even on a catalog without display keys', async () => {
+  get.mockResolvedValue({ discovery: { parameterCatalog: [{ id: 'geometry.mode' }] } })
+  expect(await loadWorkspaceParameterDisplayIndex()).toEqual({
+    geometry_mode: 'geometry.mode',
+  })
+})
+
 it('allows retry after failure and does not discard entries without display keys', async () => {
   get
     .mockRejectedValueOnce(new Error('offline'))

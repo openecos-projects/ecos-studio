@@ -53,6 +53,8 @@ const wizardMocks = vi.hoisted(() => {
       workspaceExecutionConfig: true,
       parameterCatalog: [
         { id: 'replay.enabled', display_key: 'replay_enabled' },
+        { id: 'geometry.mode', display_key: 'geometry_mode' },
+        { id: 'geometry.snapshot', display_key: 'geometry_snapshot' },
         { id: 'geometry.clock_tree', display_key: 'clock_tree' },
       ],
       flowDefinitions: [
@@ -2360,6 +2362,7 @@ describe('NewProjectWizard behavior', () => {
       [params.replay]
       enabled = false
       [params.geometry]
+      mode = "lazy"
       clock_tree = false
       [params.sta]
       max_parallel_corners = 2
@@ -2429,6 +2432,7 @@ describe('NewProjectWizard behavior', () => {
         top_module: 'gcd_top',
         clock: 'clk_i',
         replay_enabled: false,
+        geometry_mode: 'lazy',
         clock_tree: false,
         sta_max_parallel_corners: 2,
       },
@@ -2945,6 +2949,7 @@ describe('NewProjectWizard behavior', () => {
           workspaceSpec: expect.objectContaining({
             parameters: expect.objectContaining({
               'replay.enabled': true,
+              'geometry.mode': 'eager',
               'geometry.clock_tree': true,
               'sta.max_parallel_corners': 5,
             }),
@@ -3224,6 +3229,8 @@ describe('NewProjectWizard behavior', () => {
     { 'geometry.snapshot': false },
     { geometry: { snapshot: false } },
     { geometry_snapshot: false },
+    { 'geometry.mode': 'off' },
+    { geometry: { mode: 'off' } },
   ])('restores disabled geometry snapshots from %j', async (parameters) => {
     const wrapper = mount(NewProjectWizard, {
       props: { initialConfig: { standaloneWorkspace: true, parameters } },
@@ -3239,14 +3246,70 @@ describe('NewProjectWizard behavior', () => {
     const wizard = wrapper.vm as unknown as { currentStep: number }
     wizard.currentStep = 3
     await flushPromises()
-    const snapshot = wrapper.get<HTMLInputElement>(
-      '[data-testid="geometry-snapshot-toggle"]',
+    expect(wrapper.get<HTMLSelectElement>('#geometry-mode').element.value).toBe('off')
+    const replay = wrapper.get<HTMLInputElement>('[data-testid="replay-capture-toggle"]')
+    expect(replay.element.disabled).toBe(true)
+    expect(replay.attributes('aria-describedby')).toBe('geometry-mode-description')
+    expect(wrapper.get('#geometry-mode-description').text()).toContain(
+      'disables Replay and clock-tree visualization',
     )
-    expect(snapshot.element.checked).toBe(false)
     wrapper.unmount()
   })
 
-  it('keeps CTS and STA settings inside their selected flow cards', async () => {
+  it('offers only eager and off on a snapshot-only runtime and respects overrides over source settings', async () => {
+    const model = wizardMocks.defaultWorkspaceCreationModel()
+    model.discovery.parameterCatalog = model.discovery.parameterCatalog.filter(
+      (entry) => entry.id !== 'geometry.mode',
+    )
+    wizardMocks.getWorkspaceCreationModel.mockResolvedValue(model)
+    const wrapper = mount(NewProjectWizard, {
+      props: {
+        initialConfig: {
+          standaloneWorkspace: true,
+          source_config: { parameters: { geometry_mode: 'lazy' } },
+          parameters: { 'geometry.snapshot': false },
+        },
+      },
+      global: {
+        stubs: {
+          DesignFileTransfer: true,
+          PdkResourcePickerDialog: true,
+          ...primevueStubs,
+        },
+      },
+    })
+    try {
+      await flushPromises()
+      const wizard = wrapper.vm as unknown as { currentStep: number }
+      wizard.currentStep = 3
+      await flushPromises()
+      const mode = wrapper.get<HTMLSelectElement>('#geometry-mode')
+      expect(mode.element.value).toBe('off')
+      expect(Array.from(mode.element.options, (option) => option.value)).toEqual([
+        'eager',
+        'off',
+      ])
+      const replay = wrapper.get<HTMLInputElement>(
+        '[data-testid="replay-capture-toggle"]',
+      )
+      await mode.setValue('eager')
+      for (const preference of [false, true]) {
+        await replay.setValue(preference)
+        await mode.setValue('off')
+        expect(replay.element.disabled).toBe(true)
+        await mode.setValue('eager')
+        expect(replay.element.disabled).toBe(false)
+        expect(replay.element.checked).toBe(preference)
+      }
+    } finally {
+      wrapper.unmount()
+      wizardMocks.getWorkspaceCreationModel.mockResolvedValue(
+        wizardMocks.defaultWorkspaceCreationModel(),
+      )
+    }
+  })
+
+  it('keeps clock-tree and Replay preferences across geometry changes and STA settings in its card', async () => {
     const model = wizardMocks.defaultWorkspaceCreationModel()
     const flow = model.discovery.flowDefinitions[0]!
     flow.stepIds = flow.stepIds.map((id) =>
@@ -3270,7 +3333,7 @@ describe('NewProjectWizard behavior', () => {
       config: {
         parameters: {
           clock_tree: boolean
-          geometry_snapshot: boolean
+          geometry_mode: string
           replay_enabled: boolean
           sta_max_parallel_corners: number
         }
@@ -3280,34 +3343,42 @@ describe('NewProjectWizard behavior', () => {
     await flushPromises()
     await chooseCustomRange(wrapper)
 
-    const replay = wrapper.get('[data-testid="replay-capture-toggle"]')
-    expect((replay.element as HTMLInputElement).checked).toBe(true)
-    await replay.setValue(false)
-    expect(wizard.config.parameters.replay_enabled).toBe(false)
-    await replay.setValue(true)
-    expect(wizard.config.parameters.replay_enabled).toBe(true)
+    const replay = wrapper.get<HTMLInputElement>('[data-testid="replay-capture-toggle"]')
+    expect(replay.element.checked).toBe(true)
 
-    const ctsCard = wrapper.get('[data-flow-step-card="CTS"]')
-    const clockTree = ctsCard.get('#cts-clock-tree-visualization')
-    expect(ctsCard.text()).toContain('Clock-tree visualization')
-    expect((clockTree.element as HTMLInputElement).checked).toBe(true)
-    await clockTree.setValue(false)
-    expect(wizard.config.parameters.clock_tree).toBe(false)
-    await clockTree.setValue(true)
-    expect(wizard.config.parameters.clock_tree).toBe(true)
+    const clockTree = wrapper.get<HTMLInputElement>('#clock-tree-visualization')
+    expect(clockTree.element.checked).toBe(true)
+    const mode = wrapper.get<HTMLSelectElement>('#geometry-mode')
+    expect(mode.element.value).toBe('eager')
+    expect(Array.from(mode.element.options, (option) => option.value)).toEqual([
+      'eager',
+      'lazy',
+      'off',
+    ])
+    for (const preference of [false, true]) {
+      await replay.setValue(preference)
+      await clockTree.setValue(!preference)
+      await mode.setValue('off')
+      expect(wizard.config.parameters.geometry_mode).toBe('off')
+      expect(clockTree.element.disabled).toBe(true)
+      expect(clockTree.attributes('aria-describedby')).toBe('geometry-mode-description')
+      expect(replay.element.disabled).toBe(true)
+      expect(replay.attributes('aria-describedby')).toBe('geometry-mode-description')
+      expect(wizard.config.parameters.clock_tree).toBe(!preference)
+      expect(wizard.config.parameters.replay_enabled).toBe(preference)
 
-    const snapshot = wrapper.get<HTMLInputElement>(
-      '[data-testid="geometry-snapshot-toggle"]',
-    )
-    expect(snapshot.element.checked).toBe(true)
-    await snapshot.setValue(false)
-    expect(wizard.config.parameters.geometry_snapshot).toBe(false)
-    expect(clockTree.attributes('disabled')).toBeDefined()
-    expect(ctsCard.text()).toContain('Enable geometry snapshots')
-    expect(wizard.config.parameters.replay_enabled).toBe(true)
-    await snapshot.setValue(true)
-    expect(clockTree.attributes('disabled')).toBeUndefined()
-    expect((clockTree.element as HTMLInputElement).checked).toBe(true)
+      await mode.setValue('lazy')
+      expect(wrapper.get('#geometry-mode-description').text()).toContain(
+        'mainly when Replay is off',
+      )
+      expect(wizard.config.parameters.geometry_mode).toBe('lazy')
+      expect(clockTree.element.disabled).toBe(false)
+      expect(clockTree.element.checked).toBe(!preference)
+      expect(replay.element.disabled).toBe(false)
+      expect(replay.attributes('aria-describedby')).toBeUndefined()
+      expect(replay.element.checked).toBe(preference)
+      expect(wizard.config.parameters.replay_enabled).toBe(preference)
+    }
 
     const staCard = wrapper.get('[data-flow-step-card="sta"]')
     const parallelCorners = staCard.get('#sta-max-parallel-corners')
@@ -3317,14 +3388,16 @@ describe('NewProjectWizard behavior', () => {
 
     await wrapper.get('[data-flow-step-card="postFloorplan"] button').trigger('click')
     await flushPromises()
-    expect(wrapper.find('#cts-clock-tree-visualization').exists()).toBe(false)
+    expect(wrapper.find('#clock-tree-visualization').exists()).toBe(true)
     expect(wrapper.find('#sta-max-parallel-corners').exists()).toBe(false)
+
+    await wrapper.get('[data-flow-step-card="preFloorplan"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#clock-tree-visualization').exists()).toBe(false)
 
     await wrapper.get('[data-flow-step-card="CTS"] button').trigger('click')
     await flushPromises()
-    expect(
-      wrapper.find('[data-flow-step-card="CTS"] #cts-clock-tree-visualization').exists(),
-    ).toBe(true)
+    expect(wrapper.find('#clock-tree-visualization').exists()).toBe(true)
     expect(wrapper.find('#sta-max-parallel-corners').exists()).toBe(false)
 
     await wrapper.get('[data-flow-step-card="sta"] button').trigger('click')

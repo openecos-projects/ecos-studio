@@ -35,6 +35,7 @@ export type {
 } from './contracts/workspaceCreationModel.ts'
 export {
   WORKSPACE_FLOW_DEFAULTS,
+  normalizeGeometryMode,
   workspaceFlowOverrides,
 } from './utils/workspaceFlowDefaults.ts'
 export type { WorkspaceParameterCatalogEntry } from './contracts/parameterCatalog.ts'
@@ -423,6 +424,7 @@ export type {
 } from './contracts/projectEccConfig.ts'
 export type {
   DesignTool,
+  GeometryMode,
   WorkspaceConfig,
   WorkspaceParameters,
   WorkspaceStatus,

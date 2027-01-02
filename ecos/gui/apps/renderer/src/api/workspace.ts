@@ -3,11 +3,13 @@ import {
   assertWorkspaceCreateMaxFanout,
   frontendDesignKindFromConfig,
   rtl2gdsRangeIncludesEmir,
+  workspaceFlowOverrides,
 } from '@ecos-studio/shared'
 import { ICS55_DEFAULT_CORE_UTIL } from '@ecos/ai-core'
 import { toDesktopBridgeData } from './desktopPayload'
 import { CMDEnum, ResponseEnum, isHistoricalStep } from './type'
 import { getDesktopApi } from '@/platform/desktop'
+import { includesClockTreeStage } from '@/utils/workspaceGeometry'
 import {
   projectIdFromName,
   type DesignTool,
@@ -92,8 +94,18 @@ export function backendWorkspaceOptions(
   config: WorkspaceConfig,
   targetDirectory: string,
   parameterDisplayIndex?: Record<string, string> | null,
+  projection: 'submission' | 'baseline' = 'submission',
 ): BackendWorkspaceCreateOptions {
   const parameters = config.parameters ?? {}
+  const overrides = workspaceFlowOverrides(parameters)
+  const flowSettings = { ...WORKSPACE_FLOW_DEFAULTS, ...overrides }
+  const geometryMode = flowSettings.geometry_mode
+  const supportsMode = parameterDisplayIndex?.geometry_mode === 'geometry.mode'
+  if (!supportsMode && geometryMode === 'lazy') {
+    throw new Error(
+      'The installed ECC runtime does not support lazy geometry. Update ECC or choose eager or off.',
+    )
+  }
   // Display keys come from the ECC parameter catalog when it carries
   // display_key fields; each maps to its ECC spec key. Old ECC (or an
   // unavailable catalog) yields a null/empty index, in which case the
@@ -104,7 +116,13 @@ export function backendWorkspaceOptions(
   }
   const clockTreeSpecKey = parameterDisplayIndex?.clock_tree?.trim() ?? ''
   const replaySpecKey = parameterDisplayIndex?.replay_enabled?.trim() ?? ''
-  if (parameters.replay_enabled === true && !replaySpecKey) {
+  // Legacy ECC records solely from replay.enabled. Keep the stored value in the
+  // baseline so an update can also repair older Off workspaces still recording.
+  const replayEnabled =
+    projection === 'submission' && !supportsMode && geometryMode === 'off'
+      ? false
+      : flowSettings.replay_enabled
+  if (overrides.replay_enabled === true && geometryMode !== 'off' && !replaySpecKey) {
     throw new Error(
       'The installed ECC runtime does not support Replay capture. Update ECC first.',
     )
@@ -225,6 +243,7 @@ export function backendWorkspaceOptions(
   ])
   const ctsApplies = parameterApplies(['cts'])
   const skewBound = parameters['cts.skew_bound']
+  const clockTreeApplies = includesClockTreeStage(flowSteps, startStep, endStep)
   const placementApplies = parameterApplies(['placement', 'place'])
   const placementSpecKey = (displayKey: string, fallback: string) => {
     const key = specKey(displayKey, fallback)
@@ -337,8 +356,7 @@ export function backendWorkspaceOptions(
         ...(parameterApplies(['sta'])
           ? {
               [specKey('sta_max_parallel_corners', 'sta.max_parallel_corners')]:
-                parameters.sta_max_parallel_corners ??
-                WORKSPACE_FLOW_DEFAULTS.sta_max_parallel_corners,
+                flowSettings.sta_max_parallel_corners,
             }
           : {}),
         ...(synthesisApplies || needsProjectFrequency
@@ -407,24 +425,13 @@ export function backendWorkspaceOptions(
               ),
             }
           : {}),
-        ...(typeof parameters.geometry_snapshot === 'boolean'
-          ? {
-              [specKey('geometry_snapshot', 'geometry.snapshot')]:
-                parameters.geometry_snapshot,
-            }
+        ...(supportsMode
+          ? { 'geometry.mode': geometryMode }
+          : { 'geometry.snapshot': geometryMode !== 'off' }),
+        ...(clockTreeApplies && clockTreeSpecKey
+          ? { [clockTreeSpecKey]: flowSettings.clock_tree }
           : {}),
-        ...(ctsApplies && clockTreeSpecKey
-          ? {
-              [clockTreeSpecKey]:
-                parameters.clock_tree ?? WORKSPACE_FLOW_DEFAULTS.clock_tree,
-            }
-          : {}),
-        ...(replaySpecKey
-          ? {
-              [replaySpecKey]:
-                parameters.replay_enabled ?? WORKSPACE_FLOW_DEFAULTS.replay_enabled,
-            }
-          : {}),
+        ...(replaySpecKey ? { [replaySpecKey]: replayEnabled } : {}),
         ...(macroPlacementApplies && manualMacroPlacementSpecKey
           ? {
               [manualMacroPlacementSpecKey]: parameters.manual_macro_placement === true,

@@ -28,7 +28,7 @@ import {
   type StagedParameterChange,
 } from '@/components/step-config/stepConfigSession'
 import { useI18n } from '@/i18n'
-import { hasDedicatedWorkspaceEditor } from '@/utils/stepConfigParameterVisibility'
+import { isHiddenStepParameter } from '@/utils/stepConfigParameterVisibility'
 
 const stepEnumValues = Object.values(StepEnum)
 const FLOW_RUNNING_SAVE_BLOCKED_MESSAGE =
@@ -266,11 +266,12 @@ export function useStepConfigInfo(
         return
       }
       if (response.status === 'available' && Array.isArray(response.parameters)) {
+        const hasGeometryMode = response.parameters.some(
+          (record) => isRecord(record) && record.param === 'geometry.mode',
+        )
         const visibleParameters = response.parameters.filter(
           (record) =>
-            !isRecord(record) ||
-            typeof record.param !== 'string' ||
-            !hasDedicatedWorkspaceEditor(record.param),
+            !isRecord(record) || !isHiddenStepParameter(record.param, hasGeometryMode),
         )
         const parameters = parameterValues(visibleParameters)
         if (parameters === null) {

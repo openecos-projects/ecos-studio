@@ -25,6 +25,7 @@ import {
   updateWorkspaceApi,
 } from '../api'
 import { loadWorkspaceParameterDisplayIndex } from '../api/workspaceParameterCatalog'
+import { workspaceReconfigureOptions } from '@/utils/workspaceReconfigure'
 import * as runtimeEventApi from '../api/runtimeEvents'
 import type {
   FrontendRuntimeEventClient,
@@ -1202,7 +1203,7 @@ export function useWorkspace() {
         normalizePath(currentProject.value.path) === selectedPath &&
         workspaceLifecycle.session.value.workspaceId,
       )
-      if (updatesCurrentBackendWorkspace) {
+      if (updatesCurrentBackendWorkspace && config) {
         existedBeforeCreate = true
         if (!(await ensureApiReady({ keepLoading: true }))) {
           lastWorkspaceCreationError.value =
@@ -1221,32 +1222,17 @@ export function useWorkspace() {
         }
         const currentWorkspaceHandle = workspaceLifecycle.session.value.workspaceId
         const parameterDisplayIndex = await loadWorkspaceParameterDisplayIndex()
-        const draft = backendWorkspaceOptions(
-          config!,
+        const draft = workspaceReconfigureOptions(
+          config,
           selectedPath,
           parameterDisplayIndex,
         )
-        if (config?.updateBaseline) {
-          // Update retains its PDK; the manual resource lists in the wizard are for display.
-          delete draft.eccPdkConfig
-          const before = backendWorkspaceOptions(
-            { ...config, parameters: config.updateBaseline.parameters },
-            selectedPath,
-            parameterDisplayIndex,
-          ).workspaceSpec.parameters as Record<string, unknown>
-          const after = draft.workspaceSpec.parameters as Record<string, unknown>
-          draft.workspaceSpec.parameters = Object.fromEntries(
-            Object.entries(after).filter(
-              ([key, value]) => JSON.stringify(before[key]) !== JSON.stringify(value),
-            ),
-          )
-        }
         if (!isLatestCreation()) return false
         const updated = await updateWorkspaceApi(
           draft,
           currentWorkspaceHandle,
           expectedWorkspaceRevision!,
-          { retainBackup: config!.keepReplacementBackup === true },
+          { retainBackup: config.keepReplacementBackup === true },
         )
         if (
           !('workspaceRevision' in updated) ||

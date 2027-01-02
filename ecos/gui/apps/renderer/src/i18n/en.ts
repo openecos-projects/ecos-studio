@@ -1205,10 +1205,17 @@ export default {
   flowSetup: 'Flow Setup',
   flowRangeDescription:
     'Select a continuous harden flow range. Step order remains fixed.',
-  geometrySnapshot: 'Save geometry snapshots',
-  geometrySnapshotDescription:
-    '— save Chip Viewer data and layout thumbnails after physical steps',
-  clockTreeRequiresSnapshot: 'Enable geometry snapshots to visualize the clock tree.',
+  geometryMode: 'Geometry snapshots',
+  geometryEager: 'Eager',
+  geometryLazy: 'Lazy',
+  geometryOff: 'Off',
+  geometryEagerDescription: 'Save Chip Viewer data after each physical step.',
+  geometryLazyDescription:
+    'Build snapshots when you open a layout. Lazy saves work mainly when Replay is off.',
+  geometryLazyUnsupported:
+    'This ECC version cannot use Lazy. Choose Eager or Off, or update ECC.',
+  geometryOffDescription:
+    'Off disables Replay and clock-tree visualization without changing your preferences.',
   captureReplay: 'Capture Replay data',
   replayDescription: '— view layout changes after the run completes',
   noFlowDefinition:

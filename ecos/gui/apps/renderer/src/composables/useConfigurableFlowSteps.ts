@@ -7,7 +7,8 @@ import {
   StepEnum,
 } from '@/api/type'
 import { runtimeConfigurationStep } from '@/components/step-config/stepConfigSession'
-import { hasDedicatedWorkspaceEditor } from '@/utils/stepConfigParameterVisibility'
+import { isHiddenStepParameter } from '@/utils/stepConfigParameterVisibility'
+import { supportsGeometryMode } from '@/utils/workspaceGeometry'
 import { configurableFlowStep } from './stepConfigDialogState'
 import type { BackendFlowStage } from './useBackendFlowStages'
 
@@ -19,6 +20,7 @@ export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]
   const catalogLoading = ref(true)
   const configurableSteps = computed(() => {
     const seen = new Set<StepEnum>()
+    const hasGeometryMode = supportsGeometryMode(parameterCatalog.value)
     return stages.value.flatMap((stage, index) => {
       const step = configurableFlowStep(stage.path)
       if (!step || seen.has(step)) return []
@@ -28,7 +30,7 @@ export function useConfigurableFlowSteps(stages: Readonly<Ref<BackendFlowStage[]
         ? stages.value.find(({ path }) => sameFlowStepName(path, runtimeStep))?.stepId
         : stage.stepId
       const entries = parameterCatalog.value.filter((entry) => {
-        if (hasDedicatedWorkspaceEditor(entry.id)) return false
+        if (isHiddenStepParameter(entry.id, hasGeometryMode)) return false
         const target = entry.appliesTo ?? entry.applies
         return (
           typeof target === 'string' &&

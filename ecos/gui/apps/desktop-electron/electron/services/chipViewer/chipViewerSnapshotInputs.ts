@@ -230,7 +230,12 @@ export class ChipViewerSnapshotResolver {
 
   private async resolveCandidate(projectPath: string, step: string, fixedScope: boolean) {
     const layout = await this.resolveLayout(projectPath, step, fixedScope)
-    if (!layout.manifestPath || this.options.fileExists(layout.manifestPath)) {
+    if (!layout.manifestPath) return { layout, materialization: null }
+    // A headless attempt owns even a published manifest. ECC validates its cache and sidecars.
+    const headless = this.options.fileExists(
+      join(dirname(layout.manifestPath), 'headless.json'),
+    )
+    if (!headless && this.options.fileExists(layout.manifestPath)) {
       return { layout, materialization: null }
     }
     const possible = await canMaterialize(
@@ -245,7 +250,7 @@ export class ChipViewerSnapshotResolver {
     // Canonicalize before the final existence check and synchronous in-flight lookup.
     const workspace = possible ? await this.options.realPath(projectPath) : null
     const materialization =
-      workspace && !this.options.fileExists(layout.manifestPath)
+      workspace && (headless || !this.options.fileExists(layout.manifestPath))
         ? { workspace, step: layout.stepLabel }
         : null
     return { layout, materialization }

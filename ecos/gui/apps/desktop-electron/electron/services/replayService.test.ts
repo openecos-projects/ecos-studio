@@ -69,6 +69,105 @@ describe('Replay workspace boundary', () => {
     expect(await replaySettings(workspace)).toEqual({ enabled: true })
   })
 
+  it.each([false, true])(
+    'honors ECC’s effective Replay projection (%s)',
+    async (enabled) => {
+      await json(join(workspace, 'home/flow.json'), { options: { replay: { enabled } } })
+      if (enabled) await rm(join(workspace, 'home/params.toml'))
+      expect(await replaySettings(workspace)).toEqual({ enabled })
+    },
+  )
+
+  it.each([
+    ['eager', true],
+    ['lazy', true],
+    ['off', false],
+  ] as const)(
+    'gates projected and persisted Replay on geometry.mode=%s',
+    async (mode, enabled) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { mode, snapshot: !enabled } },
+      })
+      expect(await replaySettings(workspace)).toEqual({ enabled })
+      await rm(join(workspace, 'home/flow.json'))
+      await writeFile(
+        join(workspace, 'home/params.toml'),
+        `[params.replay]\nenabled = true\n[params.geometry]\nmode = "${mode}"\n`,
+      )
+      expect(await replaySettings(workspace)).toEqual({ enabled })
+    },
+  )
+
+  it.each(['unknown', false, null])(
+    'rejects invalid projected geometry.mode=%j even with a snapshot',
+    async (mode) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { mode, snapshot: true } },
+      })
+      await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry.mode')
+    },
+  )
+
+  it.each(['off', false, { snapshot: 'false' }])(
+    'rejects a malformed geometry projection: %j',
+    async (geometry) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry },
+      })
+      await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry')
+    },
+  )
+
+  it('rejects invalid geometry.mode in params.toml', async () => {
+    await writeFile(
+      join(workspace, 'home/params.toml'),
+      '[params.replay]\nenabled = true\n[params.geometry]\nmode = "headless"\n',
+    )
+    await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry.mode')
+  })
+
+  it.each([false, true])(
+    'gates projected Replay on legacy geometry.snapshot=%s',
+    async (snapshot) => {
+      await json(join(workspace, 'home/flow.json'), {
+        options: { replay: { enabled: true }, geometry: { snapshot } },
+      })
+      expect(await replaySettings(workspace)).toEqual({ enabled: snapshot })
+    },
+  )
+
+  it.each([false, true])(
+    'gates legacy Replay on geometry.snapshot=%s',
+    async (snapshot) => {
+      await json(join(workspace, 'home/flow.json'), { options: {} })
+      await writeFile(
+        join(workspace, 'home/params.toml'),
+        `[params.replay]\nenabled = true\n[params.geometry]\nsnapshot = ${snapshot}\n`,
+      )
+      expect(await replaySettings(workspace)).toEqual({ enabled: snapshot })
+    },
+  )
+
+  it('defaults legacy workspaces without Replay settings on when snapshots are enabled', async () => {
+    await json(join(workspace, 'home/flow.json'), { options: {} })
+    await writeFile(
+      join(workspace, 'home/params.toml'),
+      '[params.geometry]\nsnapshot = true\n',
+    )
+    expect(await replaySettings(workspace)).toEqual({ enabled: true })
+  })
+
+  it('validates legacy snapshot settings when the projection is not boolean', async () => {
+    await json(join(workspace, 'home/flow.json'), {
+      options: { replay: { enabled: 'true' } },
+    })
+    await writeFile(
+      join(workspace, 'home/params.toml'),
+      '[params.replay]\nenabled = true\n[params.geometry]\nsnapshot = "false"\n',
+    )
+    await expect(replaySettings(workspace)).rejects.toThrow('Invalid geometry.snapshot')
+  })
+
   it('defaults to enabled before home exists to match ECC', async () => {
     await rm(join(workspace, 'home'), { recursive: true })
     expect(await replaySettings(workspace)).toEqual({ enabled: true })
@@ -141,6 +240,7 @@ describe('Replay workspace boundary', () => {
     await json(flow, { steps: [] })
     await truncate(flow, 16 * 1024 * 1024 + 1)
     await expect(buildReplayCatalog(workspace)).rejects.toThrow('Replay document exceeds')
+    await rm(flow)
     await truncate(params, 16 * 1024 * 1024 + 1)
     await expect(replaySettings(workspace)).rejects.toThrow('Replay document exceeds')
   })

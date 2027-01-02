@@ -354,7 +354,8 @@ it('reuses existing project RTL from ecc.toml, filelist and nested subdirectorie
   expect(inspected.clockCandidates).toEqual(['clk'])
 })
 
-it('creates a new workspace inside an existing project without re-initializing the project', async () => {
+const projectGeometry = ['mode = "lazy"', 'snapshot = false']
+it.each(projectGeometry)('preserves the existing project’s %s', async (geometry) => {
   const proj = join(root, 'npc_proj')
   await mkdir(join(proj, 'rtl'), { recursive: true })
   await mkdir(join(proj, 'ws_0001'), { recursive: true })
@@ -362,7 +363,7 @@ it('creates a new workspace inside an existing project without re-initializing t
   await writeFile(join(proj, 'rtl', 'counter.v'), draft.files[0].content)
   await writeFile(
     join(proj, 'ecc.toml'),
-    `[design]\nname = "npc_proj"\ntop = "${draft.topModule}"\nrtl = ["rtl/counter.v"]\nclock_port = "clk"\nfrequency_mhz = 100\n[pdk]\nroot = "/pdk/ics55"\n[params.replay]\nenabled = false\n[params.sta]\nmax_parallel_corners = 2\n`,
+    `[design]\nname = "npc_proj"\ntop = "${draft.topModule}"\nrtl = ["rtl/counter.v"]\nclock_port = "clk"\nfrequency_mhz = 100\n[pdk]\nroot = "/pdk/ics55"\n[params.geometry]\n${geometry}\n[params.replay]\nenabled = false\n[params.sta]\nmax_parallel_corners = 2\n`,
   )
   await writeFile(
     join(proj, 'project.json'),

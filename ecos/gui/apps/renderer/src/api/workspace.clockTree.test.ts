@@ -21,11 +21,11 @@ function config(clockTree: boolean): WorkspaceConfig {
 
 describe('clock-tree workspace parameter projection', () => {
   it.each([false, true])(
-    'submits geometry.snapshot=%s independently of CTS and Replay',
+    'submits legacy geometry.snapshot=%s and gates Replay outside clock-tree stages',
     (enabled) => {
       const workspace = config(false)
       workspace.parameters.geometry_snapshot = enabled
-      workspace.parameters.replay_enabled = !enabled
+      workspace.parameters.replay_enabled = true
       workspace.flow_config = {
         start_step: 'pre_floorplan',
         end_step: 'pre_floorplan',
@@ -37,7 +37,7 @@ describe('clock-tree workspace parameter projection', () => {
       }).workspaceSpec
       expect(parameters).toMatchObject({
         'geometry.snapshot': enabled,
-        'replay.enabled': !enabled,
+        'replay.enabled': enabled,
       })
       expect(parameters).not.toHaveProperty('geometry.clock_tree')
     },
@@ -97,7 +97,7 @@ describe('clock-tree workspace parameter projection', () => {
     })
   })
 
-  it('omits the parameter when CTS is outside the selected flow range', () => {
+  it('includes the clock-tree preference for filler without CTS', () => {
     const workspaceConfig = config(true)
     workspaceConfig.flow_config = {
       start_step: 'route',
@@ -109,6 +109,33 @@ describe('clock-tree workspace parameter projection', () => {
       clock_tree: 'geometry.clock_tree',
     })
 
-    expect(options.workspaceSpec.parameters).not.toHaveProperty('geometry.clock_tree')
+    expect(options.workspaceSpec.parameters).toHaveProperty('geometry.clock_tree', true)
+  })
+
+  it.each(['post_floorplan', 'postFloorplan', 'cts', 'filler'])(
+    'keeps clock-tree preferences for %s alone even with geometry off',
+    (step) => {
+      const workspace = config(false)
+      workspace.parameters.geometry_mode = 'off'
+      workspace.flow_config = { start_step: step, end_step: step, steps: [step] }
+      const { parameters } = backendWorkspaceOptions(workspace, workspace.directory, {
+        geometry_mode: 'geometry.mode',
+        clock_tree: 'geometry.clock_tree',
+      }).workspaceSpec
+      expect(parameters).toMatchObject({
+        'geometry.mode': 'off',
+        'geometry.clock_tree': false,
+      })
+      if (step !== 'cts') expect(parameters).not.toHaveProperty('cts.max_fanout')
+    },
+  )
+
+  it('detects clock-tree stages inside a range without an enumerated step list', () => {
+    const workspace = config(true)
+    workspace.flow_config = { start_step: 'routing', end_step: 'harden', steps: [] }
+    const { parameters } = backendWorkspaceOptions(workspace, workspace.directory, {
+      clock_tree: 'geometry.clock_tree',
+    }).workspaceSpec
+    expect(parameters).toHaveProperty('geometry.clock_tree', true)
   })
 })

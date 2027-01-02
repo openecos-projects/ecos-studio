@@ -87,13 +87,29 @@ describe('headless snapshot resolution', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  it('re-resolves DRC sidecars and reuses the published snapshot on step switches', async () => {
+  it('asks ECC to revalidate a published headless manifest on every open', async () => {
     for (const fixed of [false, true]) {
       const inputs = await resolver.resolveSaved(root, 'drc', 'view', fixed)
       expect(inputs.drcDataPath).toBe(join(geometry, 'records'))
     }
-    expect(materialize).toHaveBeenCalledTimes(1)
+    expect(materialize).toHaveBeenCalledTimes(2)
     expect(materialize).toHaveBeenCalledWith(root, 'drc')
+  })
+
+  it('opens an eager manifest without invoking materialization', async () => {
+    await materialize()
+    materialize.mockClear()
+    await rm(join(geometry, 'headless.json'))
+    await resolver.resolveSaved(root, 'drc', 'view')
+    expect(materialize).not.toHaveBeenCalled()
+  })
+
+  it('does not use a stale manifest if ECC rejects its sidecars', async () => {
+    await materialize()
+    materialize.mockRejectedValueOnce(new Error('invalid sidecars'))
+    await expect(resolver.resolveSaved(root, 'drc', 'view')).rejects.toThrow(
+      'invalid sidecars',
+    )
   })
 
   it.each([

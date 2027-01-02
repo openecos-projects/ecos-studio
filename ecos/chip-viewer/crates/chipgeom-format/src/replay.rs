@@ -31,6 +31,27 @@ pub struct Object {
     pub attributes: BTreeMap<String, serde_json::Value>,
 }
 
+impl Object {
+    /// Signal routing is replaced as a group; clock, power and pin shapes survive.
+    pub fn is_signal_routing(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "wire"
+                | "via"
+                | "guide"
+                | "route_patch"
+                | "access_point"
+                | "access_candidate"
+                | "route_congestion"
+                | "route_violation"
+                | "route_region"
+        ) && self
+            .attributes
+            .get("net_kind")
+            .is_none_or(|kind| kind == "signal")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Frame {
     #[serde(default)]
@@ -43,6 +64,8 @@ pub struct Frame {
     pub path: String,
     #[serde(default)]
     pub encoding: Option<String>,
+    #[serde(default)]
+    pub geometry_ref: Option<String>,
     #[serde(default)]
     pub logical: Option<String>,
     pub checkpoint: bool,
@@ -73,7 +96,7 @@ pub struct Fingerprint {
     pub sha256: String,
 }
 
-/// Same-step geometry reference. Every native side file is content-verified.
+/// Bundle-relative geometry reference. Every native side file is content-verified.
 #[derive(Clone, Debug, Deserialize)]
 pub struct SharedGeometry {
     pub manifest: String,
@@ -109,6 +132,8 @@ pub struct Manifest {
     #[serde(default)]
     pub shared_geometry: Option<SharedGeometry>,
     #[serde(default)]
+    pub input_geometry: Option<SharedGeometry>,
+    #[serde(default)]
     pub capabilities: serde_json::Value,
     #[serde(default)]
     pub clock_tree_manifest: Option<String>,
@@ -137,6 +162,8 @@ pub struct Delta {
     pub checkpoint: bool,
     #[serde(default)]
     pub base_checkpoint: Option<usize>,
+    #[serde(default)]
+    pub replace_scope: Option<String>,
     pub upsert: Arc<BTreeMap<String, Arc<Object>>>,
     pub remove: Vec<String>,
     #[serde(default)]
@@ -172,8 +199,23 @@ pub struct Scene {
     pub restored: Arc<BTreeSet<String>>,
 }
 
+impl Delta {
+    /// Validate before resolving a relative checkpoint or mutating a live scene.
+    pub fn validate_replace_scope(&self) -> Result<(), &'static str> {
+        match self.replace_scope.as_deref() {
+            None => Ok(()),
+            Some("routing") if self.checkpoint && self.base_checkpoint.is_none() => {
+                Err("Independent Replay checkpoint cannot have replace_scope")
+            }
+            Some("routing") => Ok(()),
+            Some(_) => Err("Unknown Replay replace_scope"),
+        }
+    }
+}
+
 impl Scene {
     pub fn apply(&mut self, delta: Delta) -> Result<(), &'static str> {
+        delta.validate_replace_scope()?;
         if delta.base_checkpoint.is_some() {
             return Err("Replay checkpoint base was not resolved");
         }
@@ -232,8 +274,14 @@ impl Scene {
             // A checkpoint already owns a complete ordered map. Move it rather
             // than reinserting every object into another tree on each seek.
             self.objects = delta.upsert;
-        } else if !delta.remove.is_empty() || !delta.upsert.is_empty() {
+        } else if delta.replace_scope.is_some()
+            || !delta.remove.is_empty()
+            || !delta.upsert.is_empty()
+        {
             let objects = Arc::make_mut(&mut self.objects);
+            if delta.replace_scope.as_deref() == Some("routing") {
+                objects.retain(|_, object| !object.is_signal_routing());
+            }
             for key in delta.remove {
                 objects.remove(&key);
             }
@@ -302,6 +350,7 @@ mod tests {
             base_revision: sequence as i64 - 1,
             checkpoint,
             base_checkpoint: None,
+            replace_scope: None,
             upsert: Arc::new(BTreeMap::from([(
                 "a".into(),
                 Arc::new(Object {
@@ -327,6 +376,75 @@ mod tests {
             restored: Default::default(),
         }
     }
+    #[test]
+    fn routing_only_clear_protects_non_signal_nets_and_rejects_bad_scopes_atomically() {
+        use serde_json::json;
+        let mut initial = delta(0, true, 0);
+        for kind in [
+            "wire",
+            "via",
+            "guide",
+            "route_patch",
+            "access_point",
+            "access_candidate",
+            "route_congestion",
+            "route_violation",
+            "route_region",
+            "macro",
+            "pdn",
+            "pin",
+        ] {
+            for net in [
+                None,
+                Some("signal"),
+                Some("clock"),
+                Some("power"),
+                Some("pin"),
+            ] {
+                let mut value = json!({"kind":kind,"bbox":[0,0,1,1]});
+                if let Some(net) = net {
+                    value["net_kind"] = net.into();
+                }
+                Arc::make_mut(&mut initial.upsert).insert(
+                    format!("{kind}:{}", net.unwrap_or_default()),
+                    serde_json::from_value(value).unwrap(),
+                );
+            }
+        }
+        let mut scene = Scene::default();
+        scene.apply(initial).unwrap();
+        let before = scene.clone();
+        let mut update = Delta {
+            sequence: 1,
+            base_revision: 0,
+            replace_scope: Some("routing".into()),
+            ..Default::default()
+        };
+        for (scope, checkpoint) in [("anything", false), ("routing", true)] {
+            let invalid = Delta {
+                checkpoint,
+                replace_scope: Some(scope.into()),
+                ..update.clone()
+            };
+            assert!(scene.apply(invalid).unwrap_err().contains("replace_scope"));
+            assert_eq!(scene, before);
+        }
+        update.translate.insert("a".into(), [3, 4]);
+        scene.apply(update).unwrap();
+        assert_eq!(scene.objects["a"].bbox, [3, 4, 13, 14]);
+        for (id, object) in before.objects.iter() {
+            let protected = matches!(object.kind.as_str(), "instance" | "macro" | "pdn" | "pin")
+                || matches!(
+                    object
+                        .attributes
+                        .get("net_kind")
+                        .and_then(serde_json::Value::as_str),
+                    Some("clock" | "power" | "pin")
+                );
+            assert_eq!(scene.objects.contains_key(id), protected, "{id}");
+        }
+    }
+
     #[test]
     fn translation_checks_removal_conflicts_without_mutating_the_scene() {
         let mut scene = Scene::default();

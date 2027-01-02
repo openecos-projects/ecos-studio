@@ -2,7 +2,10 @@
 use super::large_frame::{fnv_update, LargeFramePolicy, SamplingSummary, FNV_OFFSET};
 use anyhow::{ensure, Context, Result};
 use chip_view_db::{ChipViewDb, OwnerLocalInfo, PrimitiveRef, ShapeGeometry};
-use chipgeom_format::{replay::Object, OwnerType, Rect32, ShapeState};
+use chipgeom_format::{
+    replay::{Object, Orientation},
+    OwnerType, Rect32, ShapeState,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -42,6 +45,29 @@ pub(super) fn hydrate(db: &ChipViewDb) -> Result<Objects> {
 pub(super) fn hydrate_with_policy(
     db: &ChipViewDb,
     policy: &LargeFramePolicy,
+    alive: &impl Fn() -> bool,
+) -> Result<(Objects, SamplingSummary)> {
+    hydrate_snapshot(db, policy, SnapshotUse::Static, alive)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotUse {
+    Static,
+    Physical,
+}
+
+pub(super) fn hydrate_physical(
+    db: &ChipViewDb,
+    policy: &LargeFramePolicy,
+    alive: &impl Fn() -> bool,
+) -> Result<(Objects, SamplingSummary)> {
+    hydrate_snapshot(db, policy, SnapshotUse::Physical, alive)
+}
+
+fn hydrate_snapshot(
+    db: &ChipViewDb,
+    policy: &LargeFramePolicy,
+    usage: SnapshotUse,
     alive: &impl Fn() -> bool,
 ) -> Result<(Objects, SamplingSummary)> {
     ensure!(alive(), "Seek superseded");
@@ -84,6 +110,23 @@ pub(super) fn hydrate_with_policy(
             })
             .collect()
     };
+    // A regular wire or via can belong to a protected clock or supply net.
+    let mut protected_nets = HashMap::new();
+    if usage == SnapshotUse::Physical {
+        let endpoints = db
+            .connectivity_metadata()
+            .iter()
+            .map(|p| (p.net_name.as_str(), p.net_kind.as_str()));
+        let nets = db
+            .net_metadata()
+            .iter()
+            .map(|n| (n.name.as_str(), n.kind.as_str()));
+        for (name, kind) in endpoints.chain(nets) {
+            if matches!(kind, "clock" | "power" | "ground" | "pin") {
+                protected_nets.insert(name, kind);
+            }
+        }
+    }
     let mut instances = HashMap::new();
     let mut pin_averages = HashMap::<(u32, &str), PinAverage>::new();
     let mut ordinals = HashMap::new();
@@ -155,7 +198,9 @@ pub(super) fn hydrate_with_policy(
             b.lx <= b.hx && b.ly <= b.hy,
             "Invalid shared geometry bounds"
         );
-        if policy.is_sampled() {
+        // Static analysis can sample before payload decoding. Physical frames
+        // must use the same canonical keys (including ordinals) as patch removals.
+        if policy.is_sampled() && (usage == SnapshotUse::Static || kind == "track_grid") {
             let hash = match kind {
                 "via" | "wire" | "route_patch" => {
                     let mut hash = fnv_update(FNV_OFFSET, &[owner.owner_type]);
@@ -187,11 +232,15 @@ pub(super) fn hydrate_with_policy(
         let id = if kind == "instance" {
             let info = db.owner_local_name(owner).and_then(OwnerLocalInfo::parse);
             let master = match reference {
-                PrimitiveRef::InstanceBBox(i) => snapshot.name_by_id(
-                    snapshot.master_geometries()
-                        [snapshot.instances()[i as usize].master_id as usize]
-                        .name_id,
-                ),
+                PrimitiveRef::InstanceBBox(i) => {
+                    let placement = &snapshot.instances()[i as usize];
+                    // Snapshot codes are not numeric IdbOrient values.
+                    object.orient = chipgeom_format::orient_name(placement.orient)
+                        .map(|name| Orientation::Name(name.into()));
+                    snapshot.name_by_id(
+                        snapshot.master_geometries()[placement.master_id as usize].name_id,
+                    )
+                }
                 _ => None,
             };
             if let Some(master) = master.or_else(|| info.as_ref().and_then(|i| i.field("master"))) {
@@ -217,14 +266,19 @@ pub(super) fn hydrate_with_policy(
             object.layer = layers
                 .get(&layer_id)
                 .map_or_else(|| layer_id.to_string(), |s| s.to_string());
-            if kind == "via" {
+            if matches!(kind, "wire" | "via") {
                 let parent = OwnerType::from_raw((owner.owner_id >> 56) as u8);
-                let net_kind = match parent {
-                    Some(OwnerType::NetWireSegment) => "signal",
-                    Some(OwnerType::SpecialWireSegment) => "power",
-                    _ => "pin",
+                let net_kind = match (kind, parent) {
+                    ("wire", _) => protected_nets.get(name).copied(),
+                    (_, Some(OwnerType::NetWireSegment)) => {
+                        Some(protected_nets.get(name).copied().unwrap_or("signal"))
+                    }
+                    (_, Some(OwnerType::SpecialWireSegment)) => Some("power"),
+                    _ => Some("pin"),
                 };
-                object.attributes.insert("net_kind".into(), net_kind.into());
+                if let Some(net_kind) = net_kind {
+                    object.attributes.insert("net_kind".into(), net_kind.into());
+                }
             }
             if let Some(ShapeGeometry::Line(line)) = match reference {
                 PrimitiveRef::FlatShape(i) => Some(db.shape_geometry(&snapshot.shapes()[i])),
@@ -241,6 +295,10 @@ pub(super) fn hydrate_with_policy(
                 _ => shape_key(&object, &mut ordinals)?,
             }
         };
+        if usage == SnapshotUse::Physical && !policy.keep_key(kind, &id) {
+            summary.record_dropped(kind);
+            continue;
+        }
         summary.record_kept();
         objects.insert(id, Arc::new(object));
     }
@@ -302,20 +360,41 @@ fn shape_key(object: &Object, ordinals: &mut HashMap<u64, usize>) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Flat snapshots have no placement orientation. Check that this is the
+    // only added field and that it agrees with the instanced placement table.
+    fn assert_snapshot_parity(flat: &Objects, instanced: &Objects, db: &ChipViewDb) {
+        assert_eq!(flat.len(), instanced.len());
+        let snap = db.snapshot();
+        let orientations: HashMap<_, _> = snap
+            .instances()
+            .iter()
+            .map(|p| {
+                (
+                    snap.name_by_id(p.name_id).unwrap(),
+                    chipgeom_format::orient_name(p.orient),
+                )
+            })
+            .collect();
+        for (key, original) in flat.iter() {
+            let actual = &instanced[key];
+            if matches!(original.kind.as_str(), "macro" | "instance") {
+                let mut expected = original.as_ref().clone();
+                expected.orient =
+                    orientations[original.name.as_str()].map(|name| Orientation::Name(name.into()));
+                assert_eq!(actual.as_ref(), &expected, "{key}");
+            } else {
+                assert_eq!(actual, original, "{key}");
+            }
+        }
+    }
+
     #[test]
     fn v2_replay_reconstructs_cells_ports_halos_grids_and_individual_via_parts() {
         crate::v2_fixture::pair(|flat, instanced| {
             let a = hydrate(&flat).unwrap();
             let b = hydrate(&instanced).unwrap();
-            assert_eq!(a.len(), b.len());
+            assert_snapshot_parity(&a, &b, &instanced);
             assert_eq!(flat.stats().shape_count, instanced.stats().shape_count);
-            for (key, object) in a.iter() {
-                assert_eq!(
-                    serde_json::to_value(object.as_ref()).unwrap(),
-                    serde_json::to_value(b[key].as_ref()).unwrap(),
-                    "{key}"
-                );
-            }
             assert_eq!(b["inst:U1"].kind, "macro");
             assert_eq!(
                 b["inst:U1"].attributes["pins"]["A"],
@@ -384,7 +463,7 @@ mod tests {
             let h1 = hydrate(&db1).unwrap();
             let h2 = hydrate(&db2).unwrap();
             assert_eq!(h1.len(), h2.len(), "{name} replay hydrate object count");
-            assert_eq!(h1, h2, "{name} replay hydrate object map mismatch");
+            assert_snapshot_parity(&h1, &h2, &db2);
 
             let cat1 =
                 crate::replay::macro_io::MacroIoCatalog::from_db(&db1, &HashMap::new(), &|| true)

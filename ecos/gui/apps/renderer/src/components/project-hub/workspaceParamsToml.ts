@@ -238,7 +238,9 @@ export function parseWorkspaceParamsToml(content: string): Record<string, unknow
         : section.startsWith('params.')
           ? section.slice('params.'.length)
           : section
-    const fullKey = normalizedSection ? `${normalizedSection}.${rawKey}` : rawKey
+    const fullKey = normalizedSection
+      ? `${normalizedSection}.${rawKey}`
+      : rawKey.replace(/^params\./, '')
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
       flattenObject(parsed as Record<string, unknown>, fullKey, result)
     } else {
