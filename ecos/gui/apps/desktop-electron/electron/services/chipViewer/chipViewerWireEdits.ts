@@ -1,12 +1,16 @@
+import { basename, dirname } from 'node:path'
 import {
-  eccCliFlowStepId,
   type EccLayoutEditApplyRequest,
   type EccLayoutEditApplyResult,
   type EccLayoutEditPatch,
   type EccLayoutEditVerifyRequest,
   type EccLayoutEditVerifyResult,
 } from '@ecos-studio/shared'
-import { resolveChipViewerEditDomain } from './chipViewerEditDomain'
+import {
+  chipViewerEccStepId,
+  chipViewerStepsMatch,
+  resolveChipViewerEditDomain,
+} from './chipViewerEditDomain'
 
 export interface WireEditRuntime {
   applyLayoutWireEdits?(
@@ -76,7 +80,10 @@ export async function handleWireControl(
     context.dirty = false
     return { ...reply, accepted: true, dirty: false, message: 'Discarded wire edits' }
   }
-  const step = eccCliFlowStepId(context.step)
+  const step = chipViewerEccStepId(context.step)
+  const sessionStepDirectory = context.geometryManifestPath
+    ? basename(dirname(dirname(dirname(context.geometryManifestPath))))
+    : undefined
   if (
     !patch ||
     patch.schema_version !== 1 ||
@@ -84,7 +91,11 @@ export async function handleWireControl(
     !Array.isArray(patch.ops)
   )
     throw new Error('Expected a version 1 layout edit patch')
-  if (patch.step !== undefined && eccCliFlowStepId(patch.step) !== step)
+  if (
+    patch.step !== undefined &&
+    (!chipViewerStepsMatch(context.step, patch.step, sessionStepDirectory) ||
+      chipViewerEccStepId(patch.step) !== step)
+  )
     throw new Error('Patch step does not match the open snapshot')
   if (
     !patch.ops.every(

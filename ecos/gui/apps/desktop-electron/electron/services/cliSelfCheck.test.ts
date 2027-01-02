@@ -70,10 +70,15 @@ describe('parseVersionFromSelfCheckDetail', () => {
     expect(parseVersionFromSelfCheckDetail('/tools/ecc/1.2.3')).toBeNull()
     expect(pdkFailureSummary(detail)).toContain('Ambiguous PDK manifests')
     expect(pdkFailureSummary(detail)).not.toMatch(/2026|\[/)
-    expect(pdkFailureSummary('pdk failed: [{')).toContain('请检查')
+    expect(pdkFailureSummary('pdk failed: [{')).toContain('Check the PDK root')
     expect(pdkFailureSummary('[{"error":"missing checksum"}]')).toContain(
       'missing checksum',
     )
+    const timeoutSummary = pdkFailureSummary('verification timed out (600000 ms)')
+    expect(timeoutSummary).toBe(
+      'PDK verification failed: verification timed out (600000 ms). Check the PDK root and checksum manifest, then retry.',
+    )
+    expect(timeoutSummary).not.toMatch(/\p{Script=Han}/u)
   })
 
   it('returns null when no version is present or suffixes are malformed', () => {
@@ -132,7 +137,7 @@ describe('ADR-D7 compatibility', () => {
     )
     expect(result).toMatchObject({
       ok: false,
-      detail: expect.stringMatching(/actual.*缺少文件.*io.lib/),
+      detail: expect.stringMatching(/actual.*missing files: io\.lib/),
     })
   })
 

@@ -4,11 +4,15 @@ import { isAbsolute } from 'node:path'
 import type { ManualPdkConfiguration } from '@ecos-studio/shared'
 import { EccCliCommandError, type EccCliProcess } from './cliProcess'
 
+export const DEFAULT_PDK_VERIFY_TIMEOUT_MS = 600_000
+
 export function pdkVerifyTimeout(env: NodeJS.ProcessEnv = process.env) {
   const ms = Number(
     env.ECOS_PDK_VERIFY_TIMEOUT_MS ?? process.env.ECOS_PDK_VERIFY_TIMEOUT_MS,
   )
-  return Number.isSafeInteger(ms) && ms > 0 && ms <= 2_147_483_647 ? ms : 120_000
+  return Number.isSafeInteger(ms) && ms > 0 && ms <= 2_147_483_647
+    ? ms
+    : DEFAULT_PDK_VERIFY_TIMEOUT_MS
 }
 
 // Resource Manager and the external CLI self-check run in the same process.

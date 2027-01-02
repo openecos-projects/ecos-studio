@@ -2152,6 +2152,89 @@ describe('ChipViewerService', () => {
     }
   })
 
+  it('surfaces ECC JSON reason and remediation instead of raw CLI command on materialization failure', async () => {
+    const { project, workspace, def } = await createMaterializationProject()
+    const binaries = devChipViewerPaths()
+    const execFile = vi.fn(async () => {
+      throw Object.assign(
+        new Error(
+          `Command failed: ${binaries.ecc} chipview --project ${project} --workspace ws-42 --step ${STEP_NAME} --materialize-only --json`,
+        ),
+        {
+          stdout: JSON.stringify([
+            {
+              kind: 'error',
+              code: 'chipview_geometry_invalid',
+              reason: 'Cannot reconstruct DRC display from DEF',
+              remediation:
+                'rerun the selected flow step to regenerate its geometry snapshot',
+            },
+          ]),
+          stderr: '',
+        },
+      )
+    })
+    const { service } = createService({
+      existingPaths: [binaries.cargoManifest, binaries.viewer, def],
+      resolveEccExecutable: () => binaries.ecc,
+      stepInfoResult: {
+        id: 'layout',
+        step: STEP_NAME,
+        response: 'available',
+        info: { def },
+        missing: [],
+        message: [],
+      },
+      execFile,
+      fileExists: () => false,
+    })
+    try {
+      await expect(
+        service.open({ projectPath: workspace, step: STEP_NAME, mode: 'view' }),
+      ).rejects.toThrow(
+        'Cannot reconstruct DRC display from DEF. Rerun the selected flow step to regenerate its geometry snapshot.',
+      )
+    } finally {
+      await service.dispose()
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
+  it('strips raw Command failed prefixes when materialization fails without structured JSON', async () => {
+    const { project, workspace, def } = await createMaterializationProject()
+    const binaries = devChipViewerPaths()
+    const execFile = vi.fn(async () => {
+      throw Object.assign(
+        new Error(
+          `Command failed: ${binaries.ecc} chipview --project ${project} --workspace ws-42 --step ${STEP_NAME} --materialize-only --json`,
+        ),
+        { stdout: '', stderr: '' },
+      )
+    })
+    const { service } = createService({
+      existingPaths: [binaries.cargoManifest, binaries.viewer, def],
+      resolveEccExecutable: () => binaries.ecc,
+      stepInfoResult: {
+        id: 'layout',
+        step: STEP_NAME,
+        response: 'available',
+        info: { def },
+        missing: [],
+        message: [],
+      },
+      execFile,
+      fileExists: () => false,
+    })
+    try {
+      await expect(
+        service.open({ projectPath: workspace, step: STEP_NAME, mode: 'view' }),
+      ).rejects.toThrow(`Failed to materialize geometry for step ${STEP_NAME}.`)
+    } finally {
+      await service.dispose()
+      await rm(project, { recursive: true, force: true })
+    }
+  })
+
   it('reports missing standalone geometry without invoking ECC', async () => {
     const devBinaries = devChipViewerPaths()
     const { service, spawnProcess } = createService({

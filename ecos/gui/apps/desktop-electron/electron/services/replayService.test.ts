@@ -54,20 +54,57 @@ async function recording(directory = '05_placement_placeopt'): Promise<string> {
 }
 
 describe('Replay workspace boundary', () => {
-  it('reads the CLI-owned flag and defaults missing settings off', async () => {
+  it('reads the CLI-owned flag and defaults missing settings on to match ECC', async () => {
     expect(await replaySettings(workspace)).toEqual({ enabled: true })
     await writeFile(
       join(workspace, 'home/params.toml'),
       '[params.replay]\nenabled = false\n',
     )
     expect(await replaySettings(workspace)).toEqual({ enabled: false })
+    await writeFile(join(workspace, 'home/params.toml'), '[params]\n')
+    expect(await replaySettings(workspace)).toEqual({ enabled: true })
+    await writeFile(join(workspace, 'home/params.toml'), '[params.replay]\n')
+    expect(await replaySettings(workspace)).toEqual({ enabled: true })
     await rm(join(workspace, 'home/params.toml'))
-    expect(await replaySettings(workspace)).toEqual({ enabled: false })
+    expect(await replaySettings(workspace)).toEqual({ enabled: true })
   })
 
-  it('defaults to disabled before home exists', async () => {
+  it('defaults to enabled before home exists to match ECC', async () => {
     await rm(join(workspace, 'home'), { recursive: true })
-    expect(await replaySettings(workspace)).toEqual({ enabled: false })
+    expect(await replaySettings(workspace)).toEqual({ enabled: true })
+  })
+
+  it.each([
+    '[params]\nreplay = 1979-05-27\n',
+    '[params]\nreplay = 07:32:00\n',
+    '[params]\nreplay = true\n',
+    '[params.replay]\nenabled = "true"\n',
+  ])('rejects malformed TOML replay settings (%s)', async (content) => {
+    await writeFile(join(workspace, 'home/params.toml'), content)
+    await expect(replaySettings(workspace)).rejects.toThrow(/Invalid Replay/)
+  })
+
+  it('builds a replay catalog when params.toml omits [params.replay]', async () => {
+    await writeFile(
+      join(workspace, 'home/params.toml'),
+      '[params.design]\nname = "gcd"\n',
+    )
+    await recording()
+    await json(join(workspace, 'home/flow.json'), {
+      steps: [
+        {
+          name: 'placement',
+          tool: 'placeopt',
+          directory: '05_placement_placeopt',
+          state: 'Success',
+        },
+      ],
+    })
+    const catalog = JSON.parse(
+      await readFile(await buildReplayCatalog(workspace), 'utf8'),
+    )
+    expect(catalog.steps).toHaveLength(1)
+    expect(catalog.steps[0]).toMatchObject({ name: 'placement' })
   })
 
   it.each(['{', 'null', '[]', 'directory'])(
@@ -390,4 +427,18 @@ it('accepts v2 only when the pointer and attempt schemas agree', async () => {
   await expect(buildReplayCatalog(workspace)).resolves.toBe(
     join(workspace, 'home/replay-view.json'),
   )
+})
+
+it('reconciles digest-matching step state.json before accepting Replay captures', async () => {
+  await recording('06_cts_placeopt')
+  const flowRaw =
+    '{"schema_version":3,"step_results_digest":"sha256:9284f696243aeea5195d2f18f3ef1ed1dad3917a67088d7ecf2caff8a9ae3d57","steps":[{"name":"cts","tool":"placeopt","directory":"06_cts_placeopt","state":"Success","peak memory (mb)":128.0,"info":{"execution":{"run_id":"r2"},"other":"ignored"}}]}'
+  await writeFile(join(workspace, 'home/flow.json'), flowRaw)
+  await json(join(workspace, '06_cts_placeopt/state.json'), {
+    schema_version: 1,
+    step: 'cts',
+    tool: 'placeopt',
+    state: 'Incomplete',
+  })
+  await expect(buildReplayCatalog(workspace)).rejects.toThrow('Replay attempt mismatch')
 })

@@ -1,98 +1,161 @@
 //! Additional CLI inputs: configured STA corners and the existing iPW report.
 use super::metrics::{array, lookup, number, Sources};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn safe_segment(value: &str) -> bool {
+    !value.is_empty() && !matches!(value, "." | "..") && !value.contains(['/', '\\', '\0'])
+}
+
+/// Mirror ECC `read_sta_published_corners`: distinguish an authoritative empty
+/// manifest (`Some(vec![])`) from missing, symlinked, or invalid metadata (`None`).
+fn read_published_corners(source: &mut Sources<'_>, sta: &str) -> Option<Vec<String>> {
+    let manifest = source.json_nofollow(&format!("{sta}/feature/sta_published_corners.json"))?;
+    let version_ok = manifest
+        .get("schema_version")
+        .and_then(|v| {
+            v.as_i64()
+                .map(|n| n == 1)
+                .or_else(|| v.as_f64().map(|n| n == 1.0))
+        })
+        .unwrap_or(false);
+    let entries = manifest.get("corners").and_then(Value::as_array)?;
+    if !version_ok {
+        return None;
+    }
+    let mut unique = BTreeSet::new();
+    for raw in entries {
+        let Some(label) = raw.as_str() else {
+            continue;
+        };
+        let Some((corner, rc)) = label.split_once('/') else {
+            continue;
+        };
+        if safe_segment(corner) && safe_segment(rc) {
+            unique.insert(format!("{corner}/{rc}"));
+        }
+    }
+    Some(unique.into_iter().collect())
+}
 
 pub(super) fn corners(source: &mut Sources<'_>) -> BTreeMap<String, Value> {
     let mut corners = BTreeMap::new();
-    for stage in ["Synth", "STA"] {
+    let sta = source.directory("STA", "sta_ecc");
+    let synth = source.directory("Synth", "Synthesis_yosys");
+    if source.step_has_current_results("STA") {
+        let published = read_published_corners(source, &sta);
+        let labels = if let Some(published_labels) = published {
+            if let Some(values) = source
+                .stages
+                .get("STA")
+                .and_then(|v| v["corners"].as_object())
+            {
+                for label in &published_labels {
+                    if let Some(payload) = values.get(label) {
+                        merge_corner(&mut corners, label.clone(), payload);
+                    }
+                }
+            }
+            published_labels
+        } else {
+            if let Some(values) = source
+                .stages
+                .get("STA")
+                .and_then(|v| v["corners"].as_object())
+            {
+                for (label, payload) in values {
+                    merge_corner(&mut corners, label.clone(), payload);
+                }
+            }
+            let config = source.json("config/sta_ecc.json").unwrap_or_default();
+            let mut discovered = vec![];
+            for group in array(&config["signoff"]) {
+                for (name, rcs) in group.as_object().into_iter().flatten() {
+                    let Some(liberty) = array(&config["liberty"])
+                        .iter()
+                        .find(|lib| lib["corner"] == *name)
+                    else {
+                        continue;
+                    };
+                    let temperature = number(&liberty["temperature"])
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| {
+                            liberty["temperature"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("unknown")
+                                .to_owned()
+                        })
+                        .replace('-', "m")
+                        .replace('.', "p");
+                    let rcs = rcs
+                        .as_str()
+                        .map(|s| vec![s])
+                        .unwrap_or_else(|| array(rcs).iter().filter_map(Value::as_str).collect());
+                    for rc in rcs {
+                        discovered.push(format!(
+                            "{}_{}/{}",
+                            safe(name),
+                            safe(&temperature),
+                            safe(rc)
+                        ));
+                    }
+                }
+            }
+            // Older snapshots record the configured matrix in the STA step artifact.
+            if discovered.is_empty() {
+                if let Some(sta_stage) = source.stages.get("STA") {
+                    discovered.extend(
+                        array(&sta_stage["sta"]["signoff_metrics"]["corners"])
+                            .iter()
+                            .filter_map(|c| c["sta_corner"].as_str().map(str::to_owned)),
+                    );
+                }
+            }
+            discovered
+        };
+        for label in labels {
+            if label
+                .split('/')
+                .any(|p| p.is_empty() || matches!(p, "." | "..") || p.contains('\\'))
+            {
+                continue;
+            }
+            let mut payload = source
+                .json(&format!("{sta}/feature/{label}/qor_summary.json"))
+                .unwrap_or_else(|| json!({}));
+            if let Some(text) = source.text(&format!("{sta}/report/{label}/qor_summary.rpt")) {
+                add_timing_report(&mut payload, &text);
+            }
+            if payload.as_object().is_some_and(|v| !v.is_empty()) {
+                merge_corner(&mut corners, label, &payload);
+            }
+        }
+    }
+    if corners.is_empty() && source.step_has_current_results("Synth") {
         if let Some(values) = source
             .stages
-            .get(stage)
+            .get("Synth")
             .and_then(|v| v["corners"].as_object())
         {
             for (label, payload) in values {
                 merge_corner(&mut corners, label.clone(), payload);
             }
         }
-    }
-    let config = source.json("config/sta_ecc.json").unwrap_or_default();
-    let mut labels = vec![];
-    for group in array(&config["signoff"]) {
-        for (name, rcs) in group.as_object().into_iter().flatten() {
-            let Some(liberty) = array(&config["liberty"])
-                .iter()
-                .find(|lib| lib["corner"] == *name)
-            else {
-                continue;
-            };
-            let temperature = number(&liberty["temperature"])
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| {
-                    liberty["temperature"]
-                        .as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("unknown")
-                        .to_owned()
-                })
-                .replace('-', "m")
-                .replace('.', "p");
-            let rcs = rcs
-                .as_str()
-                .map(|s| vec![s])
-                .unwrap_or_else(|| array(rcs).iter().filter_map(Value::as_str).collect());
-            for rc in rcs {
-                labels.push(format!(
-                    "{}_{}/{}",
-                    safe(name),
-                    safe(&temperature),
-                    safe(rc)
-                ));
+        if corners.is_empty() {
+            let mut payload = source
+                .json(&format!("{synth}/feature/post_synthesis/qor_summary.json"))
+                .unwrap_or_else(|| json!({}));
+            if let Some(text) = source
+                .text(&format!("{synth}/report/post_synthesis/qor_summary.rpt"))
+                .or_else(|| source.text(&format!("{synth}/report/qor_summary.rpt")))
+            {
+                add_timing_report(&mut payload, &text);
             }
-        }
-    }
-    // Older snapshots record the configured matrix in the STA step artifact.
-    if labels.is_empty() {
-        if let Some(sta) = source.stages.get("STA") {
-            labels.extend(
-                array(&sta["sta"]["signoff_metrics"]["corners"])
-                    .iter()
-                    .filter_map(|c| c["sta_corner"].as_str().map(str::to_owned)),
-            );
-        }
-    }
-    let sta = source.directory("STA", "sta_ecc");
-    let synth = source.directory("Synth", "Synthesis_yosys");
-    for label in labels {
-        if label
-            .split('/')
-            .any(|p| p.is_empty() || matches!(p, "." | "..") || p.contains('\\'))
-        {
-            continue;
-        }
-        let mut payload = source
-            .json(&format!("{sta}/feature/{label}/qor_summary.json"))
-            .unwrap_or_else(|| json!({}));
-        if let Some(text) = source.text(&format!("{sta}/report/{label}/qor_summary.rpt")) {
-            add_timing_report(&mut payload, &text);
-        }
-        if payload.as_object().is_some_and(|v| !v.is_empty()) {
-            merge_corner(&mut corners, label, &payload);
-        }
-    }
-    if corners.is_empty() {
-        let mut payload = source
-            .json(&format!("{synth}/feature/post_synthesis/qor_summary.json"))
-            .unwrap_or_else(|| json!({}));
-        if let Some(text) = source
-            .text(&format!("{synth}/report/post_synthesis/qor_summary.rpt"))
-            .or_else(|| source.text(&format!("{synth}/report/qor_summary.rpt")))
-        {
-            add_timing_report(&mut payload, &text);
-        }
-        if payload.as_object().is_some_and(|v| !v.is_empty()) {
-            corners.insert("POST_SYNTHESIS".into(), payload);
+            if payload.as_object().is_some_and(|v| !v.is_empty()) {
+                corners.insert("POST_SYNTHESIS".into(), payload);
+            }
         }
     }
     corners
@@ -132,41 +195,85 @@ fn safe(s: &str) -> String {
         })
         .collect()
 }
+struct QorSummaryRow {
+    wns: f64,
+    tns: f64,
+    nvp: f64,
+    freq: Option<f64>,
+    hold_wns: f64,
+    hold_tns: f64,
+    hold_nvp: f64,
+}
+
+fn parse_qor_summary_line(parts: &[&str]) -> Option<QorSummaryRow> {
+    let wns = parts[1].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    let tns = parts[2].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    let nvp = parts[3].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    let freq = if parts[4] == "~" {
+        None
+    } else {
+        let lower = parts[4].to_ascii_lowercase();
+        let trimmed = lower.strip_suffix("mhz").unwrap_or(&lower);
+        let value = trimmed
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.0)?;
+        Some(value)
+    };
+    let hold_wns = parts[5].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    let hold_tns = parts[6].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    let hold_nvp = parts[7].parse::<f64>().ok().filter(|n| n.is_finite())?;
+    Some(QorSummaryRow {
+        wns,
+        tns,
+        nvp,
+        freq,
+        hold_wns,
+        hold_tns,
+        hold_nvp,
+    })
+}
+
 fn add_timing_report(payload: &mut Value, text: &str) {
     let Some(object) = payload.as_object_mut() else {
         return;
     };
+    let mut first_clk = None;
+    let mut saw_summary = false;
+    let mut chosen = None;
     for line in text.lines() {
+        if line.trim_start().starts_with("Summary") {
+            saw_summary = true;
+        }
         let parts: Vec<_> = line.split_whitespace().collect();
-        if parts.len() < 8 || !(parts[0].starts_with("Summary") || parts[0].starts_with("clk")) {
+        if parts.len() < 8 || (parts[0] != "Summary" && !parts[0].starts_with("clk")) {
             continue;
         }
-        let values: Option<Vec<f64>> = parts[1..8]
-            .iter()
-            .map(|s| {
-                s.to_ascii_lowercase()
-                    .replace("mhz", "")
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite())
-            })
-            .collect();
-        if let Some(values) = values {
-            for (name, value) in [
-                "setup_wns",
-                "setup_tns",
-                "violating_endpoints_setup",
-                "frequency_mhz",
-                "hold_wns",
-                "hold_tns",
-                "violating_endpoints_hold",
-            ]
-            .into_iter()
-            .zip(values)
-            {
-                object.entry(name).or_insert(json!(value));
-            }
+        let Some(parsed) = parse_qor_summary_line(&parts) else {
+            continue;
+        };
+        if parts[0] == "Summary" {
+            chosen = Some(parsed);
             break;
+        }
+        if first_clk.is_none() {
+            first_clk = Some(parsed);
+        }
+    }
+    let Some(row) = chosen.or_else(|| (!saw_summary).then_some(first_clk).flatten()) else {
+        return;
+    };
+    for (name, value) in [
+        ("setup_wns", Some(row.wns)),
+        ("setup_tns", Some(row.tns)),
+        ("violating_endpoints_setup", Some(row.nvp)),
+        ("frequency_mhz", row.freq),
+        ("hold_wns", Some(row.hold_wns)),
+        ("hold_tns", Some(row.hold_tns)),
+        ("violating_endpoints_hold", Some(row.hold_nvp)),
+    ] {
+        if let Some(v) = value {
+            object.entry(name).or_insert(json!(v));
         }
     }
 }
@@ -189,11 +296,20 @@ pub(super) fn corner_value(corner: &Value, kind: &str, metric: &str) -> Option<f
 pub(super) fn power(source: &mut Sources<'_>) {
     let power = source.directory("Power", "powerAnalysis_ecc");
     let synth = source.directory("Synth", "Synthesis_yosys");
-    let text = source
-        .text(&format!("{power}/report/power_analysis.rpt"))
-        .or_else(|| source.text(&format!("{power}/report/powerAnalysis.rpt")))
-        .or_else(|| source.text(&format!("{power}/data/pw/power_reporter/power.rpt")))
-        .or_else(|| source.text(&format!("{synth}/report/power.rpt")));
+    let text = if source.step_has_current_results("Power") {
+        source
+            .text(&format!("{power}/report/power_analysis.rpt"))
+            .or_else(|| source.text(&format!("{power}/report/powerAnalysis.rpt")))
+            .or_else(|| source.text(&format!("{power}/data/pw/power_reporter/power.rpt")))
+    } else {
+        None
+    }
+    .or_else(|| {
+        source
+            .step_has_current_results("Synth")
+            .then(|| source.text(&format!("{synth}/report/power.rpt")))
+            .flatten()
+    });
     let Some(text) = text else {
         return;
     };

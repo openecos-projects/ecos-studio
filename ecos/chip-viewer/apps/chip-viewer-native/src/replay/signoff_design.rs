@@ -108,19 +108,26 @@ fn duration(n: Option<f64>) -> String {
     )
 }
 
+pub(super) fn reconcile_flow(root: &Path, flow: &Value) -> (Value, Vec<PathBuf>) {
+    metrics::reconcile_flow(root, flow)
+}
+
 pub(super) fn load(
     root: &Path,
     flow: Option<&Value>,
     snapshot: Option<&Value>,
     identity: &mut DesignSummary,
 ) -> DesignReport {
-    let flow = flow.cloned().unwrap_or_default();
+    let (flow, state_paths) = flow
+        .map(|doc| metrics::reconcile_flow(root, doc))
+        .unwrap_or_else(|| (Value::Null, vec![]));
     let mut source = Sources::new(
         root,
         snapshot
             .map(|s| s["parameters"].clone())
             .unwrap_or_default(),
     );
+    source.paths.extend(state_paths);
     source.collect(&flow);
     for (target, aliases) in [
         (&mut identity.name, ["design", "Design", "DESIGN_NAME"]),
@@ -179,18 +186,30 @@ pub(super) fn load(
             f("Total Nets", ""),
         ],
     );
+    let corner_rollup = |only_sta_corners: bool, kind: &str, metric: &str| {
+        let values: Vec<_> = corners
+            .iter()
+            .filter(|(name, _)| {
+                if only_sta_corners {
+                    name.as_str() != "POST_SYNTHESIS"
+                } else {
+                    name.as_str() == "POST_SYNTHESIS"
+                }
+            })
+            .filter_map(|(_, c)| sources::corner_value(c, kind, metric))
+            .collect();
+        if metric == "nvp" {
+            (!values.is_empty()).then(|| values.iter().sum())
+        } else {
+            values.into_iter().reduce(f64::min)
+        }
+    };
     let rollup = |label: &str, kind: &str, metric: &str| {
-        q(label).or_else(|| {
-            let values: Vec<_> = corners
-                .values()
-                .filter_map(|c| sources::corner_value(c, kind, metric))
-                .collect();
-            if metric == "nvp" {
-                (!values.is_empty()).then(|| values.iter().sum())
-            } else {
-                values.into_iter().reduce(f64::min)
-            }
-        })
+        source
+            .query_stage("STA", label)
+            .or_else(|| corner_rollup(true, kind, metric))
+            .or_else(|| q(label))
+            .or_else(|| corner_rollup(false, kind, metric))
     };
     let setup = rollup("Setup WNS", "setup", "wns");
     let hold = rollup("Hold WNS", "hold", "wns");

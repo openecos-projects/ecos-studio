@@ -63,6 +63,18 @@ export default {
   cliInstallerCardInstallTheEcosEccHostCommandTo:
     '安装 ecos-ecc 主机命令，即可从外部终端运行 ECC。',
   cliInstallerCardReinstall: '重新安装',
+  cliInstallerCardInstallShim: '安装命令入口',
+  cliInstallerCardReinstallShim: '重装命令入口',
+  cliInstallerCardRemoveShim: '移除命令入口',
+  cliInstallerCardPdkVerifyFailedAmbiguous:
+    'PDK 校验失败：Ambiguous PDK manifests。请检查 PDK 根目录与 sha256/ 下是否存在重复的校验清单。',
+  cliInstallerCardPdkVerifyFailedGeneric:
+    'PDK 校验失败。请检查 PDK 根目录和校验清单后重试。',
+  cliInstallerCardPdkVerifyFailedTimeout:
+    'PDK 校验失败：校验超时（{ms} ms）。请检查 PDK 根目录和校验清单后重试。',
+  cliInstallerCardPdkVerifyFailedMissingPrefix: 'PDK 校验失败：缺少文件：',
+  cliInstallerCardPdkVerifyFailedReasonPrefix: 'PDK 校验失败：',
+  cliInstallerCardPdkVerifyFailedSuffix: '。请检查 PDK 根目录和校验清单后重试。',
   cliInstallerCardSelfCheckFailed: '自检失败',
   cliInstallerCardShim: '命令入口',
   cliInstallerCardTheBundleIsInstalledButItsSelf:
@@ -903,7 +915,7 @@ export default {
   refresh: '刷新',
   resourceCount: '{count} 项资源',
   downloadSource: '下载来源',
-  mirrorAuto: '自动',
+  mirrorAuto: '自动（release.openecos.com / R2）',
   ecosLinuxRequired:
     'Studio 图形界面和版图视图可在当前平台原生运行。在本地使用 ECC、Yosys 和 ICS55 9T PDK 需要 Linux x86_64。',
   ecosRestored: '已恢复之前的配置。',
@@ -966,7 +978,7 @@ export default {
   ecosRetry: '可重试。',
   ecosPreserved: '已保留原环境。',
   ecosDone: '已完成',
-  mirrorCnb: 'CNB 镜像',
+  mirrorCnb: '中国镜像（CNB / R2）',
   allResources: '全部资源',
   frontendFlow: '前端流程',
   edaTools: 'EDA 工具',

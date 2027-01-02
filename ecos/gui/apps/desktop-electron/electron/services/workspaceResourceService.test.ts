@@ -114,9 +114,63 @@ describe('WorkspaceResourceService', () => {
           def: join(root, directory, 'output', 'gcd_' + name + '.def.gz'),
         },
       })
+      // Numbered / tool-suffixed directory IDs from Physical Analysis also resolve cleanly.
+      await expect(
+        service.resolveStepInfo({ step: directory, id: 'layout' }),
+      ).resolves.toMatchObject({
+        response: 'available',
+        step: name,
+        info: {
+          geometryManifest: manifest,
+          def: join(root, directory, 'output', 'gcd_' + name + '.def.gz'),
+        },
+      })
       expect(await service.latestLayoutStepForWorkspace(root)).toBe(name)
     },
   )
+
+  it('prefers exact ledger step and directory matches over normalized aliases and rejects unknown selectors', async () => {
+    const root = await tempWorkspace()
+    await writeWorkspace(root, [])
+    await writeJson(join(root, 'home/flow.json'), {
+      schema_version: 3,
+      steps: [
+        { name: 'route', tool: 'ecc', directory: '07_route_ecc', state: 'Success' },
+        {
+          name: 'routing',
+          tool: 'placeopt',
+          directory: '07_routing_placeopt',
+          state: 'Success',
+        },
+      ],
+    })
+    for (const dir of ['07_route_ecc', '07_routing_placeopt']) {
+      const geometry = join(root, dir, 'output/geometry')
+      await mkdir(geometry, { recursive: true })
+      await writeFile(join(geometry, 'geometry.manifest'), 'schema_version=2\n')
+    }
+    const service = new WorkspaceResourceService({
+      projectScopeProvider: provider(root),
+    })
+    await expect(
+      service.resolveStepInfo({ step: '07_routing_placeopt', id: 'layout' }),
+    ).resolves.toMatchObject({
+      response: 'available',
+      step: 'routing',
+      info: {
+        geometryManifest: join(
+          root,
+          '07_routing_placeopt',
+          'output/geometry/geometry.manifest',
+        ),
+      },
+    })
+    await expect(
+      service.resolveStepInfo({ step: 'routing_magic', id: 'layout' }),
+    ).resolves.toMatchObject({
+      response: 'missing',
+    })
+  })
   it('uses the latest available candidate geometry without changing the active scope', async () => {
     const root = await tempWorkspace()
     const active = provider(await tempWorkspace())

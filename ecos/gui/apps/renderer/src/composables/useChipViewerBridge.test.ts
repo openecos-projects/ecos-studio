@@ -196,4 +196,102 @@ describe('useChipViewerBridge', () => {
     wrapper.unmount()
     expect(disposeResumeFlow).toHaveBeenCalledTimes(1)
   })
+
+  it('matches directory-launched viewer states and selections against canonical dashboard steps', async () => {
+    const dirState: ChipViewerStateEvent = {
+      ...state,
+      mode: 'edit',
+      step: '07_routing_placeopt',
+      open: true,
+      editOpen: true,
+    }
+    const dirSelection: ChipViewerSelectionEvent = {
+      ...selection,
+      mode: 'edit',
+      step: '07_routing_placeopt',
+      netName: 'clk',
+    }
+    api.isOpen.mockResolvedValueOnce({
+      open: true,
+      state: dirState,
+      selection: dirSelection,
+    })
+    const { bridge, wrapper } = mountBridge('route')
+    await flushPromises()
+    expect(bridge.open.value).toBe(true)
+    expect(bridge.selection.value?.netName).toBe('clk')
+
+    const publishSelection = api.onSelectionChanged.mock.calls[0][0]
+    publishSelection({ ...dirSelection, step: 'routing', netName: 'rst_n' })
+    expect(bridge.selection.value?.netName).toBe('rst_n')
+
+    // Distinct routing directories keep independent state, dirty, and selection entries.
+    const publishState = api.onStateChanged.mock.calls[0][0]
+    const legacyState: ChipViewerStateEvent = {
+      ...state,
+      mode: 'edit',
+      step: '07_route_ecc',
+      open: true,
+      editOpen: true,
+      dirty: false,
+    }
+    publishState({ ...dirState, dirty: true })
+    publishSelection({ ...dirSelection, netName: 'clk' })
+    publishState(legacyState)
+    publishState({ ...legacyState, open: false })
+    expect(bridge.open.value).toBe(true)
+    expect(bridge.dirty.value).toBe(true)
+    expect(bridge.selection.value?.netName).toBe('clk')
+
+    // Distinct bare-name sessions (route vs routing) stay separate via stepDirectory,
+    // and simultaneous open editors prefer the exact displayed step name.
+    const bareRoute: ChipViewerStateEvent = {
+      ...state,
+      mode: 'edit',
+      step: 'route',
+      stepDirectory: '07_route_ecc',
+      open: true,
+      editOpen: true,
+      dirty: false,
+    }
+    const bareRouting: ChipViewerStateEvent = {
+      ...state,
+      mode: 'edit',
+      step: 'routing',
+      stepDirectory: '07_routing_placeopt',
+      open: true,
+      editOpen: true,
+      dirty: true,
+    }
+    const { bridge: routingBridge, wrapper: routingWrapper } = mountBridge('routing')
+    await flushPromises()
+    const pubState = api.onStateChanged.mock.calls.at(-1)![0]
+    const pubSel = api.onSelectionChanged.mock.calls.at(-1)![0]
+    pubState(bareRoute)
+    pubSel({
+      ...selection,
+      mode: 'edit',
+      step: 'route',
+      stepDirectory: '07_route_ecc',
+      netName: 'clk_legacy',
+    })
+    pubState(bareRouting)
+    pubSel({
+      ...selection,
+      mode: 'edit',
+      step: 'routing',
+      stepDirectory: '07_routing_placeopt',
+      netName: 'clk_placeopt',
+    })
+    // While both bare-name editors are open, displayed step `routing` shows `clk_placeopt`.
+    expect(routingBridge.open.value).toBe(true)
+    expect(routingBridge.dirty.value).toBe(true)
+    expect(routingBridge.selection.value?.netName).toBe('clk_placeopt')
+    pubState({ ...bareRoute, open: false })
+    expect(routingBridge.open.value).toBe(true)
+    expect(routingBridge.dirty.value).toBe(true)
+    expect(routingBridge.selection.value?.netName).toBe('clk_placeopt')
+    routingWrapper.unmount()
+    wrapper.unmount()
+  })
 })

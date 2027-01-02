@@ -98,6 +98,8 @@ export interface EngineeringTimingEnrichment {
   pathsByCorner: Record<string, EngineeringTimingPathSummary[]>
   cts: {
     available: boolean
+    /** True when a CTS geometry manifest or materializable DEF is present for Chip Viewer. */
+    layoutAvailable?: boolean
     bufferNum: number | null
     bufferArea: number | null
     maxLevel: number | null
@@ -110,6 +112,15 @@ export interface EngineeringTimingEnrichment {
     worstSkewNs: number | null
     worstLatencyNs: number | null
     targetUnmetCount: number | null
+    /** Clock-domain instance count from cts.db.json / qor_metrics.json (PlaceOpt). */
+    clockCellCount?: number | null
+    /** Clock-domain cell area (µm²) from cts.db.json / qor_metrics.json. */
+    clockCellArea?: number | null
+    /** PlaceOpt CTS internal timing estimates (ns) when available. */
+    setupWnsNs?: number | null
+    setupTnsNs?: number | null
+    holdWnsNs?: number | null
+    holdTnsNs?: number | null
     clocks: Array<{
       clock: string
       sinkCount: number

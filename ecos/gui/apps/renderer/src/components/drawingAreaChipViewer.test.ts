@@ -69,6 +69,11 @@ describe('drawing area chip viewer launch logic', () => {
       projectPath: '/work/gcd',
       step: 'route',
     })
+    expect(buildChipViewerOpenRequest('/work/gcd', 'routing')).toEqual({
+      mode: 'view',
+      projectPath: '/work/gcd',
+      step: 'routing',
+    })
     expect(buildChipViewerOpenRequest('/work/gcd', 'Macro Placement')).toEqual({
       mode: 'view',
       projectPath: '/work/gcd',

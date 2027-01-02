@@ -801,6 +801,8 @@ describe('ResourceManagerService', () => {
     const root = await createTempDir('ecc-matching-')
     const tool = {
       name: 'ecc',
+      description:
+        'Backend RTL-to-GDS compiler integrating Yosys, ECC-DreamPlace, ECC-Tools, and KLayout',
       versions: ['0.1.0-alpha.12', EXPECTED_ECC_BUNDLE_VERSION].map((version, index) => ({
         version,
         platforms: {
@@ -821,6 +823,8 @@ describe('ResourceManagerService', () => {
     })
     expect(await service.getResource('tool:ecc')).toMatchObject({
       available_versions: [EXPECTED_ECC_BUNDLE_VERSION],
+      description:
+        'Backend RTL-to-GDS compiler integrating Yosys, ECC-PlaceOpt, ECC-Tools, and KLayout',
       size: 101,
       actions: ['install'],
     })

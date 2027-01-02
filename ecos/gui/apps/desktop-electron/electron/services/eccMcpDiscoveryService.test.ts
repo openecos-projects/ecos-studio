@@ -63,8 +63,6 @@ describe('ecos-agent discovery', () => {
         'ecc-placeopt',
         'kepler-formal',
         'pdk:ics55',
-        'slang',
-        'verilator',
       ],
       command,
       launch: { command, prefixArgs: ['mcp'], source: 'override' },
@@ -117,19 +115,48 @@ describe('ecos-agent discovery', () => {
       'ecos-agent',
       JSON.stringify({ ...ready, missingCapabilities: ['ecc_fe', 'slang', 'pdk:ics55'] }),
     )
-    expect((await service.getStatus()).missingPrerequisites).toEqual([
-      'pdk:ics55',
-      'ecc-fe',
-      'slang',
-    ])
+    expect((await service.getStatus()).missingPrerequisites).toEqual(['pdk:ics55'])
     await fixture('ecos-agent', JSON.stringify(ready))
-    await rm(join(root, 'verilator'))
+    await rm(join(root, 'kepler-formal'))
     await writeFile(join(root, 'VERSION'), 'unrecognized-pdk')
     expect(await service.getStatus()).toMatchObject({
       availability: 'prerequisites_missing',
-      missingPrerequisites: ['pdk:ics55', 'verilator'],
+      missingPrerequisites: ['kepler-formal', 'pdk:ics55'],
       localAvailable: false,
     })
+  })
+
+  it('keeps backend-only Copilot and MCP ready when optional frontend tools (ecc-fe, slang, verilator) are absent', async () => {
+    const env = { PATH: root, ECC_PDK_ROOT: root }
+    const service = new EcosAgentDiscoveryService({ env })
+    for (const name of ['ecc', 'yosys', 'ecc-placeopt', 'kepler-formal']) {
+      await fixture(name)
+    }
+    await writeFile(join(root, 'VERSION'), 'ics55-v2\n')
+    await fixture(
+      'ecos-agent',
+      JSON.stringify({
+        ...probe,
+        backendAvailable: true,
+        frontendAvailable: false,
+        placeoptAvailable: true,
+        missingCapabilities: ['ecc-fe'],
+        eccVersion: 'ecc 0.2.0a2',
+      }),
+    )
+
+    const status = await service.getStatus()
+    expect(status).toMatchObject({
+      availability: 'ready',
+      prerequisitesReady: true,
+      missingPrerequisites: [],
+      localAvailable: true,
+      mcpSupported: true,
+      backendAvailable: true,
+      frontendAvailable: false,
+    })
+    expect(status.detail).toContain('Optional frontend tools not installed')
+    expect(status.detail).toContain('ecc-fe')
   })
 
   it.each([true, false])(
@@ -274,7 +301,7 @@ async function handshake(launch: AgentLaunch, env: NodeJS.ProcessEnv) {
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line).result)
-  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.2.0-alpha.2' })
+  expect(init.serverInfo).toEqual({ name: 'ecc-mcp', version: '0.2.0-alpha.2.post1' })
   expect(list.tools).toContainEqual(
     expect.objectContaining({ name: 'ecc_waveform_inspect' }),
   )
@@ -294,7 +321,7 @@ it('discovers the pinned submodule and completes a real MCP handshake without EC
     env: noBackend,
   }).getStatus()
   expect(status).toMatchObject({
-    agentVersion: '0.2.0-alpha.2',
+    agentVersion: '0.2.0-alpha.2.post1',
     contractMajor: 1,
     backendAvailable: false,
     cloudProxyAvailable: false,

@@ -173,9 +173,7 @@ impl ReplayApp {
             && self.position >= self.starts[self.step] + self.plans[self.step].seconds
             && self.pending.is_none()
             && self.error.is_empty()
-            && self.catalog.steps[self.step]
-                .name
-                .eq_ignore_ascii_case("harden")
+            && step_kind(&self.catalog.steps[self.step].name) == "harden"
     }
 
     fn show_harden_signoff(&self) -> bool {

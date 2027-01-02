@@ -6,7 +6,7 @@ import type {
 } from '@ecos-studio/shared'
 
 export function staleStepEvidence(detail: WorkspaceStepDetail) {
-  return detail.step.state !== 'succeeded' && detail.step.state !== 'skipped'
+  return detail.step.state === 'not-started' || detail.step.state === 'running'
     ? detail.staleEvidence
     : undefined
 }

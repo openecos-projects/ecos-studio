@@ -8,7 +8,10 @@ import {
   IncompatibleContract,
   type DiscoveryOptions,
 } from './agentDiscovery'
-import { missingAgentPrerequisites } from './agentPrerequisites'
+import {
+  missingAgentPrerequisites,
+  missingOptionalFrontendPrerequisites,
+} from './agentPrerequisites'
 
 interface Options extends DiscoveryOptions {
   pdkReady?(): boolean | Promise<boolean>
@@ -95,9 +98,20 @@ export class EcosAgentDiscoveryService {
         options.projectRoot,
         options.pdkReady,
       )
+      const missingFrontend = found
+        ? await missingOptionalFrontendPrerequisites(
+            found,
+            options.env,
+            options.projectRoot,
+          )
+        : []
       const prerequisitesReady = Boolean(found) && missingPrerequisites.length === 0
+      const frontendNote =
+        prerequisitesReady && missingFrontend.length > 0
+          ? `Optional frontend tools not installed (${missingFrontend.join(', ')}); backend RTL-to-GDS MCP and Copilot are ready.`
+          : null
       const detail = prerequisitesReady
-        ? (found?.detail ?? null)
+        ? [found?.detail, frontendNote].filter(Boolean).join(' ') || null
         : [
             found?.detail,
             'Missing local components: ' +

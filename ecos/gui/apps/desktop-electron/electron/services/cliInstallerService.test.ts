@@ -1059,11 +1059,13 @@ describe('CliInstallerService', () => {
     })
 
     // The shim on disk still execs the managed bundle; it must not count as
-    // an installed external shim even though we generated it.
+    // an installed external shim even though we generated it, while shimOwned
+    // stays true so the UI still lets the user remove the stale shim.
     const status = await externalService.status()
     expect(status.status).toBe('ready')
     expect(status.source).toBe('external')
     expect(status.shimPath).toBeNull()
+    expect(status.shimOwned).toBe(true)
 
     // And back in managed mode the reverse transition is stale too.
     const externalShim = await externalService.ensureBundle({ installShim: true })
@@ -1090,6 +1092,7 @@ describe('CliInstallerService', () => {
     expect(status.status).toBe('ready')
     expect(status.source).toBe('external')
     expect(status.shimPath).toBeNull()
+    expect(status.shimOwned).toBe(false)
     expect(status.error).toContain('Refusing to overwrite')
   })
 

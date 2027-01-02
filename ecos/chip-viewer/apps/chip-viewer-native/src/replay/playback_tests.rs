@@ -1377,3 +1377,18 @@ fn paused_frame_steps_seek_by_identity_and_loop_restarts_the_workspace() {
     assert_eq!(replay.position, 0.0);
     assert!(replay.playing);
 }
+
+#[test]
+fn harden_replay_complete_normalizes_numbered_harden_step() {
+    let fixture = Fixture::new();
+    let mut harden = stage_app(&fixture, "17_harden_ecc");
+    harden.complete = true;
+    harden.position = harden.starts[harden.step] + harden.plans[harden.step].seconds;
+    assert!(harden.harden_replay_complete());
+
+    let fixture_route = Fixture::new();
+    let mut route = stage_app(&fixture_route, "07_routing_placeopt");
+    route.complete = true;
+    route.position = route.starts[route.step] + route.plans[route.step].seconds;
+    assert!(!route.harden_replay_complete());
+}

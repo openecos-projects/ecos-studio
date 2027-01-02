@@ -97,6 +97,49 @@ describe('buildDashboardWorkspaceRows', () => {
     // ws_c has no metric points at all, so every cell falls back to pending.
     expect(rows[2].cells.every((cell) => cell.point.state === 'pending')).toBe(true)
   })
+
+  it('excludes skipped optional steps like LEC from progress so completed 17-step PlaceOpt runs show 100%', () => {
+    const placeoptSteps = [
+      'Synth',
+      'LEC',
+      'Floor',
+      'Place',
+      'CTS',
+      'Route',
+      'Filler',
+      'LVS',
+      'DRC',
+      'Antenna Check',
+      'Post-route LEC',
+      'RCX',
+      'STA',
+      'Power Analysis',
+      'EMIR',
+      'Harden',
+    ] as const
+    const project = projectFixture({
+      workspaces: [
+        workspaceFixture('ws_placeopt', {
+          steps: placeoptSteps.map((step) => ({
+            step,
+            status: step === 'LEC' ? 'skipped' : 'success',
+            label: step,
+            canCreateWorkspace: false,
+          })),
+        }),
+      ],
+    })
+
+    const [row] = buildDashboardWorkspaceRows(project, project.metricsRows, 'ws_placeopt')
+
+    expect(row).toMatchObject({
+      stepsDone: 15,
+      stepsTotal: 15,
+      stepsLabel: '15/15',
+      stepsPercent: 100,
+    })
+    expect(row.sortValues.progress).toBe(1)
+  })
 })
 
 describe('sortDashboardWorkspaceRows', () => {

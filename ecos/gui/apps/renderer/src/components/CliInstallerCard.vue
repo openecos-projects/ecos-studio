@@ -57,8 +57,15 @@
 
     <p v-if="state?.error" class="cli-installer__error selectable" role="alert">
       <template v-if="pdkFailure">
-        <span data-user-content>{{ pdkFailure[1] }}</span> —
-        <span>{{ runtimeText(pdkFailure[2]) }}</span>
+        <span data-user-content>{{ pdkFailure.root }}</span> —
+        <span
+          >{{ pdkFailure.prefix
+          }}<template v-if="pdkFailure.opaque"
+            >{{ pdkFailure.separator
+            }}<span data-user-content>{{ pdkFailure.opaque }}</span
+            >{{ pdkFailure.suffix }}</template
+          ></span
+        >
       </template>
       <template v-else>{{ state.error }}</template>
     </p>
@@ -80,7 +87,7 @@
         :disabled="actionsDisabled"
         @click="runUninstall"
       >
-        {{ t('uninstall') }}
+        {{ uninstallLabel }}
       </button>
     </div>
   </section>
@@ -99,14 +106,86 @@ import {
   type CliInstallerProgressEvent,
 } from '@/api/cliInstaller'
 
-const { t } = useI18n()
+const { locale, t } = useI18n()
 
 defineProps<{ compact?: boolean }>()
 const emit = defineEmits<{ refresh: [] }>()
 
 const state = ref<CliInstallState | null>(null)
 // cliSelfCheck prefixes PDK failures with the user's installation path.
-const pdkFailure = computed(() => state.value?.error?.match(/^(.+) — (PDK .+)$/))
+// Localize the surrounding failure wrapper separately from opaque ECC
+// diagnostics and filenames so dynamic failures localize in zh-CN too.
+const pdkFailure = computed(() => {
+  const match = state.value?.error?.match(/^(.+) — (PDK .+)$/)
+  if (!match) return null
+  const [, root, rawSummary] = match
+  const summary = rawSummary.trim()
+  if (
+    summary ===
+    'PDK verification failed: Ambiguous PDK manifests. Check the PDK root and sha256/ for duplicate checksum manifests.'
+  ) {
+    return {
+      root,
+      prefix: t('cliInstallerCardPdkVerifyFailedAmbiguous'),
+      separator: '',
+      opaque: null as string | null,
+      suffix: '',
+    }
+  }
+  if (
+    summary ===
+    'PDK verification failed. Check the PDK root and checksum manifest, then retry.'
+  ) {
+    return {
+      root,
+      prefix: t('cliInstallerCardPdkVerifyFailedGeneric'),
+      separator: '',
+      opaque: null as string | null,
+      suffix: '',
+    }
+  }
+  const withReason = summary.match(
+    /^PDK verification failed: (.+)\. Check the PDK root and checksum manifest, then retry\.$/,
+  )
+  if (withReason) {
+    const detail = withReason[1].trim()
+    const timeout = detail.match(/^verification timed out \((\d+) ms\)$/)
+    if (timeout) {
+      return {
+        root,
+        prefix: t('cliInstallerCardPdkVerifyFailedTimeout', { ms: timeout[1] }),
+        separator: '',
+        opaque: null as string | null,
+        suffix: '',
+      }
+    }
+    const separator = locale.value === 'zh-CN' ? '' : ' '
+    const missing = detail.match(/^missing files: (.+)$/)
+    if (missing) {
+      return {
+        root,
+        prefix: t('cliInstallerCardPdkVerifyFailedMissingPrefix'),
+        separator,
+        opaque: missing[1],
+        suffix: t('cliInstallerCardPdkVerifyFailedSuffix'),
+      }
+    }
+    return {
+      root,
+      prefix: t('cliInstallerCardPdkVerifyFailedReasonPrefix'),
+      separator,
+      opaque: detail,
+      suffix: t('cliInstallerCardPdkVerifyFailedSuffix'),
+    }
+  }
+  return {
+    root,
+    prefix: runtimeText(summary),
+    separator: '',
+    opaque: null as string | null,
+    suffix: '',
+  }
+})
 /** Latest non-terminal progress event; cleared on done/error/cancelled. */
 const activeJob = ref<CliInstallerProgressEvent | null>(null)
 const busy = ref(false)
@@ -179,13 +258,28 @@ const showInstall = computed(() => {
   )
 })
 
-const installLabel = computed(() =>
-  state.value?.status === 'ready' ? t('cliInstallerCardReinstall') : t('install'),
+const isExternal = computed(() => state.value?.source === 'external')
+
+const installLabel = computed(() => {
+  if (isExternal.value) {
+    return state.value?.shimPath
+      ? t('cliInstallerCardReinstallShim')
+      : t('cliInstallerCardInstallShim')
+  }
+  return state.value?.status === 'ready' ? t('cliInstallerCardReinstall') : t('install')
+})
+
+const uninstallLabel = computed(() =>
+  isExternal.value ? t('cliInstallerCardRemoveShim') : t('uninstall'),
+)
+
+const hasRemovableShim = computed(() =>
+  Boolean(state.value?.shimPath || state.value?.shimOwned),
 )
 
 const showUninstall = computed(() => {
   const status = state.value?.status
-  if (status === 'dev-wrapper') return Boolean(state.value?.shimPath)
+  if (status === 'dev-wrapper' || isExternal.value) return hasRemovableShim.value
   return status === 'ready' || status === 'self-check-failed'
 })
 

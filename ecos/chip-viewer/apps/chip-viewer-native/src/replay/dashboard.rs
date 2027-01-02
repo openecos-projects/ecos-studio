@@ -115,7 +115,13 @@ impl Dashboard {
             data.watch(workspace.join(name));
         }
         let flow = match optional(workspace, "home/flow.json") {
-            Ok(value) => value,
+            Ok(value) => value.map(|doc| {
+                let (reconciled, state_paths) = signoff_design::reconcile_flow(workspace, &doc);
+                for path in state_paths {
+                    data.watch(path);
+                }
+                reconciled
+            }),
             Err(error) => {
                 data.errors.push(format!("Flow: {error}"));
                 None
@@ -327,7 +333,7 @@ impl DesignSummary {
                 steps.iter().find(|step| {
                     step.get("name")
                         .and_then(Value::as_str)
-                        .is_some_and(|name| name.eq_ignore_ascii_case("harden"))
+                        .is_some_and(|name| super::step_kind(name) == "harden")
                 })
             })
             .and_then(|step| step.get("state"))

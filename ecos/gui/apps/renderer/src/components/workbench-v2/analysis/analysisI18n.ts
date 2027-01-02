@@ -1,3 +1,4 @@
+import { eccStepDirectoryKey } from '@ecos-studio/shared'
 import { analysisTabLabels } from '../workbenchV2I18n'
 import { useI18n, type Locale } from '@/i18n'
 import { stepToken } from '../workspaceJourney'
@@ -197,6 +198,7 @@ const labels = {
   delay: ['Delay (ns)', '延迟 (ns)'],
   arrival: ['Arrival (ns)', '到达时间 (ns)'],
   buffers: ['Buffers / area', '缓冲器总数 / 面积'],
+  clockCells: ['Clock cells / area', '时钟单元 / 面积'],
   levels: ['Maximum level', '最大层级'],
   bufferDepth: ['Buffer depth range', '缓冲器深度范围'],
   clockLength: ['Total / max clock wirelength', '时钟总 / 最大线长'],
@@ -416,7 +418,7 @@ const aliases: Record<string, AnalysisKey> = {
   io: 'io_pin_count',
 }
 export function analysisLabel(locale: Locale, id: string, fallback = id) {
-  const token = stepToken(id)
+  const token = eccStepDirectoryKey(id) ?? stepToken(id)
   const key = Object.prototype.hasOwnProperty.call(labels, id)
     ? id
     : Object.prototype.hasOwnProperty.call(aliases, token)

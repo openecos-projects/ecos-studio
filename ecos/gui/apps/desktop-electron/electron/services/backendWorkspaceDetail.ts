@@ -104,9 +104,10 @@ export function workspaceStepDetail(
       ? staleFlow.data.steps
       : []
   const staleStep = staleSteps.find((step) => sameStep(step.stepId, stepId))
-  // Stale evidence only exists when the predecessor actually committed a result
-  // for the invalidated step.
+  // Stale evidence only exists when the current step has not yet produced a
+  // terminal result (unstarted or running) and the predecessor committed one.
   if (
+    (flowStep.state === 'not-started' || flowStep.state === 'running') &&
     staleSnapshot &&
     staleFlow &&
     staleStep &&

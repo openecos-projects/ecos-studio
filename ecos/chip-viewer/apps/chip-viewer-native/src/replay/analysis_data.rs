@@ -7,7 +7,7 @@ use chipgeom_format::replay_analysis::Analysis;
 pub(super) fn belongs_to_step(step: &str, kind: &str) -> bool {
     match kind {
         "antenna" => super::step_kind(step) == "antennacheck",
-        "rcx" | "drc" => step.eq_ignore_ascii_case(kind),
+        "rcx" | "drc" => super::step_kind(step) == kind,
         _ => true,
     }
 }
@@ -149,9 +149,21 @@ mod tests {
     fn antenna_report_belongs_to_antenna_check_only() {
         assert!(belongs_to_step("antenna_check", "antenna"));
         assert!(belongs_to_step("Antenna Check", "antenna"));
+        assert!(belongs_to_step("11_antenna_check_ecc", "antenna"));
         for step in ["floorplan", "routing", "filler", "drc", "sta", "harden"] {
             assert!(!belongs_to_step(step, "antenna"));
         }
+    }
+
+    #[test]
+    fn drc_and_rcx_reports_normalize_numbered_and_tool_suffixed_steps() {
+        assert!(belongs_to_step("10_drc_ecc", "drc"));
+        assert!(belongs_to_step("DRC", "drc"));
+        assert!(!belongs_to_step("13_rcx_ecc", "drc"));
+        assert!(belongs_to_step("13_rcx_ecc", "rcx"));
+        assert!(belongs_to_step("RCX", "rcx"));
+        assert!(!belongs_to_step("10_drc_ecc", "rcx"));
+        assert!(!belongs_to_step("08_filler_ecc", "rcx"));
     }
 
     #[test]

@@ -15,7 +15,7 @@ import type {
   ChipViewerStateEvent,
   ChipViewerTheme,
 } from '@ecos-studio/shared'
-import { eccFlowStepKey } from '@ecos-studio/shared'
+import { eccFlowStepKey, eccStepDirectoryKey } from '@ecos-studio/shared'
 import { getOptionalDesktopApi } from '@/platform/desktop'
 
 function viewerApi() {
@@ -28,8 +28,30 @@ export const chipViewerActions = {
   syncTheme: (theme: ChipViewerTheme) => viewerApi()?.setTheme?.({ theme }),
 }
 
+function viewerStepKey(step: string): string {
+  return eccStepDirectoryKey(step) ?? eccFlowStepKey(step)
+}
+
 function sessionKey(event: ChipViewerStateEvent | ChipViewerSelectionEvent): string {
-  return `${event.mode}:${eccFlowStepKey(event.step)}`
+  if (event.stepDirectory) {
+    return `${event.mode}:dir:${event.stepDirectory.trim().toLowerCase()}`
+  }
+  const dirKey = eccStepDirectoryKey(event.step)
+  return `${event.mode}:${dirKey ? `dir:${event.step.trim().toLowerCase()}` : eccFlowStepKey(event.step)}`
+}
+
+function matchesDisplayedStep(
+  event: ChipViewerStateEvent,
+  displayedStep: string,
+): boolean {
+  const displayedDirKey = eccStepDirectoryKey(displayedStep)
+  if (displayedDirKey !== null && event.stepDirectory) {
+    return event.stepDirectory.trim().toLowerCase() === displayedStep.trim().toLowerCase()
+  }
+  if (eccStepDirectoryKey(event.step) !== null && displayedDirKey !== null) {
+    return event.step.trim().toLowerCase() === displayedStep.trim().toLowerCase()
+  }
+  return viewerStepKey(event.step) === viewerStepKey(displayedStep)
 }
 
 export function useChipViewerBridge(
@@ -41,18 +63,34 @@ export function useChipViewerBridge(
   const selections = shallowReactive(new Map<string, ChipViewerSelectionEvent>())
   const saving = shallowRef(false)
   const editOpen = shallowRef(false)
+  const preferredDirectory = shallowRef<string | undefined>(undefined)
   let hydration: Promise<void> | undefined
 
   const state = computed(() => {
     const step = toValue(displayedStep)
     const matching = [...states.values()].filter(
-      (event) =>
-        step === undefined || eccFlowStepKey(event.step) === eccFlowStepKey(step),
+      (event) => step === undefined || matchesDisplayedStep(event, step),
     )
+    const resolvedDir = preferredDirectory.value?.trim().toLowerCase()
+    const byDir =
+      resolvedDir !== undefined
+        ? matching.filter(
+            (event) => event.stepDirectory?.trim().toLowerCase() === resolvedDir,
+          )
+        : []
+    const exact =
+      step === undefined
+        ? []
+        : matching.filter(
+            (event) => event.step.trim().toLowerCase() === step.trim().toLowerCase(),
+          )
+    const preferred = byDir.length > 0 ? byDir : exact.length > 0 ? exact : matching
     return (
+      preferred.find((event) => event.open && event.mode === 'edit') ??
+      preferred.find((event) => event.open) ??
       matching.find((event) => event.open && event.mode === 'edit') ??
       matching.find((event) => event.open) ??
-      matching[matching.length - 1]
+      preferred[preferred.length - 1]
     )
   })
   const selection = computed(() => {
@@ -71,6 +109,7 @@ export function useChipViewerBridge(
         selections.clear()
         saving.value = false
         editOpen.value = false
+        preferredDirectory.value = undefined
         hydration = undefined
         const api = viewerApi()
         if (!path || !api) return
@@ -93,7 +132,22 @@ export function useChipViewerBridge(
         })
         const unsubscribeSelection = api.onSelectionChanged?.((event) => {
           if (!active || event.workspacePath !== canonicalPath) return
-          const key = sessionKey(event)
+          let key = sessionKey(event)
+          if (
+            !states.get(key)?.open &&
+            !event.stepDirectory &&
+            eccStepDirectoryKey(event.step) === null
+          ) {
+            const matchingOpen = [...states.values()].filter(
+              (candidate) =>
+                candidate.open &&
+                candidate.mode === event.mode &&
+                viewerStepKey(candidate.step) === viewerStepKey(event.step),
+            )
+            if (matchingOpen.length === 1) {
+              key = sessionKey(matchingOpen[0]!)
+            }
+          }
           receivedSelections.add(key)
           if (states.get(key)?.open) {
             selections.delete(key)
@@ -118,6 +172,9 @@ export function useChipViewerBridge(
               editOpen.value = status.state?.editOpen === true
             }
             if (!status.state || status.state.workspacePath !== canonicalPath) return
+            if (step !== undefined && status.state.stepDirectory) {
+              preferredDirectory.value = status.state.stepDirectory
+            }
             const key = sessionKey(status.state)
             if (!receivedStates.has(key)) applyState(status.state)
             if (

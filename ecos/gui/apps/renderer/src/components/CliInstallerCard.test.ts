@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CliInstallState } from '@ecos-studio/shared'
+import { useI18n } from '@/i18n'
 import CliInstallerCard from './CliInstallerCard.vue'
 
 const mocks = vi.hoisted(() => {
@@ -88,6 +89,51 @@ describe('CliInstallerCard', () => {
       'PDK verification failed. Check the PDK root directory',
     )
     wrapper.unmount()
+  })
+
+  it('localizes dynamic PDK verification failures in zh-CN while keeping diagnostics opaque', async () => {
+    const { setLocale } = useI18n()
+    setLocale('zh-CN')
+    try {
+      for (const [error, expectedText, expectedOpaque] of [
+        [
+          '/nfs/pdk/ics55 — PDK verification failed: verification timed out (600000 ms). Check the PDK root and checksum manifest, then retry.',
+          'PDK 校验失败：校验超时（600000 ms）。请检查 PDK 根目录和校验清单后重试。',
+          null,
+        ],
+        [
+          '/nfs/pdk/ics55 — PDK verification failed: missing files: lib/a.lib, lib/b.lib. Check the PDK root and checksum manifest, then retry.',
+          'PDK 校验失败：缺少文件：lib/a.lib, lib/b.lib。请检查 PDK 根目录和校验清单后重试。',
+          'lib/a.lib, lib/b.lib',
+        ],
+        [
+          '/nfs/pdk/ics55 — PDK verification failed: checksum mismatch on sha256/manifest.json. Check the PDK root and checksum manifest, then retry.',
+          'PDK 校验失败：checksum mismatch on sha256/manifest.json。请检查 PDK 根目录和校验清单后重试。',
+          'checksum mismatch on sha256/manifest.json',
+        ],
+        [
+          '/nfs/pdk/ics55 — PDK verification failed: Ambiguous PDK manifests. Check the PDK root and sha256/ for duplicate checksum manifests.',
+          'PDK 校验失败：Ambiguous PDK manifests。请检查 PDK 根目录与 sha256/ 下是否存在重复的校验清单。',
+          null,
+        ],
+      ] as const) {
+        mocks.fetchStatus.mockResolvedValue(baseState({ error }))
+        const wrapper = mount(CliInstallerCard)
+        await flushPromises()
+        const alert = wrapper.get('[role="alert"]')
+        const userContents = alert
+          .findAll('[data-user-content]')
+          .map((node) => node.text())
+        expect(userContents[0]).toBe('/nfs/pdk/ics55')
+        if (expectedOpaque) {
+          expect(userContents[1]).toBe(expectedOpaque)
+        }
+        expect(alert.text()).toContain(expectedText)
+        wrapper.unmount()
+      }
+    } finally {
+      setLocale('en')
+    }
   })
 
   it('shows an install action when not installed', async () => {
@@ -327,7 +373,7 @@ describe('CliInstallerCard', () => {
     expect(wrapper.text()).toContain('Install')
   })
 
-  it('describes an external runtime and keeps it read-only in the copy', async () => {
+  it('describes an external runtime and keeps shim actions clearly labeled', async () => {
     mocks.fetchStatus.mockResolvedValue(
       baseState({
         source: 'external',
@@ -340,11 +386,13 @@ describe('CliInstallerCard', () => {
     expect(wrapper.text()).toContain('Using an external ECC runtime')
     expect(wrapper.text()).toContain('will not modify it')
     expect(wrapper.text()).toContain('/opt/ecc/v1.0.0')
-    expect(wrapper.text()).toContain('Reinstall')
-    expect(wrapper.text()).toContain('Uninstall')
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
+      'Reinstall Shim',
+      'Remove Shim',
+    ])
   })
 
-  it('hints at the shim install when an external runtime has no shim', async () => {
+  it('hints at the shim install and hides remove action when an external runtime has no shim', async () => {
     mocks.fetchStatus.mockResolvedValue(
       baseState({
         source: 'external',
@@ -356,6 +404,29 @@ describe('CliInstallerCard', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Install the shim to run ecos-ecc from a terminal')
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
+      'Install Shim',
+    ])
+  })
+
+  it('keeps Remove Shim available for an external runtime when a stale Studio-owned shim exists', async () => {
+    mocks.fetchStatus.mockResolvedValue(
+      baseState({
+        status: 'self-check-failed',
+        source: 'external',
+        versionDir: '/opt/ecc/v1.0.0',
+        shimPath: null,
+        shimOwned: true,
+        error: 'Incompatible ECC source commit',
+      }),
+    )
+    const wrapper = mount(CliInstallerCard)
+    await flushPromises()
+
+    expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
+      'Install Shim',
+      'Remove Shim',
+    ])
   })
 
   it('renders a non-blocking warning for external version drift', async () => {

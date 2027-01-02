@@ -80,6 +80,7 @@ const listSources = vi.fn()
 const readSource = vi.fn()
 const writeSource = vi.fn()
 const outcomes: EccBackgroundOperationOutcome[] = []
+const forkSnapshotMock = vi.fn()
 const completedRun: EccBackgroundOperationOutcome = {
   operationId: 'operation-demo',
   workspaceHandle,
@@ -234,6 +235,28 @@ vi.mock('@/composables/useChecklistEvidence', () => ({
   }),
 }))
 
+vi.mock('@/components/workbench-v2/useWorkbenchExperiments', async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import('@/components/workbench-v2/useWorkbenchExperiments')
+    >()
+  return {
+    ...actual,
+    useWorkbenchExperiments: (
+      options: Parameters<typeof actual.useWorkbenchExperiments>[0],
+    ) => {
+      const api = actual.useWorkbenchExperiments(options)
+      return {
+        ...api,
+        forkSnapshot: (snapshot: Parameters<typeof api.forkSnapshot>[0]) =>
+          forkSnapshotMock.getMockImplementation()
+            ? forkSnapshotMock(snapshot)
+            : api.forkSnapshot(snapshot),
+      }
+    },
+  }
+})
+
 beforeEach(() => {
   invalidateProjectDiscovery()
   resetSharedFlowLogWorkspaceState()
@@ -286,6 +309,7 @@ beforeEach(() => {
   dbTrends.value = null
   vi.mocked(studioMetaApi.read).mockReset()
   vi.mocked(studioMetaApi.update).mockReset()
+  forkSnapshotMock.mockReset()
 })
 
 async function render(query = '?keep=1', withFlowCards = false) {
@@ -541,7 +565,7 @@ it('opens a requested layout or the latest snapshot and routes analysis actions'
     hub.vm.$emit('open-layout')
     await flushPromises()
     expect(chipViewerOpen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ step: 'route' }),
+      expect.objectContaining({ step: 'routing' }),
     )
     expect(chipViewerFocus).not.toHaveBeenCalled()
     hub.vm.$emit('open-params-step', 'placement')
@@ -1086,7 +1110,7 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
-      step: 'preFloorplan',
+      step: 'pre_floorplan',
       mode: 'view',
     })
     expect(second.wrapper.get('.run-status').attributes('title')).toContain(
@@ -1296,7 +1320,7 @@ it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_p
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
-      step: 'preFloorplan',
+      step: 'pre_floorplan',
       mode: 'view',
     })
   } finally {
@@ -2016,5 +2040,34 @@ it('treats an actively running detached AI Autopilot as running and live-polls w
     }
   } finally {
     vi.useRealTimers()
+  }
+})
+
+it('opens Project Hub Overview on the newly forked workspace after Parameter Snapshots fork', async () => {
+  resolution.value = { projectRoot }
+  forkSnapshotMock.mockResolvedValue('snapshot')
+  const { wrapper, router } = await render('?tab=params')
+  try {
+    const paramsPanel = wrapper.getComponent(WorkbenchParameters)
+    paramsPanel.vm.$emit('fork-snapshot', {
+      id: 'iter-1',
+      workspaceId: 'ws_0001',
+      createdAt: '2027-01-01T00:00:00.000Z',
+      title: 'Parameter edit',
+      source: 'manual',
+      sets: ['floorplan.core_util=0.55'],
+    })
+    await flushPromises()
+    expect(forkSnapshotMock).toHaveBeenCalledOnce()
+    expect(router.currentRoute.value).toMatchObject({
+      path: '/workspace/projects',
+      query: {
+        projectRoot,
+        hubTab: 'overview',
+        workspaceId: 'snapshot',
+      },
+    })
+  } finally {
+    wrapper.unmount()
   }
 })

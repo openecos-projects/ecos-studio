@@ -1,13 +1,13 @@
 import { basename } from 'node:path'
-import { eccFlowStepKey } from '@ecos-studio/shared'
-import type {
-  ChipViewerFocusTargetRequest,
-  ChipViewerIpcMode,
-  ChipViewerNotifyUpdatingRequest,
-  ChipViewerOpenRequest,
-  ChipViewerOpenResult,
-  ChipViewerSnapshotPaths,
-  ChipViewerTheme,
+import {
+  eccStepDirectoryKey,
+  type ChipViewerFocusTargetRequest,
+  type ChipViewerIpcMode,
+  type ChipViewerNotifyUpdatingRequest,
+  type ChipViewerOpenRequest,
+  type ChipViewerOpenResult,
+  type ChipViewerSnapshotPaths,
+  type ChipViewerTheme,
 } from '@ecos-studio/shared'
 import {
   ChipViewerProcessRegistry,
@@ -16,7 +16,7 @@ import {
   type ViewerSession,
 } from './chipViewerProcessRegistry'
 
-import { resolveChipViewerEditDomain } from './chipViewerEditDomain'
+import { chipViewerStepKey, resolveChipViewerEditDomain } from './chipViewerEditDomain'
 
 const SNAPSHOT_TIMEOUT_MS = 60_000
 
@@ -40,6 +40,7 @@ interface SessionOptions extends Omit<
     step: string,
     fixedScope?: boolean,
   ): Promise<Snapshot>
+  resolveStepDirectory?(workspacePath: string, step: string): Promise<string | null>
   launch(
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
@@ -82,6 +83,24 @@ export class ChipViewerSessions {
     return result
   }
 
+  private async findEditSession(
+    workspacePath: string,
+    step: string,
+  ): Promise<ViewerSession | undefined> {
+    const matches = this.processes.findAll(workspacePath, 'edit', step)
+    if (matches.length === 0) return undefined
+    if (eccStepDirectoryKey(step) !== null || !this.options.resolveStepDirectory) {
+      return matches.length === 1 ? matches[0] : undefined
+    }
+    const resolvedDir = await this.options
+      .resolveStepDirectory(workspacePath, step)
+      .catch(() => null)
+    if (!resolvedDir) {
+      return matches.length === 1 ? matches[0] : undefined
+    }
+    return this.processes.find(workspacePath, 'edit', step, resolvedDir)
+  }
+
   async open(
     request: ChipViewerOpenRequest,
     mode: ChipViewerIpcMode,
@@ -89,11 +108,10 @@ export class ChipViewerSessions {
   ): Promise<ChipViewerOpenResult> {
     const { projectPath, step } = request
     if (this.disposed) throw new Error('Chip Viewer is shutting down.')
-    const session = this.processes.find(
-      projectPath,
-      mode,
-      mode === 'edit' ? step : undefined,
-    )
+    const session =
+      mode === 'edit'
+        ? await this.findEditSession(projectPath, step)
+        : this.processes.find(projectPath, mode)
     if (!session) return this.options.launch(request, mode, fixedScope)
 
     await this.processes.waitForConnection(session)
@@ -105,7 +123,7 @@ export class ChipViewerSessions {
   async focusTarget(request: ChipViewerFocusTargetRequest): Promise<void> {
     const { workspacePath, step, kind, id, name, bbox, highlightNet, raiseWindow } =
       request
-    const edit = this.processes.find(workspacePath, 'edit', step)
+    const edit = await this.findEditSession(workspacePath, step)
     if (edit) await this.processes.waitForConnection(edit)
     const session = edit ?? (await this.ensureView(workspacePath, step))
     if (
@@ -321,12 +339,17 @@ export class ChipViewerSessions {
         resolved ??
         (await this.options.resolveSnapshot(session.workspacePath, step, fixedScope))
       const paths = await session.sidecars.forReload(snapshot.paths)
+      const targetStepDirectory = basename(snapshot.result.workspaceStepDirectory)
       if (changedStep) {
         previousSelection = session.selection
         session.selection = undefined
-        session.switchingStep = { step, previousEpoch: session.state.snapshotEpoch }
+        session.switchingStep = {
+          step,
+          stepDirectory: targetStepDirectory,
+          previousEpoch: session.state.snapshotEpoch,
+        }
       }
-      const launchStep = eccFlowStepKey(step) === eccFlowStepKey(session.launchStep)
+      const launchStep = chipViewerStepKey(step) === chipViewerStepKey(session.launchStep)
       const domain =
         session.state.mode === 'edit' ? resolveChipViewerEditDomain(step, 'edit') : 'none'
       const editDomain = domain === 'macro' && !launchStep ? 'none' : domain
@@ -361,6 +384,7 @@ export class ChipViewerSessions {
         this.processes.publishClosed(session.state)
       }
       session.state.step = step
+      session.state.stepDirectory = targetStepDirectory
       session.result = {
         ...snapshot.result,
         ipcSessionId: session.launchResult.ipcSessionId,

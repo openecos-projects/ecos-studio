@@ -1,4 +1,8 @@
-import type { ChipViewerOpenRequest, ChipViewerTheme } from '@ecos-studio/shared'
+import {
+  eccCliFlowStepId,
+  type ChipViewerOpenRequest,
+  type ChipViewerTheme,
+} from '@ecos-studio/shared'
 import { currentStudioTheme } from '@/stores/themeStore'
 import { getStepMetadata } from '@/api/type'
 
@@ -31,10 +35,13 @@ export function buildChipViewerOpenRequest(
   step: string,
   theme: ChipViewerTheme | undefined = currentStudioTheme(),
 ): ChipViewerOpenRequest {
+  const trimmed = step.trim()
+  const persistedEccSelector =
+    /^[a-z][a-z0-9_]*$/.test(trimmed) && eccCliFlowStepId(trimmed) === trimmed
   return {
     mode: 'view',
     ...(theme ? { theme } : {}),
     projectPath,
-    step: getStepMetadata(step)?.path ?? step,
+    step: persistedEccSelector ? trimmed : (getStepMetadata(step)?.path ?? step),
   }
 }
