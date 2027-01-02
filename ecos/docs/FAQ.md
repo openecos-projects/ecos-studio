@@ -66,6 +66,13 @@ chmod +x ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage
 
 The AppImage uses the static FUSE 3 runtime and runs directly on modern distributions (including Ubuntu 24.04) without requiring FUSE 2 (`libfuse2`). In environments where FUSE is unavailable (such as unprivileged containers), see the Troubleshooting section below.
 
+For macOS Apple Silicon (arm64) and Windows x64, download
+[ECOS-Studio_0.2.0-alpha.2_arm64.dmg](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_arm64.dmg)
+or [ECOS-Studio_0.2.0-alpha.2_x64.exe](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x64.exe)
+from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2).
+These builds provide the desktop GUI, native Chip Viewer, and ECOS Agent; local
+EDA flow execution and `ecosup` require Linux x86_64.
+
 **Q: Where does Resource Manager download components from?**
 
 Resource Manager uses `ecosup` to download components from CNB in China and
