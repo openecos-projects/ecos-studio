@@ -565,7 +565,7 @@ it('opens a requested layout or the latest snapshot and routes analysis actions'
     hub.vm.$emit('open-layout')
     await flushPromises()
     expect(chipViewerOpen).toHaveBeenLastCalledWith(
-      expect.objectContaining({ step: 'route' }),
+      expect.objectContaining({ step: 'routing' }),
     )
     expect(chipViewerFocus).not.toHaveBeenCalled()
     hub.vm.$emit('open-params-step', 'placement')
@@ -1110,7 +1110,7 @@ it('auto-opens Chip Viewer once on running -> awaiting_manual_macros and not on 
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
-      step: 'preFloorplan',
+      step: 'pre_floorplan',
       mode: 'view',
     })
     expect(second.wrapper.get('.run-status').attributes('title')).toContain(
@@ -1320,7 +1320,7 @@ it('detects nested params.toml macro.manual_placement and ECC Incomplete macro_p
     expect(chipViewerOpen).toHaveBeenCalledOnce()
     expect(chipViewerOpen.mock.calls[0]?.[0]).toMatchObject({
       projectPath: workspacePath,
-      step: 'preFloorplan',
+      step: 'pre_floorplan',
       mode: 'view',
     })
   } finally {

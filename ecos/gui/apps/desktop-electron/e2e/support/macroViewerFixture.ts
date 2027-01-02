@@ -82,8 +82,56 @@ export async function macroViewerFixture(scenario: string, macroCount: 0 | 2 = 2
       )
     }
     const session = await service.openWorkspace({ directory: workspaceDir })
-    // ECC resolves floorplan readiness from the producing step's response.
-    // The flow ledger alone cannot authorize the next step's design input.
+    // ECC resolves step input readiness from the producing step's response.
+    // Since ECC invalidates pre_floorplan when macro.placements is imported
+    // without --commit-step-output, seed synthesis with a matching netlist so
+    // `ecc run --resume` can rebuild pre_floorplan and advance through
+    // macro_placement with the same hard-macro instances.
+    const snapshot = JSON.parse(
+      await readFile(join(workspaceDir, 'home/engineering-snapshot.json'), 'utf8'),
+    ) as {
+      stepOutputs?: {
+        steps?: { step: string; verilog?: { path: string } }[]
+      }
+    }
+    const synthOutput = snapshot.stepOutputs?.steps?.find(
+      (item) => item.step === 'synthesis',
+    )?.verilog?.path
+    if (!synthOutput) throw new Error('Missing synthesis Verilog path in stepOutputs')
+    const synthVerilogPath = join(workspaceDir, synthOutput)
+    const macroDecls = Array.from(
+      { length: macroCount },
+      (_, i) => `  P0_RAM u_sram_${i} ();`,
+    )
+    const synthVerilog = [
+      'module gcd (',
+      '  input clk',
+      ');',
+      ...macroDecls,
+      'endmodule',
+      '',
+    ].join('\n')
+    await mkdir(dirname(synthVerilogPath), { recursive: true })
+    await writeFile(
+      synthVerilogPath,
+      synthVerilogPath.endsWith('.gz') ? gzipSync(synthVerilog) : synthVerilog,
+    )
+    await writeFile(
+      join(dirname(dirname(synthVerilogPath)), 'rsp.json'),
+      JSON.stringify({
+        schema_version: 1,
+        step: 'synthesis',
+        tool: 'yosys',
+        attempt_id: 'step-attempt-' + randomUUID(),
+        status: 'success',
+        design: { def: null, verilog: synthVerilogPath, db: null },
+        design_states: ['netlist'],
+        outputs: {},
+        design_source: null,
+        upstream: {},
+        warnings: [],
+      }),
+    )
     await writeFile(
       join(dirname(dirname(geometry.defPath)), 'rsp.json'),
       JSON.stringify({

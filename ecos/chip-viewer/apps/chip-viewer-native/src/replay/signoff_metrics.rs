@@ -262,7 +262,7 @@ fn write_py_json(out: &mut String, value: &Value) {
         Value::Object(map) => {
             out.push('{');
             let mut entries: Vec<_> = map.iter().collect();
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            entries.sort_by_key(|(a, _)| *a);
             for (idx, (k, v)) in entries.into_iter().enumerate() {
                 if idx > 0 {
                     out.push_str(", ");
