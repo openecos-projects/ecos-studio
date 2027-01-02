@@ -22,12 +22,20 @@ warnings. Execution status and signoff readiness are explained in the
 
 ## Download ECOS Studio Alpha
 
-For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
+Download [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
-To download and install the Debian package, run:
+- **Linux x86_64** (full GUI, Chip Viewer, ECOS Agent, `ecosup`, and local EDA flows):
+  [ECOS-Studio_0.2.0-alpha.2_amd64.deb](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb)
+  (recommended on Debian/Ubuntu) or portable
+  [ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage).
+- **macOS Apple Silicon (arm64)** (GUI, Chip Viewer, and ECOS Agent; no local EDA flows):
+  [ECOS-Studio_0.2.0-alpha.2_arm64.dmg](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_arm64.dmg).
+- **Windows x64** (GUI, Chip Viewer, and ECOS Agent; no local EDA flows):
+  [ECOS-Studio_0.2.0-alpha.2_x64.exe](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x64.exe).
+
+To download and install the Linux Debian package, run:
 
 ```bash
 wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb

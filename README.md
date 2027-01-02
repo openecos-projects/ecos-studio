@@ -1,7 +1,7 @@
 # ECOS Studio: An RTL-to-Chip Silicon Design Solution
 
 [![CI](https://github.com/openecos-projects/ecos-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/openecos-projects/ecos-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/openecos-projects/ecos-studio)](https://github.com/openecos-projects/ecos-studio/releases/latest)
+[![Release](https://img.shields.io/github/v/release/openecos-projects/ecos-studio?include_prereleases)](https://github.com/openecos-projects/ecos-studio/releases/latest)
 
 ECOS Studio is an integrated, one-stop silicon design solution that democratizes access to custom silicon. It vertically integrates open-source IP libraries, a robust EDA toolchain, and accessible PDKs into a unified framework, providing an "FPGA-like" experience for ASIC design.
 
@@ -37,12 +37,22 @@ Studio and ECC use the mainline ICS55 v2 (9T) data and standard cells.
 
 ## Download ECOS Studio Alpha
 
-For Linux x86_64, download the **.deb** (recommended on Debian and Ubuntu)
-or portable **AppImage** from [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
+Download [v0.2.0-alpha.2](https://github.com/openecos-projects/ecos-studio/releases/tag/v0.2.0-alpha.2)
 (or see [Releases](https://github.com/openecos-projects/ecos-studio/releases/latest)).
 These are Alpha test builds.
 
-To download and install the Debian package, run:
+| Platform | Package | Capabilities |
+| --- | --- | --- |
+| **Linux x86_64 (Debian / Ubuntu, recommended)** | [ECOS-Studio_0.2.0-alpha.2_amd64.deb](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb) | GUI, Chip Viewer, ECOS Agent, `ecosup`, local EDA flows |
+| **Linux x86_64 (portable)** | [ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x86_64.AppImage) | GUI, Chip Viewer, ECOS Agent, `ecosup`, local EDA flows |
+| **macOS Apple Silicon (arm64)** | [ECOS-Studio_0.2.0-alpha.2_arm64.dmg](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_arm64.dmg) | GUI, Chip Viewer, ECOS Agent (no local EDA flows) |
+| **Windows x64** | [ECOS-Studio_0.2.0-alpha.2_x64.exe](https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_x64.exe) | GUI, Chip Viewer, ECOS Agent (no local EDA flows) |
+
+Local RTL-to-GDS execution and `ecosup` resource installation require Linux x86_64
+with glibc 2.34 or newer. macOS and Windows packages ship the desktop GUI, native
+Chip Viewer, and ECOS Agent for inspecting existing workspaces and layouts.
+
+To download and install the Linux Debian package, run:
 
 ```bash
 wget https://github.com/openecos-projects/ecos-studio/releases/download/v0.2.0-alpha.2/ECOS-Studio_0.2.0-alpha.2_amd64.deb
